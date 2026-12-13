@@ -4,6 +4,12 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.60 (2026-12-13)
+- Clips: clicking a clip no longer makes the panel jump. A layer playing a movie lost its slim playhead for a moment
+  while the next movie opened, so the rows under it moved up and back down with every click.
+- Windows without a graphics driver: Phosphor is no longer restarted again and again.
+- Very slow computers: Phosphor is no longer restarted again and again.
+
 ## 0.5.59 (2026-12-11)
 - Mac: fixes stalls and freezes while another app publishes Syphon (OBS, for one). Each time a Syphon app came, went
   or changed, the whole interface and the show could stand still for seconds, long enough on a busy Mac for Phosphor
