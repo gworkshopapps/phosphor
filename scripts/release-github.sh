@@ -152,12 +152,17 @@ if [[ -z "${SKIP_FREEZE_CHECK:-}" ]]; then
       SWEEPS=""
       echo "CLICK_SWEEP skipped (SKIP_CLICK_SWEEP): the owner's word, this release only"
     fi
+    # A system question left open on that Mac (a permission dialog of another app) sits over the middle of the screen
+    # and swallows the sweep's clicks (0.5.61, 62 clicks missed): it's hidden for the checks, never answered, and shown
+    # again after.
+    SYS_DIALOGS='tell application "System Events" to if exists process "UserNotificationCenter" then set visible of process "UserNotificationCenter" to'
+    ssh -o BatchMode=yes "$FREEZE_HOST" "osascript -e '$SYS_DIALOGS false'" >/dev/null 2>&1 || true
     if ! ssh -o BatchMode=yes "$FREEZE_HOST" "cd $FREEZE && ditto -xk Phosphor-mac.zip . && sh panel-check.sh Phosphor.app/Contents/MacOS/Phosphor && sh freeze-check.sh Phosphor.app/Contents/MacOS/Phosphor && sh freeze-check.sh Phosphor.app/Contents/MacOS/Phosphor && sh slow-quit-check.sh $FREEZE/Phosphor.app/Contents/MacOS/Phosphor$SWEEPS"; then
-      ssh -o BatchMode=yes "$FREEZE_HOST" "rm -rf $FREEZE" || true
+      ssh -o BatchMode=yes "$FREEZE_HOST" "rm -rf $FREEZE; osascript -e '$SYS_DIALOGS true'" >/dev/null 2>&1 || true
       echo "The panel, freeze or click check didn't pass on the other Mac: nothing published." >&2
       exit 1
     fi
-    ssh -o BatchMode=yes "$FREEZE_HOST" "rm -rf $FREEZE" || true
+    ssh -o BatchMode=yes "$FREEZE_HOST" "rm -rf $FREEZE; osascript -e '$SYS_DIALOGS true'" >/dev/null 2>&1 || true
   else
     # (The app as people get it: unpacked from the download; dist/Phosphor.app is gone once the disk image is made.)
     FREEZE=$(mktemp -d)
