@@ -105,7 +105,13 @@ const FROZEN_AFTER: f64 = 20.0;
 /// 2026-12-12, Windows' Basic Render Driver); it only counts as frozen after two minutes.
 const FROZEN_AFTER_SLOW: f64 = 120.0;
 
-/// The heartbeat's last word when the picture is drawn by the processor.
+/// The same wait goes to a computer that crawls: a frame that took this many seconds, within the last
+/// `CRAWLED_LATELY`. Two reports from one PC (2026-12-13, Intel UHD, frames of 4 to 17 s, the first one starting up)
+/// were each ended after 20 s, and the copy that came back was as slow.
+const CRAWL: f64 = 3.0;
+const CRAWLED_LATELY: f64 = 60.0;
+
+/// The heartbeat's last word when the picture is drawn by the processor, or frames have been taking seconds.
 const SLOW_MARK: &str = ", slow drawing";
 
 /// How long this Phosphor may go without a heartbeat, from what its last one said.
@@ -125,12 +131,17 @@ pub struct Heartbeat {
     pub outputs: usize,
     /// The picture is drawn by the processor: the watchdog waits longer before it calls a stall a freeze.
     pub slow: bool,
+    /// When a frame last took `CRAWL` seconds or more (None = never).
+    crawled: Option<f64>,
 }
 
 impl Heartbeat {
     pub fn beat(&mut self, now: f64) {
         if now - self.last < 1.0 {
             return;
+        }
+        if self.count > 0 && now - self.last >= CRAWL {
+            self.crawled = Some(now);
         }
         self.last = now;
         self.count += 1;
@@ -149,7 +160,8 @@ impl Heartbeat {
             None => "?",
         };
         let [m, foc, occ, full] = self.window;
-        let slow = if self.slow { SLOW_MARK } else { "" };
+        let crawling = self.crawled.is_some_and(|at| self.last - at < CRAWLED_LATELY);
+        let slow = if self.slow || crawling { SLOW_MARK } else { "" };
         format!("window minimized={} focused={} occluded={} fullscreen={}, {} outputs open{slow}", f(m), f(foc), f(occ), f(full), self.outputs)
     }
 }
@@ -1071,6 +1083,20 @@ mod tests {
         assert!(said.len() <= super::BEAT_LEN, "the slow heartbeat still fits its file");
         assert_eq!(super::frozen_after(Some(&format!("{said:<160}"))), super::FROZEN_AFTER_SLOW);
         assert_eq!(super::frozen_after(Some(&line)), super::FROZEN_AFTER);
+        // So does one whose frames take seconds, for a minute after the last such frame.
+        let mut hb = super::Heartbeat::default();
+        hb.beat(1.0);
+        hb.beat(2.0);
+        assert!(!hb.state().ends_with(super::SLOW_MARK));
+        hb.beat(10.0);
+        assert!(hb.state().ends_with(super::SLOW_MARK), "a frame of 8 s: the computer crawls");
+        hb.beat(40.0);
+        hb.beat(41.0);
+        assert!(hb.state().ends_with(super::SLOW_MARK));
+        for t in 42..=101 {
+            hb.beat(t as f64);
+        }
+        assert!(!hb.state().ends_with(super::SLOW_MARK), "a minute of ordinary frames: back to 20 s");
         assert_eq!(super::frozen_after(Some("7")), super::FROZEN_AFTER);
         assert_eq!(super::frozen_after(None), super::FROZEN_AFTER);
     }
