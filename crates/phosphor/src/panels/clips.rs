@@ -409,13 +409,18 @@ fn row_header(ui: &mut egui::Ui, layer: &mut phosphor_engine::LayerState, thumb:
     let mut fill = false;
     let mut beat_all = false;
     let is_selected = *selected == Some(layer.id);
-    ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
+    // The row keeps the tallest height its strip has had: a clip with other controls (a movie's playhead and volume)
+    // never makes the rows under it jump up and back down as clips are clicked (report #343).
+    let tallest = egui::Id::new(("clip_row_header_h", layer.id));
+    let cell_h = size.y;
+    let size = egui::vec2(size.x, size.y.max(ui.ctx().data(|d| d.get_temp::<f32>(tallest)).unwrap_or(0.0)));
+    let strip = ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.set_min_size(size);
         ui.set_max_width(size.x);
         // Live picture: click to select (and edit in the Inspector).
         let has_sound = matches!(layer.source, SourceSpec::Movie { .. });
         // A movie also gets its playhead (slim) and speed beside the volume.
-        let pic_h = (size.y - if has_sound { 72.0 } else { 34.0 }).clamp(30.0, 60.0);
+        let pic_h = (cell_h - if has_sound { 72.0 } else { 34.0 }).clamp(30.0, 60.0);
         let (pic, r) = ui.allocate_exact_size(egui::vec2(size.x - 6.0, pic_h), Sense::click());
         let p = ui.painter();
         p.rect_filled(pic, 4.0, Color32::BLACK);
@@ -480,6 +485,10 @@ fn row_header(ui: &mut egui::Ui, layer: &mut phosphor_engine::LayerState, thumb:
             ui.label(RichText::new(format!("{} {} · {when}", icon::AIRPLANE_TILT, layer.autopilot.name())).small().color(accent()));
         }
     });
+    let h = strip.response.rect.height();
+    if h > size.y {
+        ui.ctx().data_mut(|d| d.insert_temp(tallest, h));
+    }
     (fill, beat_all, row_midi, stop)
 }
 

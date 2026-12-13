@@ -32,12 +32,17 @@ pub(crate) fn speed_level(ui: &mut egui::Ui, layer: &mut LayerState, width: f32)
     }
 }
 
-/// A movie layer's playhead (slim) for a layer card, `width` wide; nothing for other sources or before it opens.
+/// A movie layer's playhead (slim) for a layer card, `width` wide; nothing for other sources. Until the movie opens
+/// its place stays empty: the card keeps its height, so the rows under it don't jump up and back down each time a
+/// clip is clicked (report #343, Clips panel).
 pub(crate) fn card_bar(ui: &mut egui::Ui, layer: &mut LayerState, width: f32) {
     if !matches!(layer.source, SourceSpec::Movie { .. }) {
         return;
     }
-    let Some((pos, dur)) = ui.ctx().data(|d| d.get_temp::<Arc<HashMap<u64, (f64, f64)>>>(egui::Id::new(POSITIONS))).and_then(|p| p.get(&layer.id).copied()) else { return };
+    let Some((pos, dur)) = ui.ctx().data(|d| d.get_temp::<Arc<HashMap<u64, (f64, f64)>>>(egui::Id::new(POSITIONS))).and_then(|p| p.get(&layer.id).copied()) else {
+        ui.allocate_exact_size(egui::vec2(width, 12.0), egui::Sense::hover());
+        return;
+    };
     ui.allocate_ui(egui::vec2(width, 12.0), |ui| {
         if let Some(t) = loop_bar(ui, layer, pos, dur, 12.0) {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(SEEK_REQUEST), (layer.id, t)));
