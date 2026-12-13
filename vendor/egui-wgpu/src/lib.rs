@@ -413,7 +413,21 @@ impl Default for WgpuConfiguration {
                     SurfaceErrorAction::SkipFrame
                 }
                 _ => {
-                    log::warn!("Dropped frame with error: {status:?}");
+                    // PHOSPHOR PATCH: one line a second with a count, not one a frame. A surface that kept
+                    // answering "Validation" wrote 60 lines a second and pushed everything that led up to it
+                    // out of the session log (Windows crash report 2026-12-13).
+                    use std::sync::atomic::{AtomicU64, Ordering};
+                    static SAID_AT: AtomicU64 = AtomicU64::new(0);
+                    static UNSAID: AtomicU64 = AtomicU64::new(0);
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                    if SAID_AT.swap(now, Ordering::Relaxed) == now {
+                        UNSAID.fetch_add(1, Ordering::Relaxed);
+                    } else {
+                        match UNSAID.swap(0, Ordering::Relaxed) {
+                            0 => log::warn!("Dropped frame with error: {status:?}"),
+                            n => log::warn!("Dropped frame with error: {status:?} ({n} more in the second before)"),
+                        }
+                    }
                     SurfaceErrorAction::SkipFrame
                 }
             }),
