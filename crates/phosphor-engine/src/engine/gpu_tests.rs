@@ -1647,3 +1647,29 @@ fn the_extra_shaders_draw_something() {
     }
     assert!(bad.is_empty(), "{bad:#?}");
 }
+
+/// What's see-through on a layer shows the layers under it, never black (report #347: a PNG's transparent parts and a
+/// Chroma Key's keyed green came out black): a clear picture and a keyed green one, each over red, give red.
+#[test]
+fn see_through_parts_show_the_layer_below() {
+    let Some(mut engine) = test_engine() else { return };
+    for keyed in [false, true] {
+        let mut comp = Composition { width: 16, height: 16, ..Default::default() };
+        let mut red = LayerState { id: 1, source: SourceSpec::Generator("solid".into()), ..Default::default() };
+        red.generator_values = vec![1.0, 0.0, 0.0];
+        comp.layers.push(red);
+        let mut top = LayerState { id: 2, source: SourceSpec::Image { name: "p.png".into(), path: Some("p.png".into()) }, ..Default::default() };
+        if keyed {
+            let fx = crate::EffectState { id: 9, effect: "chroma_key".into(), enabled: true, values: Vec::new(), mix: 1.0, mods: Vec::new(), blend: Default::default(), other: 0, light: 0 };
+            top.effects.push(fx);
+        }
+        comp.layers.push(top);
+        // Clear (all zero), or opaque pure green to be keyed out.
+        let texel: [u8; 4] = if keyed { [0, 255, 0, 255] } else { [0, 0, 0, 0] };
+        let rgba: Vec<u8> = texel.iter().copied().cycle().take(16 * 16 * 4).collect();
+        engine.upload_rgba(2, 16, 16, &rgba);
+        engine.render(&comp, 0.0, &ModInputs::default());
+        let px = middle(&mut engine, &comp);
+        assert!(px[0] > 230 && px[1] < 25 && px[2] < 25, "red under the {} picture expected, got {px:?}", if keyed { "keyed" } else { "clear" });
+    }
+}
