@@ -16,6 +16,8 @@ pub struct GpuGuard {
     lost: Arc<AtomicBool>,
     /// Already said on screen (once per run is enough).
     told: Arc<AtomicBool>,
+    /// The device is gone for good this run (a driver reset, not our own `destroy`): stays set.
+    gone: Arc<AtomicBool>,
 }
 
 impl GpuGuard {
@@ -30,12 +32,32 @@ impl GpuGuard {
                 errs.1 += 1;
             }
         }));
-        let lost = guard.lost.clone();
+        let (lost, gone) = (guard.lost.clone(), guard.gone.clone());
         device.set_device_lost_callback(move |reason, message| {
             log::error!(target: "phosphor::gpu", "graphics device lost ({reason:?}): {message}");
             lost.store(true, Ordering::Relaxed);
+            // Destroyed = the device was let go on purpose (quitting): not a reset.
+            if reason != wgpu::DeviceLostReason::Destroyed {
+                gone.store(true, Ordering::Relaxed);
+            }
         });
+        // Tests: act as if the device were lost after this many seconds (`PHOSPHOR_TEST_LOSE_DEVICE`): the restart and
+        // reopen that follow can be checked without making a driver reset.
+        if let Some(secs) = std::env::var("PHOSPHOR_TEST_LOSE_DEVICE").ok().and_then(|s| s.parse::<u64>().ok()) {
+            let gone = guard.gone.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(secs));
+                log::error!(target: "phosphor::gpu", "graphics device lost (test: PHOSPHOR_TEST_LOSE_DEVICE)");
+                gone.store(true, Ordering::Relaxed);
+            });
+        }
         guard
+    }
+
+    /// The graphics device was lost this run (a driver reset, the card switched off): nothing can be drawn again
+    /// until Phosphor starts again.
+    pub fn device_gone(&self) -> bool {
+        self.gone.load(Ordering::Relaxed)
     }
 
     /// Errors since the last look, written to the log; the first one ever (or a lost device) as a notice.

@@ -18,6 +18,12 @@ impl PhosphorApp {
         if let Some(msg) = self.state.gpu_guard.as_ref().and_then(|g| g.poll()) {
             self.state.notice = Some(crate::ui::notice::failure(msg));
         }
+        // The graphics card reset: no window can draw again this run, so a notice would never be seen (report #349,
+        // Windows, a blank window for minutes). Phosphor starts again by itself and reopens the show as it was.
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.bench_session && self.state.gpu_guard.as_ref().is_some_and(|g| g.device_gone()) {
+            self.restart_for_lost_device();
+        }
         // Buttons counted afresh; mapped presses handed to the buttons they're for.
         crate::ui::press::begin_frame(&ctx, wall);
         for key in std::mem::take(&mut self.state.button_presses) {

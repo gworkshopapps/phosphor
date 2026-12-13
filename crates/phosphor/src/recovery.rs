@@ -352,6 +352,12 @@ pub fn last_snapshot() -> Option<Snapshot> {
 }
 
 /// A normal quit: the watchdog won't relaunch and the next start won't restore.
+/// Phosphor ends itself to start again (the graphics device was lost): said in crash.log, so the watchdog's restart
+/// and the report afterwards tell what happened.
+pub fn note_restart(why: &str) {
+    log_line(&format!("[{}] {why}; restarting to draw again\n", unix_now()));
+}
+
 pub fn end_session() {
     let pid = std::process::id();
     *SESSION_LOCK.lock().unwrap() = None;

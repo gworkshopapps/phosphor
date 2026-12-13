@@ -137,6 +137,19 @@ pub fn shared_surface(viewport_id: ViewportId) -> Option<Arc<SharedSurface>> {
     all.iter().find(|(id, _)| *id == viewport_id).and_then(|(_, s)| s.upgrade())
 }
 
+/// PHOSPHOR PATCH: how long a window's pictures may all be refused before its surface is made again.
+const REFUSED_REMAKE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// PHOSPHOR PATCH: why a picture was refused, in the log once a second (a refusal can come every frame).
+fn refusal_said(e: &wgpu::Error) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SAID_AT: AtomicU64 = AtomicU64::new(0);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    if SAID_AT.swap(now, Ordering::Relaxed) != now {
+        log::warn!("asking a window for its picture failed: {}", e.to_string().split_whitespace().collect::<Vec<_>>().join(" "));
+    }
+}
+
 /// PHOSPHOR PATCH: configures a surface inside an error scope (error scopes are per thread) and gives the error, if
 /// any. wgpu waits for the whole device to go idle before configuring, and refuses ("Failed to wait for GPU to come
 /// idle") when another thread submitted meanwhile: with the app presenting from its own thread that's a race, not a
@@ -230,7 +243,7 @@ fn picture_thread(surface: &Arc<SharedSurface>, render_state: &RenderState) -> O
         let waited = start.elapsed();
         let mut popped = std::pin::pin!(scope.pop());
         if let std::task::Poll::Ready(Some(e)) = std::future::Future::poll(popped.as_mut(), &mut std::task::Context::from_waker(std::task::Waker::noop())) {
-            log::warn!("asking a window for its picture failed: {}", e.to_string().split_whitespace().collect::<Vec<_>>().join(" "));
+            refusal_said(&e);
         }
         Some((frame, waited))
     };
@@ -303,6 +316,11 @@ struct SurfaceState {
     // whether its last picture came after the paint stopped waiting (`PICTURE_PROBE`).
     fetcher: Option<Fetcher<wgpu::CurrentSurfaceTexture>>,
     picture_late: bool,
+    // PHOSPHOR PATCH: since when every picture asked for was refused ("Validation"), and whether the surface was
+    // made again for it (once a run of refusals). A Windows window refused every frame for minutes and stayed blank
+    // (reports #340 / #349, 2026-12-13).
+    refused_since: Option<web_time::Instant>,
+    remade_for_refusals: bool,
 }
 
 impl SurfaceState {
@@ -666,6 +684,8 @@ impl Painter {
                 slow_logged: None,
                 fetcher,
                 picture_late: false,
+                refused_since: None,
+                remade_for_refusals: false,
             },
         );
         let Some(width) = NonZeroU32::new(width) else {
@@ -1029,7 +1049,13 @@ impl Painter {
             let start = web_time::Instant::now();
             let asked = match surface_state.fetcher.as_ref() {
                 None => {
+                    // PHOSPHOR PATCH: inside an error scope, so why a picture is refused is in the log (once a second).
+                    let scope = render_state.device.push_error_scope(wgpu::ErrorFilter::Validation);
                     let frame = shared.surface.get_current_texture();
+                    let mut popped = std::pin::pin!(scope.pop());
+                    if let std::task::Poll::Ready(Some(e)) = std::future::Future::poll(popped.as_mut(), &mut std::task::Context::from_waker(std::task::Waker::noop())) {
+                        refusal_said(&e);
+                    }
                     Fetched::Answer(frame, start.elapsed())
                 }
                 Some(fetcher) => {
@@ -1065,6 +1091,19 @@ impl Painter {
             }
         };
 
+        // PHOSPHOR PATCH: a window whose every picture is refused for 3 s gets its surface made again, once a run.
+        if matches!(output_frame, wgpu::CurrentSurfaceTexture::Validation) {
+            let since = *surface_state.refused_since.get_or_insert_with(web_time::Instant::now);
+            if since.elapsed() >= REFUSED_REMAKE && !surface_state.remade_for_refusals {
+                log::warn!("a window refused every picture for {} s: making its surface again", REFUSED_REMAKE.as_secs());
+                surface_state.remade_for_refusals = true;
+                surface_state.needs_recreate = true;
+                self.context.request_repaint_of(viewport_id);
+            }
+        } else if matches!(output_frame, wgpu::CurrentSurfaceTexture::Success(_) | wgpu::CurrentSurfaceTexture::Suboptimal(_)) {
+            surface_state.refused_since = None;
+            surface_state.remade_for_refusals = false;
+        }
         let output_frame = match output_frame {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {

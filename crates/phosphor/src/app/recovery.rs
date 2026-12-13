@@ -7,6 +7,7 @@ impl PhosphorApp {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn restore(&mut self, s: crate::recovery::Snapshot) {
         let streaming = s.streaming;
+        log::info!("brought the show back after an unexpected end ({} layers)", s.comp.as_ref().map_or(0, |c| c.layers.len()));
         self.resume(s);
         let st = &mut self.state;
         self.recovered = Some(streaming);
@@ -53,6 +54,26 @@ impl PhosphorApp {
         if s.audio_open {
             let _ = st.audio.open(s.audio_device.as_deref());
         }
+    }
+
+    /// The graphics device was lost (a driver reset): the show is written down as it is and Phosphor ends without
+    /// quitting, so the watchdog starts it again and it reopens where it was (`restore`). Recordings are finished
+    /// first and saves in progress get a few seconds.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn restart_for_lost_device(&mut self) {
+        log::error!("the graphics device was lost: restarting Phosphor to draw again");
+        let _busy = crate::recovery::busy("restarting after the graphics card reset");
+        for r in std::iter::once(&mut self.state.stream).chain(self.state.recorders.iter_mut()).filter(|r| r.busy()) {
+            r.stop_and_wait();
+        }
+        self.state.project_saver.finish(std::time::Duration::from_secs(10));
+        let snap = self.snapshot();
+        self.saver.finish();
+        if let (Ok(json), Some(dir)) = (serde_json::to_string(&snap), crate::show::storage_dir()) {
+            let _ = crate::project_files::write_whole(&dir.join("recovery.json"), json);
+        }
+        crate::recovery::note_restart("the graphics card reset (graphics device lost)");
+        std::process::exit(3);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
