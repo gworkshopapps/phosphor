@@ -1655,8 +1655,12 @@ impl eframe::App for PhosphorApp {
         if let Some(secs) = std::env::var("PHOSPHOR_TEST_SLOW_QUIT").ok().and_then(|s| s.parse::<u64>().ok()) {
             std::thread::sleep(std::time::Duration::from_secs(secs.min(120)));
         }
+        // Each step is written to the session log: a quit that never finished (a report on the next start) says where
+        // it stopped (#361, Windows, 2026-12-14).
+        log::info!(target: "phosphor::action", "quitting: stopping the render thread");
         // The render thread first: it lets go of the output windows before they close.
         self.render_thread = None;
+        log::info!(target: "phosphor::action", "quitting: finishing recordings and saves");
         // Recordings still going: let FFmpeg finish their files (an unfinished .mp4 doesn't play).
         #[cfg(not(target_arch = "wasm32"))]
         for r in std::iter::once(&mut self.state.stream).chain(self.state.recorders.iter_mut()).filter(|r| r.busy()) {
@@ -1666,12 +1670,14 @@ impl eframe::App for PhosphorApp {
         // work either way).
         self.state.project_saver.finish(std::time::Duration::from_secs(30));
         if !self.bench_session {
+            log::info!(target: "phosphor::action", "quitting: writing the recovery snapshot");
             let snap = self.snapshot();
             self.saver.finish();
             if let (Ok(json), Some(dir)) = (serde_json::to_string(&snap), crate::show::storage_dir()) {
                 let _ = crate::project_files::write_whole(&dir.join("recovery.json"), json);
             }
             crate::recovery::end_session();
+            log::info!(target: "phosphor::action", "quitting: done");
         }
     }
 }
