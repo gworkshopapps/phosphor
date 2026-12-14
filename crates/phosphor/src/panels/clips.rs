@@ -182,8 +182,10 @@ pub(crate) fn apply_clip_act(st: &mut State, layer: u64, c: usize, act: ClipAct,
 
 pub(crate) fn clips(ui: &mut egui::Ui, st: &mut State) {
     let now = ui.ctx().input(|i| i.time);
+    let bar_top = ui.cursor().top();
     transport_bar(ui, st);
     ui.add_space(4.0);
+    let mut tops: Vec<f32> = Vec::new();
     let (grid, mut out) = Grid::new(ui, st);
     let mut add_layer = false;
     let mut comp_act: Option<(u64, CompRowAct)> = None;
@@ -216,6 +218,7 @@ pub(crate) fn clips(ui: &mut egui::Ui, st: &mut State) {
                     continue;
                 }
                 let layer = &mut comp.layers[idx];
+                tops.push(ui.cursor().top());
                 ui.horizontal(|ui| {
                     let thumb = layer_textures.get(&layer.id).map(|(t, _)| *t);
                     let (fill, beat_all, midi, stop) = row_header(ui, layer, thumb, selected, egui::vec2(ROW_HEADER_W, grid.cell.y));
@@ -248,6 +251,7 @@ pub(crate) fn clips(ui: &mut egui::Ui, st: &mut State) {
             crate::ui::carry_scroll(ui);
         });
         super::clip_grid::grid_scrolled(ui, scrolled.state.offset.x);
+        rows_moved(ui, bar_top, &tops, scrolled.state.offset.y, now);
     }
     if add_layer {
         st.add_layer();
@@ -263,6 +267,21 @@ pub(crate) fn clips(ui: &mut egui::Ui, st: &mut State) {
         None => {}
     }
     apply_row_out(ui, st, out, now);
+}
+
+/// Bench (`PHOSPHOR_BENCH_ROWS=1`): a CLIP_ROWS line each time the rows of the grid move on screen (where each row
+/// starts, the scroll offset), to catch a grid that jumps as clips are clicked (reports #343, #353).
+fn rows_moved(ui: &egui::Ui, bar_top: f32, tops: &[f32], scroll_y: f32, now: f64) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("PHOSPHOR_BENCH_ROWS").is_some()) {
+        return;
+    }
+    let key = egui::Id::new("bench_clip_rows");
+    let at: Vec<i32> = std::iter::once(bar_top).chain(tops.iter().copied()).chain(std::iter::once(scroll_y)).map(|y| y.round() as i32).collect();
+    if ui.ctx().data(|d| d.get_temp::<Vec<i32>>(key)).as_ref() != Some(&at) {
+        println!("CLIP_ROWS t={now:.2} panel_top={} rows={:?} scroll={}", at[0], &at[1..at.len() - 1], at[at.len() - 1]);
+        ui.ctx().data_mut(|d| d.insert_temp(key, at));
+    }
 }
 
 /// What a comp's name row in the clip grid asked for.
@@ -409,18 +428,26 @@ fn row_header(ui: &mut egui::Ui, layer: &mut phosphor_engine::LayerState, thumb:
     let mut fill = false;
     let mut beat_all = false;
     let is_selected = *selected == Some(layer.id);
-    // The row keeps the tallest height its strip has had: a clip with other controls (a movie's playhead and volume)
-    // never makes the rows under it jump up and back down as clips are clicked (report #343).
-    let tallest = egui::Id::new(("clip_row_header_h", layer.id));
+    // Every strip is as tall as a movie's (its playhead, speed and volume under the picture), whatever plays on the
+    // layer now: a row never grows or shrinks as clips are clicked, so the rows under it don't jump (reports #343,
+    // #353: a layer going from a picture or generator to a movie pushed every row below it down). `movie_h` = how
+    // tall a movie's strip is at this cell height (measured, or worked out from a strip without one); `tallest` =
+    // the tallest this row has been (a collection or autopilot line under the name).
     let cell_h = size.y;
-    let size = egui::vec2(size.x, size.y.max(ui.ctx().data(|d| d.get_temp::<f32>(tallest)).unwrap_or(0.0)));
+    let tallest = egui::Id::new(("clip_row_header_h", layer.id));
+    let movie_h = egui::Id::new(("clip_row_movie_h", cell_h.round() as i32));
+    let keep = ui.ctx().data(|d| d.get_temp::<f32>(tallest).unwrap_or(0.0).max(d.get_temp::<f32>(movie_h).unwrap_or(0.0)));
+    let size = egui::vec2(size.x, size.y.max(keep));
+    let has_sound = matches!(layer.source, SourceSpec::Movie { .. });
+    // A movie also gets its playhead (slim) and speed beside the volume.
+    let movie_pic = (cell_h - 72.0).clamp(30.0, 60.0);
+    let pic_h = if has_sound { movie_pic } else { (cell_h - 34.0).clamp(30.0, 60.0) };
+    let mut content_h = 0.0;
     let strip = ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.set_min_size(size);
         ui.set_max_width(size.x);
+        let top = ui.cursor().top();
         // Live picture: click to select (and edit in the Inspector).
-        let has_sound = matches!(layer.source, SourceSpec::Movie { .. });
-        // A movie also gets its playhead (slim) and speed beside the volume.
-        let pic_h = (cell_h - if has_sound { 72.0 } else { 34.0 }).clamp(30.0, 60.0);
         let (pic, r) = ui.allocate_exact_size(egui::vec2(size.x - 6.0, pic_h), Sense::click());
         let p = ui.painter();
         p.rect_filled(pic, 4.0, Color32::BLACK);
@@ -484,10 +511,18 @@ fn row_header(ui: &mut egui::Ui, layer: &mut phosphor_engine::LayerState, thumb:
         } else if layer.autopilot != Autopilot::Off {
             ui.label(RichText::new(format!("{} {} · {when}", icon::AIRPLANE_TILT, layer.autopilot.name())).small().color(accent()));
         }
+        content_h = ui.cursor().top() - top;
     });
     let h = strip.response.rect.height();
     if h > size.y {
         ui.ctx().data_mut(|d| d.insert_temp(tallest, h));
+    }
+    // What a movie's strip takes here: measured on a movie, else this strip with the movie's smaller picture and its
+    // two extra rows (the playhead, 12 px, and the speed / volume row).
+    let sp = ui.spacing();
+    let as_movie = if has_sound { content_h } else { content_h - pic_h + movie_pic + 12.0 + sp.interact_size.y + 2.0 * sp.item_spacing.y };
+    if as_movie > ui.ctx().data(|d| d.get_temp::<f32>(movie_h).unwrap_or(0.0)) {
+        ui.ctx().data_mut(|d| d.insert_temp(movie_h, as_movie));
     }
     (fill, beat_all, row_midi, stop)
 }
