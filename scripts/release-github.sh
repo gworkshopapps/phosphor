@@ -153,16 +153,18 @@ if [[ -z "${SKIP_FREEZE_CHECK:-}" ]]; then
       echo "CLICK_SWEEP skipped (SKIP_CLICK_SWEEP): the owner's word, this release only"
     fi
     # A system question left open on that Mac (a permission dialog of another app) sits over the middle of the screen
-    # and swallows the sweep's clicks (0.5.61, 62 clicks missed): it's hidden for the checks, never answered, and shown
-    # again after.
-    SYS_DIALOGS='tell application "System Events" to if exists process "UserNotificationCenter" then set visible of process "UserNotificationCenter" to'
-    ssh -o BatchMode=yes "$FREEZE_HOST" "osascript -e '$SYS_DIALOGS false'" >/dev/null 2>&1 || true
+    # and swallows the sweep's clicks (0.5.61, 62 clicks missed). Hiding it doesn't take it off the screen: it's moved
+    # (never answered) almost off the bottom-right corner of the test Mac's 1920x1080 screen (5 px left in sight, right of the status bar's last button even in full screen; a larger number is clamped back into view).
+    SYS_DIALOGS='tell application "System Events" to if exists process "UserNotificationCenter" then tell process "UserNotificationCenter" to repeat with w in windows
+set position of w to {1915, 1075}
+end repeat'
+    ssh -o BatchMode=yes "$FREEZE_HOST" "osascript -e '$SYS_DIALOGS'" >/dev/null 2>&1 || true
     if ! ssh -o BatchMode=yes "$FREEZE_HOST" "cd $FREEZE && ditto -xk Phosphor-mac.zip . && sh panel-check.sh Phosphor.app/Contents/MacOS/Phosphor && sh freeze-check.sh Phosphor.app/Contents/MacOS/Phosphor && sh freeze-check.sh Phosphor.app/Contents/MacOS/Phosphor && sh slow-quit-check.sh $FREEZE/Phosphor.app/Contents/MacOS/Phosphor$SWEEPS"; then
-      ssh -o BatchMode=yes "$FREEZE_HOST" "rm -rf $FREEZE; osascript -e '$SYS_DIALOGS true'" >/dev/null 2>&1 || true
+      ssh -o BatchMode=yes "$FREEZE_HOST" "rm -rf $FREEZE" || true
       echo "The panel, freeze or click check didn't pass on the other Mac: nothing published." >&2
       exit 1
     fi
-    ssh -o BatchMode=yes "$FREEZE_HOST" "rm -rf $FREEZE; osascript -e '$SYS_DIALOGS true'" >/dev/null 2>&1 || true
+    ssh -o BatchMode=yes "$FREEZE_HOST" "rm -rf $FREEZE" || true
   else
     # (The app as people get it: unpacked from the download; dist/Phosphor.app is gone once the disk image is made.)
     FREEZE=$(mktemp -d)
