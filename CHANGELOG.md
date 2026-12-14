@@ -4,6 +4,12 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.62 (2026-12-14)
+- Clips: clicking a clip no longer makes the panel jump down. When a layer went from a picture or a generator to a
+  movie, its row grew to make room for the movie's playhead and volume, and every row under it moved down. Every
+  row now keeps that room, so nothing moves.
+- Mac: a freeze report now says where Phosphor was stuck in more cases.
+
 ## 0.5.61 (2026-12-13)
 - When the graphics card resets (Windows does this after a picture takes too long to draw), Phosphor now starts
   again by itself and brings your show back as it was. Before, the window could stay blank until you closed it.
