@@ -383,6 +383,44 @@ fn drop_from(index: &mut HashMap<String, Entry>, gone: impl Fn(&Entry) -> bool) 
     freed
 }
 
+/// Files in the copies' folder that no copy owns (an index lost or from an older version, a copy cut short): they
+/// were never counted against the cap, so nothing ever removed them (owner cleared 40 GB, 2026-12-14). Anything not
+/// touched for an hour (a copy being written now is left alone). Also trims to the cap. Returns the bytes freed.
+pub fn drop_orphans() -> u64 {
+    let Some(c) = cache() else { return 0 };
+    let Ok(mut c) = c.lock() else { return 0 };
+    let owned: HashSet<PathBuf> = c.index.values().map(|e| PathBuf::from(&e.local)).collect();
+    let mut freed = orphans_in(&c.dir, &owned, Duration::from_secs(3600));
+    let before: u64 = c.index.values().map(|e| e.len).sum();
+    trim(&mut c);
+    let after: u64 = c.index.values().map(|e| e.len).sum();
+    if after < before {
+        save_index(&c);
+        freed += before - after;
+    }
+    freed
+}
+
+fn orphans_in(dir: &Path, owned: &HashSet<PathBuf>, age: Duration) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let now = std::time::SystemTime::now();
+    let mut freed = 0;
+    for e in entries.flatten() {
+        let path = e.path();
+        let Ok(m) = e.metadata() else { continue };
+        if m.is_dir() {
+            freed += orphans_in(&path, owned, age);
+            continue;
+        }
+        let name = e.file_name();
+        let old = m.modified().ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|d| d > age);
+        if old && name != "index.json" && !owned.contains(&path) && std::fs::remove_file(&path).is_ok() {
+            freed += m.len();
+        }
+    }
+    freed
+}
+
 /// Removes the least recently used copies until the cache fits its cap.
 fn trim(c: &mut Cache) {
     trim_to(c, cap_bytes());
@@ -409,6 +447,22 @@ fn trim_to(c: &mut Cache, cap: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_no_copy_owns_are_removed_once_old() {
+        let dir = std::env::temp_dir().join(format!("phosphor-orphans-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ab")).unwrap();
+        for f in ["index.json", "kept.mov", "ab/lost.mov", "cut.mov.part"] {
+            std::fs::write(dir.join(f), b"1234").unwrap();
+        }
+        let owned: HashSet<PathBuf> = [dir.join("kept.mov")].into_iter().collect();
+        assert_eq!(orphans_in(&dir, &owned, Duration::from_secs(3600)), 0, "nothing an hour old yet");
+        assert_eq!(orphans_in(&dir, &owned, Duration::ZERO), 8, "the lost copy and the cut-short one");
+        assert!(dir.join("kept.mov").exists() && dir.join("index.json").exists());
+        assert!(!dir.join("ab/lost.mov").exists() && !dir.join("cut.mov.part").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn only_movies_on_other_drives_are_copied() {

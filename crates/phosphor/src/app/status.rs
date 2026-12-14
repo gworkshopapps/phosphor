@@ -169,6 +169,11 @@ impl PhosphorApp {
                         self.toggle_library();
                     }
                     ui.separator();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        crate::panels::cache::cache_status(ui, &mut self.state);
+                        ui.separator();
+                    }
                     let cpu_color = if whole >= 70.0 { theme::DANGER } else if whole >= 40.0 { theme::WARN } else { crate::theme::weak() };
                     ui.add_sized([70.0, 16.0], egui::Label::new(RichText::new(format!("CPU {whole:>3.0}%")).small().monospace().color(cpu_color)))
                         .on_hover_text(format!("Phosphor's share of the whole computer ({cores:.0} cores). Counted per core, as Activity Monitor does: {:.0}%", s.cpu_percent));

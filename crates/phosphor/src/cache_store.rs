@@ -113,13 +113,31 @@ static MEASURING: AtomicBool = AtomicBool::new(false);
 /// How much the cache holds, measured on a thread of its own at most every few seconds (a settings row draws every
 /// frame). None until the first measure is in.
 pub fn usage() -> Option<u64> {
+    usage_within(Duration::from_secs(5))
+}
+
+/// The same, for the status bar (always on screen): measured again at most once a minute.
+pub fn usage_now_and_then() -> Option<u64> {
+    usage_within(Duration::from_secs(60))
+}
+
+/// Free space on the disk the cache is on, as of the last measure (None where it can't be told).
+pub fn disk_free() -> Option<u64> {
+    *FREE.lock().ok()?
+}
+static FREE: Mutex<Option<u64>> = Mutex::new(None);
+
+fn usage_within(age: Duration) -> Option<u64> {
     let known = *USAGE.lock().ok()?;
-    if known.is_none_or(|(_, at)| at.elapsed() > Duration::from_secs(5)) && !MEASURING.swap(true, Ordering::Relaxed) {
+    if known.is_none_or(|(_, at)| at.elapsed() > age) && !MEASURING.swap(true, Ordering::Relaxed) {
         let _ = std::thread::Builder::new().name("cache-size".into()).spawn(|| {
             // The settings folder's cache, and the moved folders (one that couldn't move is in there: counted once).
             let kept = settings_cache();
             let elsewhere: u64 = MOVED.iter().filter_map(|n| folder(n)).filter(|d| kept.as_ref().is_none_or(|k| !d.starts_with(k))).map(|d| size_of(&d)).sum();
             let bytes = kept.map_or(0, |k| size_of(&k)) + elsewhere;
+            if let Ok(mut f) = FREE.lock() {
+                *f = folder("clips").or_else(settings_cache).and_then(|d| crate::convert::free_space(&d.to_string_lossy()));
+            }
             if let Ok(mut u) = USAGE.lock() {
                 *u = Some((bytes, Instant::now()));
             }
@@ -152,20 +170,62 @@ pub fn clear() {
     });
 }
 
-/// The clean-up at launch: clip copies and thumbnails not used for `days()` go (0 = never).
+/// The clean-up at launch: clip copies and thumbnails not used for `days()` go (0 = never); files no copy owns go; and
+/// whatever the age, the copies are trimmed to their limit and the thumbnails to theirs, the longest unused first.
 pub fn sweep() {
     let days = days();
-    if days == 0 {
-        return;
-    }
     let _ = std::thread::Builder::new().name("cache-sweep".into()).spawn(move || {
-        let age = Duration::from_secs(days as u64 * 86_400);
-        let clips = crate::media::clip_cache::drop_unused(age.as_secs());
-        let thumbs = crate::thumbs::cache_dir().map_or(0, |d| remove_older(&d, Some(age)));
+        let (mut clips, mut thumbs) = (0, 0);
+        if days > 0 {
+            let age = Duration::from_secs(days as u64 * 86_400);
+            clips += crate::media::clip_cache::drop_unused(age.as_secs());
+            thumbs += crate::thumbs::cache_dir().map_or(0, |d| remove_older(&d, Some(age)));
+        }
+        clips += crate::media::clip_cache::drop_orphans();
+        thumbs += crate::thumbs::cache_dir().map_or(0, |d| trim_oldest(&d, thumbs_cap()));
         if clips + thumbs > 0 {
-            log::info!("cache clean-up: {} of clip copies and {} of thumbnails not used for {days} days", size_text(clips), size_text(thumbs));
+            log::info!("cache clean-up: {} of clip copies and {} of thumbnails (unused, left over or over the limit)", size_text(clips), size_text(thumbs));
+            forget_usage();
         }
     });
+}
+
+/// The thumbnails' limit: a tenth of the clip copies' (at least 1 GB).
+fn thumbs_cap() -> u64 {
+    (crate::media::clip_cache::cap_gb() as u64 * (1 << 30) / 10).max(1 << 30)
+}
+
+/// Removes the files in `dir` used longest ago (oldest change first) until what's left fits `cap`. Returns the bytes freed.
+fn trim_oldest(dir: &Path, cap: u64) -> u64 {
+    fn all(dir: &Path, out: &mut Vec<(PathBuf, u64, SystemTime)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for e in entries.flatten() {
+            let Ok(m) = e.metadata() else { continue };
+            if m.is_dir() {
+                all(&e.path(), out);
+            } else {
+                out.push((e.path(), m.len(), m.modified().unwrap_or(SystemTime::UNIX_EPOCH)));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    all(dir, &mut files);
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    if total <= cap {
+        return 0;
+    }
+    files.sort_by_key(|f| f.2);
+    let mut freed = 0;
+    for (path, len, _) in files {
+        if total <= cap {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total -= len;
+            freed += len;
+        }
+    }
+    freed
 }
 
 /// Removes the files in `dir` (and its folders) last used longer ago than `age` (None = all). Returns the bytes freed.
@@ -190,6 +250,23 @@ fn remove_older(dir: &Path, age: Option<Duration>) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trimming_keeps_the_newest_within_the_limit() {
+        let dir = std::env::temp_dir().join(format!("phosphor-trim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        for (i, f) in ["old.png", "sub/mid.png", "new.png"].iter().enumerate() {
+            let p = dir.join(f);
+            std::fs::write(&p, [0u8; 100]).unwrap();
+            let t = SystemTime::now() - Duration::from_secs(1000 - i as u64 * 100);
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(t).unwrap();
+        }
+        assert_eq!(trim_oldest(&dir, 300), 0, "fits already");
+        assert_eq!(trim_oldest(&dir, 150), 200);
+        assert!(dir.join("new.png").exists() && !dir.join("old.png").exists() && !dir.join("sub/mid.png").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_cache_folder_moves_once_and_stays_put_when_it_cant() {
