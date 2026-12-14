@@ -668,7 +668,10 @@ fn stuck_at(pid: u32) -> Result<String, String> {
     }
     let path = main_thread_path(&text);
     if path.is_empty() {
-        return Err(format!("no main thread in the sample ({} bytes; {})", text.len(), said()));
+        // The call graph's first lines go with it: what the threads were labelled when none could be read (a sample
+        // format this parser doesn't know yet shows up in the next report instead of staying a guess).
+        let head: String = text.lines().skip_while(|l| !l.contains("Call graph:")).skip(1).take(3).map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join(" | ");
+        return Err(format!("no main thread in the sample ({} bytes; {}; call graph: {})", text.len(), said(), head.chars().take(300).collect::<String>()));
     }
     Ok(path.join(" > "))
 }
