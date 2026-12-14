@@ -750,7 +750,11 @@ fn verdict(beat_moved: bool, stuck: &Result<String, String>, looked_blind: bool)
 /// ("PhosphorApp::render"; released builds carry no line tables). Ends with what the innermost frame waits in when
 /// that's outside Phosphor ("in libsystem_kernel.dylib: __psynch_cvwait": a lock, the graphics card…).
 fn main_thread_path(report: &str) -> Vec<String> {
-    let mut lines = report.lines().skip_while(|l| !l.contains("com.apple.main-thread")).skip(1);
+    // The main thread is labelled by the dispatch queue it is running: while it waits inside another queue's work
+    // (a freeze, report #352, 0.5.61) it carries that queue's name instead of com.apple.main-thread. `sample` always
+    // lists it first, so the first thread of the call graph is taken when no thread says it's the main one.
+    let main = if report.contains("com.apple.main-thread") { "com.apple.main-thread" } else { "Thread_" };
+    let mut lines = report.lines().skip_while(|l| !l.contains("Call graph:")).skip_while(|l| !l.contains(main)).skip(1);
     let mut out: Vec<String> = Vec::new();
     let mut depth = 0;
     let mut innermost: Option<(String, String)> = None;
@@ -1180,6 +1184,9 @@ mod tests {
     fn newer_rust_names_in_a_freeze_sample_are_decoded() {
         let report = "Call graph:\n    2600 Thread_1   DispatchQueue_1: com.apple.main-thread  (serial)\n    + 2600 start  (in dyld) + 6992  [0x1]\n    + ! 2600 _RNvNtCs1234_8phosphor3app6render  (in Phosphor) + 3  [0x3]\n    + !   2600 __psynch_cvwait  (in libsystem_kernel.dylib) + 8  [0x5]\n    1 Thread_2\n";
         assert_eq!(super::main_thread_path(report), ["app::render", "in libsystem_kernel.dylib: __psynch_cvwait"]);
+        // The main thread waiting inside another queue's work is labelled with that queue (report #352).
+        let other_queue = report.replace("DispatchQueue_1: com.apple.main-thread  (serial)", "DispatchQueue_57: com.apple.CoreAnimation.render  (serial)");
+        assert_eq!(super::main_thread_path(&other_queue), ["app::render", "in libsystem_kernel.dylib: __psynch_cvwait"]);
     }
 
     #[test]
