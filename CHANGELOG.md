@@ -4,6 +4,15 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.63 (2026-12-14)
+- Control Phosphor from a terminal or a script: `phosphor ctl list` shows every control with its value, and `phosphor
+  ctl set /phosphor/master 50%`, `phosphor ctl clip 1 2`, `phosphor ctl column 3`, `phosphor ctl blackout` and
+  `phosphor ctl look picture.jpg` work on the Phosphor that's open. `phosphor ctl help` lists them all.
+- AI assistants and the command line can be switched off together: MIDI / OSC panel › Scripts and AI tools (on
+  unless you turn it off). Both only work from this computer.
+- Add phosphor command (same place) lets a terminal find `phosphor`: on the Mac it asks for your password once. The
+  Windows installer adds it for you; untick the box if you'd rather not.
+
 ## 0.5.62 (2026-12-14)
 - Clips: clicking a clip no longer makes the panel jump down. When a layer went from a picture or a generator to a
   movie, its row grew to make room for the movie's playhead and volume, and every row under it moved down. Every
