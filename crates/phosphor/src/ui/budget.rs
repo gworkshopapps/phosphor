@@ -81,7 +81,8 @@ mod tests {
             ("ComboBox::from_id_salt(", "ui::dropdown (it makes room, and is a submenu inside a menu)", &["ui/kit/fields.rs", "ui/budget.rs"]),
             ("Command::new(\"open\")", "os::open / os::reveal", &["os.rs"]),
             (".dnd_release_payload", "ui::drop_payload", &["ui/widgets.rs"]),
-            ("Command::new(", "os::command (no console window on Windows)", &["os.rs", "media/video/tests.rs", "ui/budget.rs"]),
+            // (bin/phosphor-console.rs is the terminal's Phosphor.com: its child shares its console on purpose.)
+            ("Command::new(", "os::command (no console window on Windows)", &["os.rs", "media/video/tests.rs", "ui/budget.rs", "bin/phosphor-console.rs"]),
         ];
         let mut bad = Vec::new();
         for (rel, text) in sources() {

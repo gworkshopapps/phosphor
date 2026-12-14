@@ -3,6 +3,7 @@ name = "phosphor"
 version = "0.5.62"
 license = "GPL-3.0-or-later"
 edition = "2024"
+default-run = "phosphor"
 
 [features]
 # Screen and window capture and system sound (ScreenCaptureKit: macOS 12.3 and later). The build for older Intel Macs

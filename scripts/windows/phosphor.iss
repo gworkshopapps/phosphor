@@ -3,6 +3,8 @@
 ;   ISCC /DAppVersion=0.2.95 /DSourceDir=dist\Phosphor /Odist scripts\windows\phosphor.iss
 ; Installs for the current user (no admin prompt) into their own Programs folder, where Phosphor's updater can
 ; replace its files. Start menu shortcut, optional desktop shortcut, .phosphor projects open in Phosphor, uninstaller.
+; The `phosphor` command (Phosphor.com runs Phosphor.exe and waits, so `phosphor ctl list` works in a terminal): the
+; install folder is added to the user's PATH unless that box is unticked, and taken out again on uninstall.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -32,9 +34,11 @@ UninstallDisplayIcon={app}\Phosphor.exe
 SetupIconFile=..\..\assets\icon.ico
 CloseApplications=yes
 ChangesAssociations=yes
+ChangesEnvironment=yes
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
+Name: "addtopath"; Description: "Add the phosphor command to the command line (PATH), for scripts and AI tools"; GroupDescription: "Command line:"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -61,9 +65,46 @@ Root: HKCU; Subkey: "Software\Classes\Phosphor.Pack"; ValueType: string; ValueDa
 Root: HKCU; Subkey: "Software\Classes\Phosphor.Pack\DefaultIcon"; ValueType: string; ValueData: "{app}\Phosphor.exe,0"
 Root: HKCU; Subkey: "Software\Classes\Phosphor.Pack\shell\open\command"; ValueType: string; ValueData: """{app}\Phosphor.exe"" ""%1"""
 
+; The phosphor command: this folder on the user's PATH (once).
+Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: addtopath; Check: NotOnPath(ExpandConstant('{app}'))
+
 [Run]
 Filename: "{app}\Phosphor.exe"; Description: "Open Phosphor now"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 ; Files the updater leaves behind ("<name>.old" while the old ones were in use).
 Type: files; Name: "{app}\*.old"
+
+[Code]
+{ Is this folder on the user's PATH already? (An update doesn't add it twice.) }
+function NotOnPath(Dir: string): Boolean;
+var
+  Path: string;
+begin
+  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', Path) then
+  begin
+    Result := True;
+    exit;
+  end;
+  Result := Pos(';' + Uppercase(Dir) + ';', ';' + Uppercase(Path) + ';') = 0;
+end;
+
+{ Uninstall: the folder comes off the user's PATH again (the rest of PATH is left as it was). }
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Path, Dir: string;
+  P: Integer;
+begin
+  if CurUninstallStep <> usPostUninstall then
+    exit;
+  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', Path) then
+    exit;
+  Dir := ExpandConstant('{app}');
+  P := Pos(';' + Uppercase(Dir) + ';', ';' + Uppercase(Path) + ';');
+  if P = 0 then
+    exit;
+  Path := ';' + Path + ';';
+  Delete(Path, P, Length(Dir) + 1);
+  Path := Copy(Path, 2, Length(Path) - 2);
+  RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', Path);
+end;

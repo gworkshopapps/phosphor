@@ -40,6 +40,8 @@ mod net;
 #[cfg(not(target_arch = "wasm32"))]
 mod mcp;
 #[cfg(not(target_arch = "wasm32"))]
+mod cli;
+#[cfg(not(target_arch = "wasm32"))]
 mod lasers;
 #[cfg(not(target_arch = "wasm32"))]
 mod net_tls;
@@ -269,6 +271,10 @@ fn main() -> eframe::Result {
     if args.get(1).map(String::as_str) == Some("--mcp") {
         mcp::run();
         return Ok(());
+    }
+    // The command line: `Phosphor ctl list`, `Phosphor ctl set /phosphor/master 0.5`… (cli.rs).
+    if args.get(1).map(String::as_str) == Some("ctl") {
+        std::process::exit(cli::run(&args[2..]));
     }
     // Opens one FFGL plugin and prints what it says (run by the plugin scan, so a bad plugin only takes this down).
     #[cfg(target_os = "macos")]

@@ -20,19 +20,35 @@ pub struct Link {
     /// The Session server (pictures for `look`), while it runs.
     #[serde(default)]
     pub session_port: Option<u16>,
+    /// "Scripts and AI tools" switched off in Phosphor: the command line and assistants are turned away.
+    #[serde(default)]
+    pub off: bool,
 }
 
 const LINK_FILE: &str = "ai-link.json";
 
+/// The "Scripts and AI tools" switch of the open app (MIDI / OSC panel); written into the link with the ports.
+static ALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 /// Called by the open app whenever OSC (re)starts: the OSC ports (the Session's port written there is kept).
 pub fn write_link(link: &Link) {
     let session_port = read_link().and_then(|l| l.session_port);
-    store_link(&Link { session_port, ..link.clone() });
+    store_link(&Link { session_port, off: !ALLOWED.load(std::sync::atomic::Ordering::Relaxed), ..link.clone() });
+}
+
+/// The switch was set (at start and when it's flipped): the link says so straight away.
+pub fn set_allowed(on: bool) {
+    let was = ALLOWED.swap(on, std::sync::atomic::Ordering::Relaxed);
+    if was != on
+        && let Some(link) = read_link()
+    {
+        store_link(&Link { off: !on, ..link });
+    }
 }
 
 /// Called by the open app when the Session server starts (`Some(port)`) or stops (`None`).
 pub fn note_session_port(port: Option<u16>) {
-    let link = read_link().unwrap_or(Link { osc_port: 0, query_port: 0, session_port: None });
+    let link = read_link().unwrap_or(Link { osc_port: 0, query_port: 0, session_port: None, off: !ALLOWED.load(std::sync::atomic::Ordering::Relaxed) });
     if link.session_port != port {
         store_link(&Link { session_port: port, ..link });
     }
@@ -45,7 +61,7 @@ fn store_link(link: &Link) {
     }
 }
 
-fn read_link() -> Option<Link> {
+pub(crate) fn read_link() -> Option<Link> {
     serde_json::from_str(&std::fs::read_to_string(crate::show::storage_dir()?.join(LINK_FILE)).ok()?).ok()
 }
 
@@ -143,8 +159,12 @@ fn tools() -> Value {
     ])
 }
 
-fn call(name: &str, args: &Value, link: &impl Fn() -> Option<Link>) -> Result<Value, String> {
+/// One tool: also what `Phosphor ctl` runs (cli.rs).
+pub(crate) fn call(name: &str, args: &Value, link: &impl Fn() -> Option<Link>) -> Result<Value, String> {
     let link = link().ok_or("Phosphor isn't open (or hasn't been opened yet on this computer). Open it, then try again.")?;
+    if link.off {
+        return Err("Scripts and AI tools are switched off in Phosphor (MIDI / OSC panel › Scripts and AI tools).".into());
+    }
     // Only the Session wrote the link: OSC hasn't been on yet.
     if name != "look" && link.query_port == 0 {
         return Err("Turn on OSC in Phosphor (the MIDI / OSC panel), then try again.".into());
@@ -268,7 +288,7 @@ mod tests {
         ]);
         let osc = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         osc.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-        let link = Link { osc_port: osc.local_addr().unwrap().port(), query_port: query.port, session_port: None };
+        let link = Link { osc_port: osc.local_addr().unwrap().port(), query_port: query.port, session_port: None, off: false };
         let ask = |id: u64, method: &str, params: Value| handle(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }), || Some(link.clone())).unwrap();
         let text = |r: &Value| r["result"]["content"][0]["text"].as_str().unwrap_or("").to_string();
 

@@ -261,6 +261,8 @@ pub struct ControlHub {
     /// Stream Decks while switched on.
     #[cfg(not(target_arch = "wasm32"))]
     stream_deck: Option<crate::streamdeck::Decks>,
+    /// "Scripts and AI tools": `Phosphor ctl` and AI assistants (`Phosphor --mcp`) may drive this Phosphor.
+    scripts: bool,
 }
 
 /// The most sACN universes DMX in listens to.
@@ -292,11 +294,13 @@ pub struct ControlSettings {
     pub stream_deck: bool,
     /// Every control's changes go out as OSC to this "host:port" on their built-in addresses ("" = off).
     pub send_all: String,
+    /// The command line (`Phosphor ctl`) and AI assistants (`Phosphor --mcp`) may drive Phosphor (on unless switched off).
+    pub scripts: bool,
 }
 
 impl Default for ControlSettings {
     fn default() -> Self {
-        Self { osc_port: DEFAULT_OSC_PORT, osc_extra_ports: Vec::new(), feedback: true, feedback_port: DEFAULT_FEEDBACK_PORT, soft_takeover: true, pickup_near: PICKUP_NEAR, takeover_glide: false, clip_lights: CLIP_LIGHTS[0].1, clock_out_port: String::new(), mtc_out_port: String::new(), mtc_time_of_day: false, ltc_out_pair: None, dmx_in: false, dmx_in_universes: 32, arduino_port: String::new(), stream_deck: false, send_all: String::new() }
+        Self { osc_port: DEFAULT_OSC_PORT, osc_extra_ports: Vec::new(), feedback: true, feedback_port: DEFAULT_FEEDBACK_PORT, soft_takeover: true, pickup_near: PICKUP_NEAR, takeover_glide: false, clip_lights: CLIP_LIGHTS[0].1, clock_out_port: String::new(), mtc_out_port: String::new(), mtc_time_of_day: false, ltc_out_pair: None, dmx_in: false, dmx_in_universes: 32, arduino_port: String::new(), stream_deck: false, send_all: String::new(), scripts: true }
     }
 }
 
@@ -349,6 +353,7 @@ impl ControlHub {
         hub.mtc_time_of_day = s.mtc_time_of_day;
         hub.ltc_out_pair = s.ltc_out_pair;
         hub.send_all = s.send_all;
+        hub.set_scripts(s.scripts);
         hub.reconnect();
         hub.dmx_in_universes = s.dmx_in_universes.clamp(1, DMX_IN_MAX_UNIVERSES);
         hub.set_dmx_in(s.dmx_in);
@@ -358,7 +363,20 @@ impl ControlHub {
     }
 
     pub fn settings(&self) -> ControlSettings {
-        ControlSettings { osc_port: self.osc_port, osc_extra_ports: self.osc_extra_ports.clone(), feedback: self.feedback, feedback_port: self.feedback_port, soft_takeover: self.soft_takeover, pickup_near: self.pickup_near, takeover_glide: self.takeover_glide, clip_lights: self.clip_lights, clock_out_port: self.clock_out_port.clone(), mtc_out_port: self.mtc_out_port.clone(), mtc_time_of_day: self.mtc_time_of_day, ltc_out_pair: self.ltc_out_pair, dmx_in: self.dmx_in(), dmx_in_universes: self.dmx_in_universes, arduino_port: self.arduino_port(), stream_deck: self.stream_deck_on(), send_all: self.send_all.clone() }
+        ControlSettings { osc_port: self.osc_port, osc_extra_ports: self.osc_extra_ports.clone(), feedback: self.feedback, feedback_port: self.feedback_port, soft_takeover: self.soft_takeover, pickup_near: self.pickup_near, takeover_glide: self.takeover_glide, clip_lights: self.clip_lights, clock_out_port: self.clock_out_port.clone(), mtc_out_port: self.mtc_out_port.clone(), mtc_time_of_day: self.mtc_time_of_day, ltc_out_pair: self.ltc_out_pair, dmx_in: self.dmx_in(), dmx_in_universes: self.dmx_in_universes, arduino_port: self.arduino_port(), stream_deck: self.stream_deck_on(), send_all: self.send_all.clone(), scripts: self.scripts }
+    }
+
+    /// "Scripts and AI tools" on or off: the link file the command line and assistants read says so at once.
+    pub fn set_scripts(&mut self, on: bool) {
+        self.scripts = on;
+        #[cfg(not(target_arch = "wasm32"))]
+        if !cfg!(test) {
+            crate::mcp::set_allowed(on);
+        }
+    }
+
+    pub fn scripts_on(&self) -> bool {
+        self.scripts
     }
 
     /// Connects to an Arduino board on this USB port ("" = none); its pins become controller input.
@@ -549,6 +567,7 @@ impl ControlHub {
             arduino: None,
             #[cfg(not(target_arch = "wasm32"))]
             stream_deck: None,
+            scripts: true,
             fresh: HashMap::new(),
             sent: HashMap::new(),
             feedback_ips: Vec::new(),
@@ -606,7 +625,7 @@ impl ControlHub {
             if let Some(q) = &self.oscquery {
                 // Where AI assistants (`Phosphor --mcp`) find this Phosphor.
                 if !cfg!(test) {
-                    crate::mcp::write_link(&crate::mcp::Link { osc_port: self.osc_port, query_port: q.port, session_port: None });
+                    crate::mcp::write_link(&crate::mcp::Link { osc_port: self.osc_port, query_port: q.port, session_port: None, off: false });
                 }
                 self.osc_status.push_str(" · ");
                 self.osc_status.push_str(&format!("OSC Query on http://{}:{}", self.local_ip.clone().unwrap_or_else(|| "localhost".into()), q.port));

@@ -78,6 +78,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist\Phosphor | Out-Null
           Copy-Item target\release\phosphor.exe dist\Phosphor\Phosphor.exe
+          # The terminal's `phosphor` (runs Phosphor.exe and waits): see src/bin/phosphor-console.rs.
+          Copy-Item target\release\phosphor-console.exe dist\Phosphor\Phosphor.com
           Copy-Item "$env:FFMPEG_DIR\bin\*.dll" dist\Phosphor\
           Copy-Item "$env:FFMPEG_DIR\bin\ffmpeg.exe" dist\Phosphor\
           Copy-Item -Recurse assets\isf dist\Phosphor\isf

@@ -47,7 +47,7 @@ fn settings(ui: &mut egui::Ui, st: &mut State) {
     super::phone_section(ui, st);
     ui.add_space(4.0);
     #[cfg(not(target_arch = "wasm32"))]
-    ai_assistants(ui);
+    ai_assistants(ui, &mut st.control);
     let control = &mut st.control;
     // What a fader does when it disagrees with the screen.
     crate::ui::toolbar(ui, |ui| {
@@ -540,18 +540,33 @@ fn learn_row_menu(ui: &mut egui::Ui, comp: &phosphor_engine::Composition, select
     go
 }
 
-/// AI assistants (any app that speaks MCP) drive Phosphor through `Phosphor --mcp` (mcp.rs): copy its setup.
+/// Scripts and AI assistants: `Phosphor ctl …` (cli.rs) and `Phosphor --mcp` (mcp.rs) drive this Phosphor over OSC
+/// on this computer. One switch turns both away; copy the MCP setup; add the `phosphor` command to the terminal.
 #[cfg(not(target_arch = "wasm32"))]
-fn ai_assistants(ui: &mut egui::Ui) {
-    let exe = std::env::current_exe().map_or_else(|_| "/Applications/Phosphor.app/Contents/MacOS/Phosphor".into(), |p| p.display().to_string());
+fn ai_assistants(ui: &mut egui::Ui, control: &mut crate::control::ControlHub) {
+    let exe = std::env::current_exe().map_or_else(|_| "/Applications/Phosphor VJ.app/Contents/MacOS/Phosphor".into(), |p| p.display().to_string());
     crate::ui::toolbar(ui, |ui| {
-        ui.label(label(icon::SPARKLE, "AI assistants"));
-        if crate::ui::command(ui, "Copy MCP settings").on_hover_text("Phosphor's MCP server settings (JSON): add them to your AI app's MCP servers").clicked() {
-            let config = serde_json::json!({ "mcpServers": { "phosphor": { "command": exe, "args": ["--mcp"] } } });
-            ui.ctx().copy_text(serde_json::to_string_pretty(&config).unwrap_or_default());
+        let mut on = control.scripts_on();
+        if crate::ui::toggle(ui, &mut on, label(icon::SPARKLE, "Scripts and AI tools"))
+            .on_hover_text("The phosphor command and AI assistants (MCP) may see and change Phosphor's controls on this computer")
+            .changed()
+        {
+            control.set_scripts(on);
         }
-    help(ui, "An AI assistant can list Phosphor's controls, set them and look at the output (while the Session is on). It talks to Phosphor over OSC on this computer, like TouchOSC.");
+        if on {
+            if crate::ui::command(ui, "Copy MCP settings").on_hover_text("Phosphor's MCP server settings (JSON): add them to your AI app's MCP servers").clicked() {
+                let config = serde_json::json!({ "mcpServers": { "phosphor": { "command": exe, "args": ["--mcp"] } } });
+                ui.ctx().copy_text(serde_json::to_string_pretty(&config).unwrap_or_default());
+            }
+            if crate::ui::command(ui, "Add phosphor command").on_hover_text("So a terminal knows phosphor (the Mac asks for your password once)").clicked() {
+                crate::cli::install_command();
+            }
+            help(ui, "AI assistants can list Phosphor's controls, set them and look at the output (while the Session is on). In a terminal: phosphor ctl list, phosphor ctl set /phosphor/master 0.5, phosphor ctl clip 1 2. Both talk to Phosphor over OSC on this computer, like TouchOSC.");
+        }
     });
+    if let Some(said) = crate::cli::install_status() {
+        hint(ui, &said);
+    }
 }
 
 #[cfg(test)]
