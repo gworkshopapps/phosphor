@@ -1343,6 +1343,28 @@ impl PhosphorApp {
                 println!("QUICK collection: {c} watching {folder}, playing on layer {id}");
                 continue;
             }
+            if name == "cueloop" {
+                // A group of three cues that follow on every 0.5 s, the last looping back to the first (#365); run
+                // 4 s of frames and print the cues it went through.
+                for k in 1..=3 {
+                    let mut cue = self.state.comp.record_cue(format!("Origen {k}"));
+                    cue.group = "ORIGEN".into();
+                    cue.fade = 0.0;
+                    cue.follow = 0.5;
+                    cue.loop_back = k == 3;
+                    self.state.comp.cues.cues.push(cue);
+                }
+                self.state.go_cue(0, now);
+                let mut seen = Vec::new();
+                for f in 0..240 {
+                    self.state.run_cues(now + f as f64 / 60.0);
+                    if seen.last() != self.state.cue_run.current.as_ref() {
+                        seen.push(self.state.cue_run.current.unwrap_or(99));
+                    }
+                }
+                println!("CUELOOP visited={seen:?}");
+                continue;
+            }
             if name == "cues" {
                 // Three cues; cue 1 follows on after 1 s; random never repeats the cue that's on; the countdown.
                 for k in 1..=3 {

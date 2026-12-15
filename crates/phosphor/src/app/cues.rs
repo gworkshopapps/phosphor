@@ -119,14 +119,14 @@ impl State {
     pub fn next_cue_in(&self, now: f64) -> Option<(usize, f64)> {
         let follow = self.cue_run.current.and_then(|c| {
             let cue = self.comp.cues.cues.get(c)?;
-            (cue.follow > 0.0 && c + 1 < self.comp.cues.cues.len()).then_some(())?;
+            let target = self.comp.cues.follow_target(c)?;
             // Still fading in: the follow time starts once it lands.
             let left = match (self.cue_run.landed, &self.cue_run.fade) {
                 (Some(landed), _) => cue.follow as f64 - (now - landed),
                 (None, Some(f)) => (f.secs - (now as f32 - f.start)).max(0.0) as f64 + cue.follow as f64,
                 (None, None) => return None,
             };
-            Some((c + 1, left.max(0.0)))
+            Some((target, left.max(0.0)))
         });
         let timed = self.timecode(now).and_then(|tc| {
             self.comp.cues.cues.iter().enumerate().filter_map(|(i, c)| c.at.filter(|a| *a as f64 > tc).map(|a| (i, a as f64 - tc))).min_by(|a, b| a.1.total_cmp(&b.1))
@@ -330,7 +330,9 @@ impl State {
             && now - landed >= cue.follow as f64
         {
             self.cue_run.landed = None;
-            self.cue_next(now);
+            if let Some(target) = self.comp.cues.follow_target(cur) {
+                self.go_cue(target, now);
+            }
         }
         // Daily schedules (installations), checked against the wall clock.
         if self.comp.cues.cues.iter().any(|c| c.daily.is_some()) {

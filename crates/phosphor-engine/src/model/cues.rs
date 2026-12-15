@@ -79,6 +79,9 @@ pub struct Cue {
     pub fade: f32,
     /// Go to the next cue this many seconds after this one finished fading in (0 = wait for GO).
     pub follow: f32,
+    /// With `follow`: go back to the first cue of this cue's group (of the list when it has no group) instead of the
+    /// next one, so the group plays round and round (report #365: a show's scenes looping until the next GO).
+    pub loop_back: bool,
     /// Fire at this timecode (seconds), when the cue list follows a timecode.
     pub at: Option<f32>,
     /// Fire every day at this local time (seconds since midnight), for installations: lights up at 18:00, off at 02:00.
@@ -100,7 +103,7 @@ pub struct Cue {
 
 impl Default for Cue {
     fn default() -> Self {
-        Self { id: 0, name: "Cue".into(), layers: Vec::new(), slices: Vec::new(), lasers: Vec::new(), laser_master: 1.0, sets_lasers: true, master_fade: 1.0, fade: 2.0, follow: 0.0, at: None, daily: None, days: 0, sets_sources: true, sets_master: true, sets_slices: true, group: String::new() }
+        Self { id: 0, name: "Cue".into(), layers: Vec::new(), slices: Vec::new(), lasers: Vec::new(), laser_master: 1.0, sets_lasers: true, master_fade: 1.0, fade: 2.0, follow: 0.0, loop_back: false, at: None, daily: None, days: 0, sets_sources: true, sets_master: true, sets_slices: true, group: String::new() }
     }
 }
 
@@ -158,6 +161,26 @@ impl CueList {
             prev = Some(c.group.as_str());
         }
         out
+    }
+
+    /// The first cue of the group cue `i` is in (0 when it has no group: the list's first cue).
+    pub fn group_start(&self, i: usize) -> usize {
+        let Some(g) = self.cues.get(i).map(|c| c.group.as_str()).filter(|g| !g.is_empty()) else { return 0 };
+        let mut start = i;
+        while start > 0 && self.cues[start - 1].group == g {
+            start -= 1;
+        }
+        start
+    }
+
+    /// Where cue `i`'s "then next" goes: the next cue, or back to its group's first cue when it loops. None when it
+    /// doesn't follow on, or it's the last cue and doesn't loop.
+    pub fn follow_target(&self, i: usize) -> Option<usize> {
+        let cue = self.cues.get(i).filter(|c| c.follow > 0.0)?;
+        if cue.loop_back {
+            return Some(self.group_start(i));
+        }
+        (i + 1 < self.cues.len()).then_some(i + 1)
     }
 
     /// The cue to go to after `quiet` seconds with nobody touching anything (when idle cues are on and it's time).
@@ -517,6 +540,21 @@ fn csv_row(line: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_looping_cue_goes_back_to_its_groups_first_cue() {
+        let cue = |group: &str, follow: f32, loop_back: bool| Cue { group: group.into(), follow, loop_back, ..Default::default() };
+        let list = CueList {
+            cues: vec![cue("", 0.0, false), cue("A", 4.0, false), cue("A", 4.0, false), cue("A", 4.0, true), cue("B", 2.0, true), cue("", 3.0, true)],
+            ..Default::default()
+        };
+        assert_eq!(list.follow_target(0), None, "no follow: waits for GO");
+        assert_eq!(list.follow_target(1), Some(2));
+        assert_eq!(list.follow_target(3), Some(1), "the group's last cue loops to its first");
+        assert_eq!(list.follow_target(4), Some(4), "a one-cue group loops onto itself");
+        assert_eq!(list.follow_target(5), Some(0), "no group: back to the list's first cue");
+        assert_eq!(list.group_start(2), 1);
+    }
+
     use super::*;
 
     /// A cue keeps each laser's look and brightness and the lasers' master: going to it switches the look at once,
