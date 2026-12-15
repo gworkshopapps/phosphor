@@ -117,17 +117,10 @@ impl PhosphorApp {
                     }
                 }
                 Purpose::ImportFiles => {
-                    // Importing while a collection is showing puts the files in it (else you'd not see them).
-                    let into = match &st.media_view.filter {
-                        crate::panels::MediaFilter::Collection(c) => Some(c.clone()),
-                        _ => None,
-                    };
-                    for p in &paths {
-                        st.comp.add_media_to(&name_of(p), &p.to_string_lossy(), into.as_deref());
-                    }
-                    if let Some(c) = into {
-                        st.notice = Some(crate::ui::plural(paths.len(), "{0} file added to \"{1}\"", "{0} files added to \"{1}\"").replace("{1}", &c));
-                    }
+                    // The same as files dropped on the Media panel: shown where they went, with a notice (report
+                    // #364: Add › Files "did nothing" while the panel showed Favorites, a watched folder or Online).
+                    let files: Vec<(String, Option<String>)> = paths.iter().map(|p| (name_of(p), Some(p.to_string_lossy().into_owned()))).collect();
+                    st.notice = Some(add_to_media_only(st, &files));
                 }
                 Purpose::WatchFolder => {
                     // A watched folder is a collection (like a VDMX media bin page): named after the folder, every
@@ -706,6 +699,11 @@ fn add_to_media_only(st: &mut State, files: &[(String, Option<String>)]) -> Stri
     // Somewhere the new files wouldn't show (Favorites, a watched folder, Online…): show Added files.
     if into.is_none() && !matches!(st.media_view.source, MediaSource::All | MediaSource::Added | MediaSource::Recent) {
         st.media_view.show(MediaSource::Added, None);
+    }
+    // A search or a Videos / Pictures filter would hide them too.
+    if count > 0 {
+        st.media_view.search.clear();
+        st.media_view.only = crate::panels::MediaFilter::All;
     }
     let already = if new < count { format!(" ({} already there)", count - new) } else { String::new() };
     match into {
