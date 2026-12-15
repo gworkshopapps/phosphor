@@ -705,11 +705,11 @@ fn add_to_media_only(st: &mut State, files: &[(String, Option<String>)]) -> Stri
         st.media_view.search.clear();
         st.media_view.only = crate::panels::MediaFilter::All;
     }
-    let already = if new < count { format!(" ({} already there)", count - new) } else { String::new() };
-    match into {
-        Some(c) => format!("{count} file{} added to \"{c}\"{already}", if count == 1 { "" } else { "s" }),
-        None => format!("{new} file{} added to your media{already}", if new == 1 { "" } else { "s" }),
-    }
+    let added = match into {
+        Some(c) => crate::ui::plural(count, "{0} file added to \"{1}\"", "{0} files added to \"{1}\"").replace("{1}", &c),
+        None => crate::ui::plural(new, "{0} file added to your media", "{0} files added to your media"),
+    };
+    if new < count { format!("{added} {}", crate::ui::plural(count - new, "({0} already there)", "({0} already there)")) } else { added }
 }
 
 /// The playable files in a drop, folders opened (two levels, sorted by name): (file name, path).

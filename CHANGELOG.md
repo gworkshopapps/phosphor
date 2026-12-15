@@ -4,6 +4,12 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.65 (2026-12-15)
+- Cues: a cue set to go on by itself ("then next … after") can now loop. Switch on Loop and, instead of the next
+  cue, it goes back to the first cue of its group (or of the list when it has no group), so a scene plays round and
+  round until you press GO or another group's Go.
+- The notice after adding files to the Media panel is in your language again.
+
 ## 0.5.64 (2026-12-15)
 - Media › Add › Files… now always shows what it added. When the Media panel was on Favorites, a watched folder or
   Online, or a search or a Videos / Pictures filter was on, the files went in but nothing on screen changed. Now

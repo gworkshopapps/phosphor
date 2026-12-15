@@ -192,7 +192,7 @@ pub(crate) fn cues(ui: &mut egui::Ui, st: &mut State) {
                     }
                     if follows {
                         guarded!(ui, cue.follow, egui::DragValue::new(&mut cue.follow).range(0.1..=3600.0).speed(0.1).prefix("after ").suffix(" s"));
-                        toggle(ui, &mut cue.loop_back, label(icon::ARROW_COUNTER_CLOCKWISE, "loop"))
+                        toggle(ui, &mut cue.loop_back, label(icon::ARROW_COUNTER_CLOCKWISE, "Loop"))
                             .on_hover_text("Instead of the next cue, go back to the first cue of this group (of the list if it has no group): the group plays round and round until you GO elsewhere");
                     }
                     let mut timed = cue.at.is_some();
