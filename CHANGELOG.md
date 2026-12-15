@@ -4,6 +4,15 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.64 (2026-12-15)
+- Media › Add › Files… now always shows what it added. When the Media panel was on Favorites, a watched folder or
+  Online, or a search or a Videos / Pictures filter was on, the files went in but nothing on screen changed. Now
+  the panel moves to Added files and a note says how many were added, the same as dropping files on it.
+- The cache's size is in the status bar, and turns amber when it's near its limit or the disk is nearly full. Click
+  it for the cache settings, the disk's free space and Clear.
+- The cache cleans up after itself: copies left behind by older versions are removed, and thumbnails get a limit
+  too (oldest go first).
+
 ## 0.5.63 (2026-12-14)
 - Control Phosphor from a terminal or a script: `phosphor ctl list` shows every control with its value, and `phosphor
   ctl set /phosphor/master 50%`, `phosphor ctl clip 1 2`, `phosphor ctl column 3`, `phosphor ctl blackout` and
