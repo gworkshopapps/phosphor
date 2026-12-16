@@ -237,6 +237,7 @@ impl PhosphorApp {
                 *notice = Some(news);
             }
             control.poll_clock(now);
+            clock.keep_beats(now);
             control.tick_clock_out(clock.beats(now), clock.bpm);
             #[cfg(not(target_arch = "wasm32"))]
             if !control.mtc_out_port.is_empty() || control.ltc_out_pair.is_some() || ltc_out.is_some() {

@@ -40,6 +40,10 @@ impl State {
             if layer.active_clip.is_none() || !layer.enabled {
                 continue;
             }
+            // The bar moved back under it (AUTO finding beat one): count from here rather than wait those beats out.
+            if beats < run.started_beats {
+                run.started_beats = beats;
+            }
             let played = beats - run.started_beats;
             let due = if layer.autopilot_beats > 0.0 {
                 played >= layer.autopilot_beats as f64

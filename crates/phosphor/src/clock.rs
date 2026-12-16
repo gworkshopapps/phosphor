@@ -7,8 +7,11 @@ pub struct Clock {
     pub follow_audio: bool,
     /// Lock tempo (and, after a Start, the beat) to incoming MIDI clock.
     pub follow_midi: bool,
-    /// Time of beat zero.
+    /// Time of beat zero, at the tempo `anchor_bpm`.
     anchor: f64,
+    /// The tempo the beat count runs at until `keep_beats` takes up a new `bpm` (re-anchored so the count goes on
+    /// from where it is: a tempo change never makes it jump; report #375, AUTO stalled Autopilot).
+    anchor_bpm: f32,
     taps: Vec<f64>,
     last_beat: i64,
     /// Which beat of the bar carries the accent (audio follow).
@@ -34,11 +37,23 @@ pub fn same_octave(heard: f32, now: f32) -> f32 {
 
 impl Clock {
     pub fn new(bpm: f32) -> Self {
-        Self { bpm, follow_audio: true, follow_midi: true, anchor: 0.0, taps: Vec::new(), last_beat: 0, downbeat: Downbeat::default(), bar_by_hand: false }
+        Self { bpm, follow_audio: true, follow_midi: true, anchor: 0.0, anchor_bpm: bpm, taps: Vec::new(), last_beat: 0, downbeat: Downbeat::default(), bar_by_hand: false }
     }
 
     pub fn beats(&self, now: f64) -> f64 {
-        (now - self.anchor) * self.bpm.max(1.0) as f64 / 60.0
+        (now - self.anchor) * self.anchor_bpm.max(1.0) as f64 / 60.0
+    }
+
+    /// Takes up a new tempo (`bpm` set anywhere: the field, a controller, AUTO, MIDI clock, Link) without moving the
+    /// beat count: from `now` on it runs at the new speed. Called once a frame before anything reads the beats, and
+    /// right after the clock changes its own tempo. (The count is time since beat zero × tempo, so a tempo change
+    /// without this moved it by tens of beats: Autopilot skipped ahead, or waited minutes for "after 2 beats".)
+    pub fn keep_beats(&mut self, now: f64) {
+        if self.bpm != self.anchor_bpm {
+            let beats = self.beats(now);
+            self.anchor_bpm = self.bpm;
+            self.set_beats(now, beats);
+        }
     }
 
     /// 0..1 within the current beat.
@@ -71,6 +86,7 @@ impl Clock {
             }
         }
         self.anchor = now;
+        self.anchor_bpm = self.bpm;
         self.last_beat = 0;
     }
 
@@ -83,6 +99,7 @@ impl Clock {
         // Heard at double or half the tempo it's on (or 1.5x / 2/3 for a moment): the same tempo, not a new one.
         let bpm = same_octave(bpm, self.bpm);
         self.bpm += (bpm - self.bpm) * 0.35;
+        self.keep_beats(now);
         let beats = self.beats(now);
         let target = beats.round();
         // Shift beat zero so `now` lands on the nearest whole beat (halfway each time, no jumps).
@@ -104,7 +121,7 @@ impl Clock {
             return;
         }
         if let Some(shift) = self.downbeat.observe(index, bass) {
-            self.anchor += shift as f64 * 60.0 / self.bpm.max(1.0) as f64;
+            self.anchor += shift as f64 * 60.0 / self.anchor_bpm.max(1.0) as f64;
         }
     }
 
@@ -116,21 +133,24 @@ impl Clock {
         }
         if let Some(bpm) = midi.bpm() {
             self.bpm += (bpm - self.bpm) * 0.5;
+            self.keep_beats(now);
         }
         if let Some((at, beats)) = midi.position() {
-            self.anchor = at - beats * 60.0 / self.bpm.max(1.0) as f64;
+            self.anchor = at - beats * 60.0 / self.anchor_bpm.max(1.0) as f64;
         }
     }
 
     /// Puts the beat count at `beats` now (Ableton Link: our grid on the session's).
     pub fn set_beats(&mut self, now: f64, beats: f64) {
-        self.anchor = now - beats * 60.0 / self.bpm.max(1.0) as f64;
+        self.anchor_bpm = self.bpm;
+        self.anchor = now - beats * 60.0 / self.anchor_bpm.max(1.0) as f64;
     }
 
     /// Realigns beat zero to now without changing the tempo. You've said where beat one is, so following audio stops
     /// moving the bar (it used to move it back to the loudest beat a few bars later, undoing Resync).
     pub fn resync(&mut self, now: f64) {
         self.anchor = now;
+        self.anchor_bpm = self.bpm;
         self.downbeat = Downbeat::default();
         self.bar_by_hand = true;
         self.last_beat = 0;
@@ -436,6 +456,8 @@ pub fn utc_time() -> (u32, u8) {
 
 #[cfg(test)]
 mod octave_tests {
+    use super::Clock;
+
     #[test]
     fn double_and_half_tempos_are_the_same_tempo() {
         assert!((super::same_octave(202.0, 101.0) - 101.0).abs() < 0.01);
@@ -444,5 +466,29 @@ mod octave_tests {
         assert_eq!(crate::audio::dance_range(201.0), 100.5);
         assert_eq!(crate::audio::dance_range(64.0), 128.0);
         assert_eq!(crate::audio::dance_range(128.0), 128.0);
+    }
+
+    /// Report #375: AUTO following the music after a while (beat zero 20 minutes back) eased the tempo on every kick,
+    /// and the count, time since beat zero × tempo, leapt by tens of beats each time: Autopilot "after 2 beats" raced
+    /// ahead or stopped for minutes. Now a tempo change only changes how fast the count goes on.
+    #[test]
+    fn tempo_changes_never_make_the_beat_count_jump() {
+        let mut clock = Clock::new(120.0);
+        let mut now = 1200.0;
+        let mut before = clock.beats(now);
+        for (i, heard) in [124.0f32, 118.0, 126.0, 121.0, 119.5, 125.0].iter().enumerate() {
+            now += 0.5;
+            clock.on_audio_beat(now, *heard, 1.0);
+            clock.keep_beats(now);
+            let after = clock.beats(now);
+            // Half a second is about one beat; the grid may be pulled by at most half a beat onto the kick.
+            assert!((after - before - 1.0).abs() < 0.6, "kick {i}: the count went from {before:.2} to {after:.2}");
+            before = after;
+        }
+        // A tempo typed in (or from a controller) takes effect without a jump too.
+        clock.bpm = 90.0;
+        clock.keep_beats(now);
+        assert!((clock.beats(now) - before).abs() < 1e-6);
+        assert!((clock.beats(now + 2.0) - before - 3.0).abs() < 1e-6, "then 90 bpm: 3 beats in 2 s");
     }
 }
