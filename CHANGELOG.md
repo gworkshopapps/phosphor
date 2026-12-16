@@ -4,6 +4,11 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.66 (2026-12-16)
+- Each layer has "next clip" and "previous clip" controls. Map them to a pad, a key or OSC, or use them as an Event's
+  target: with an Audio beat (kick) modulator and Event on, every kick moves the layer on to its next clip (empty
+  cells are skipped, and after the last clip it goes back to the first).
+
 ## 0.5.65 (2026-12-15)
 - Cues: a cue set to go on by itself ("then next … after") can now loop. Switch on Loop and, instead of the next
   cue, it goes back to the first cue of its group (or of the list when it has no group), so a scene plays round and

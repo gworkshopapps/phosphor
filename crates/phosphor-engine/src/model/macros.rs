@@ -173,6 +173,7 @@ impl ControlTarget {
             | T::LayerRotation(id)
             | T::LayerBlend(id)
             | T::LayerRandomClip(id)
+            | T::LayerStepClip { layer: id, .. }
             | T::StopLayer(id)
             | T::SelectLayer(id) => id,
             T::GeneratorParam { layer: id, .. }

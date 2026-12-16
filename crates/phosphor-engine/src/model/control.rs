@@ -114,6 +114,9 @@ pub enum ControlTarget {
     Fixture { fixture: u64, param: u8 },
     /// Plays one of a layer's clips at random (not the one playing): a button, a pad, or a timer (Autopilot).
     LayerRandomClip(u64),
+    /// Plays the layer's next (or previous) clip, skipping empty cells and wrapping round: a button, a pad, a key
+    /// or an Event (a Sound band / Audio beat crossing its line, so each kick moves the row on).
+    LayerStepClip { layer: u64, forward: bool },
     /// A menu action (File › Save, Edit › Add Layer, Quick › Surprise…), by its name: anything in the menus can be
     /// mapped to a pad, a key or OSC.
     Menu(String),

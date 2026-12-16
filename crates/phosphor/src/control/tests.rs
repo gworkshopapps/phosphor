@@ -1413,3 +1413,29 @@ fn a_surface_preset_glides_faders_and_drives_their_targets() {
     assert!((comp.surface.widget(fader).unwrap().value - 0.8).abs() < 1e-4);
     assert!((comp.layer_mut(a).unwrap().opacity - 0.8).abs() < 1e-4);
 }
+
+/// Next / previous clip: a press steps through the row's filled cells and wraps round; a release does nothing.
+#[test]
+fn step_clip_walks_the_row_and_wraps() {
+    use phosphor_engine::{Clip, Composition, ControlTarget, SourceSpec};
+    let mut comp = Composition::default();
+    let id = comp.add_layer().id;
+    let l = comp.layer_mut(id).unwrap();
+    for i in 0..4u64 {
+        let c = l.clip_slot_mut((i * 2) as usize);
+        *c = Clip { id: 200 + i, source: SourceSpec::Generator("plasma".into()), ..Default::default() };
+    }
+    l.active_clip = Some(203);
+    let mut out = Vec::new();
+    crate::control::set_target(&mut comp, &ControlTarget::LayerStepClip { layer: id, forward: true }, 0.0, &mut out);
+    assert!(out.is_empty(), "a release does nothing");
+    crate::control::set_target(&mut comp, &ControlTarget::LayerStepClip { layer: id, forward: true }, 1.0, &mut out);
+    assert!(matches!(out.as_slice(), [crate::control::Deferred::Clip(l, 0)] if *l == id), "after the last: the first {out:?}");
+    out.clear();
+    comp.layer_mut(id).unwrap().active_clip = Some(200);
+    crate::control::set_target(&mut comp, &ControlTarget::LayerStepClip { layer: id, forward: false }, 1.0, &mut out);
+    assert!(matches!(out.as_slice(), [crate::control::Deferred::Clip(l, 6)] if *l == id), "before the first: the last {out:?}");
+    out.clear();
+    crate::control::set_target(&mut comp, &ControlTarget::LayerStepClip { layer: id, forward: true }, 1.0, &mut out);
+    assert!(matches!(out.as_slice(), [crate::control::Deferred::Clip(l, 2)] if *l == id), "empty cells are skipped {out:?}");
+}

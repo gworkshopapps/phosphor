@@ -141,7 +141,7 @@ pub fn get_target(comp: &Composition, target: &ControlTarget) -> Option<f32> {
             AppControl::SurfacePreset => comp.surface.preset_unit()?,
             _ => return None,
         },
-        ControlTarget::TriggerClip { .. } | ControlTarget::TriggerColumn(_) | ControlTarget::LayerScrub(_) | ControlTarget::LayerJump { .. } | ControlTarget::LayerText(_) | ControlTarget::LayerTextStep { .. } | ControlTarget::LayerClipPick(_) | ControlTarget::LayerRandomClip(_) | ControlTarget::Menu(_) | ControlTarget::Button { .. } | ControlTarget::Slider { .. } => return None,
+        ControlTarget::TriggerClip { .. } | ControlTarget::TriggerColumn(_) | ControlTarget::LayerScrub(_) | ControlTarget::LayerJump { .. } | ControlTarget::LayerText(_) | ControlTarget::LayerTextStep { .. } | ControlTarget::LayerClipPick(_) | ControlTarget::LayerRandomClip(_) | ControlTarget::LayerStepClip { .. } | ControlTarget::Menu(_) | ControlTarget::Button { .. } | ControlTarget::Slider { .. } => return None,
     })
 }
 
@@ -415,6 +415,15 @@ fn set_target_depth(comp: &mut Composition, target: &ControlTarget, v: f32, out:
                 if let Some(slot) = crate::app::dice().pick(&slots).copied() {
                     out.push(Deferred::Clip(*layer, slot));
                 }
+            }
+        }
+        ControlTarget::LayerStepClip { layer, forward } => {
+            // On a press (not its release): the next / previous clip in the row, round and round.
+            if (v > 0.5 || v == FLIP)
+                && let Some(l) = comp.layers.iter().find(|l| l.id == *layer)
+                && let Some(slot) = step_clip(l, *forward)
+            {
+                out.push(Deferred::Clip(*layer, slot));
             }
         }
         ControlTarget::LayerTextStep { layer, forward } => {
@@ -716,6 +725,8 @@ pub fn all_targets(comp: &Composition) -> Vec<(ControlTarget, String)> {
         if l.clips.iter().any(|c| !c.is_empty()) {
             out.push((ControlTarget::LayerClipPick(l.id), format!("{} · pick a clip (by value)", l.name)));
             out.push((ControlTarget::LayerRandomClip(l.id), format!("{} · random clip", l.name)));
+            out.push((ControlTarget::LayerStepClip { layer: l.id, forward: true }, format!("{} · next clip", l.name)));
+            out.push((ControlTarget::LayerStepClip { layer: l.id, forward: false }, format!("{} · previous clip", l.name)));
         }
         for (slot, clip) in l.clips.iter().enumerate() {
             if !clip.is_empty() {
@@ -869,6 +880,7 @@ pub fn default_osc_address(target: &ControlTarget) -> String {
         ControlTarget::LayerText(id) => format!("/phosphor/layer/{id}/text"),
         ControlTarget::LayerClipPick(id) => format!("/phosphor/layer/{id}/clip/pick"),
         ControlTarget::LayerRandomClip(id) => format!("/phosphor/layer/{id}/clip/random"),
+        ControlTarget::LayerStepClip { layer, forward } => format!("/phosphor/layer/{layer}/clip/{}", if *forward { "next" } else { "previous" }),
         ControlTarget::Button { key, .. } => format!("/phosphor/button/{key:x}"),
         ControlTarget::Slider { key, .. } => format!("/phosphor/slider/{key:x}"),
         ControlTarget::Menu(key) => format!("/phosphor/menu/{}", key.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect::<String>().trim_matches('_')),
@@ -922,4 +934,22 @@ mod placed_tests {
         assert_eq!(placed_address(&comp, Some(a), "/phosphor/selected/layer/fx/1/mix"), None, "no effect there");
         assert_eq!(placed_address(&comp, None, &format!("/phosphor/layer/{a}/opacity")), None, "by id: left as it is");
     }
+}
+
+/// The slot of the clip after (or before) the one playing, among the row's filled cells, wrapping round; the first
+/// (or last) when nothing plays. None for an empty row.
+pub fn step_clip(l: &phosphor_engine::LayerState, forward: bool) -> Option<usize> {
+    let filled: Vec<usize> = l.clips.iter().enumerate().filter(|(_, c)| !c.is_empty()).map(|(i, _)| i).collect();
+    let n = filled.len();
+    if n == 0 {
+        return None;
+    }
+    let at = l.active_slot().and_then(|s| filled.iter().position(|f| *f == s));
+    let i = match (at, forward) {
+        (Some(a), true) => (a + 1) % n,
+        (Some(a), false) => (a + n - 1) % n,
+        (None, true) => 0,
+        (None, false) => n - 1,
+    };
+    Some(filled[i])
 }
