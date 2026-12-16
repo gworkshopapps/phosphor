@@ -352,6 +352,17 @@ impl View<'_> {
         if !is_op {
         let shown = follows.map_or_else(|| m.signal.source.name().to_string(), |(_, name)| name.to_string());
         crate::ui::dropdown(ui, ("designer_source", id), width - 20.0).selected_text(shown).show_ui(ui, |ui| {
+            // Your own modulators first (a Sound band, an LFO): the list below is long.
+            if !shared.is_empty() {
+                hint(ui, "From LFOs & Modulators");
+                for (sid, name) in &shared {
+                    if crate::ui::pick_item(ui, follows.is_some_and(|(f, _)| f == *sid), name).clicked() {
+                        follow(m, *sid);
+                        changed = true;
+                    }
+                }
+                ui.separator();
+            }
             for s in ModSource::ALL.into_iter().filter(|s| *s != ModSource::Drawn) {
                 let name = if s == ModSource::Hand { "Knob (a value you set or map)" } else { s.name() };
                 if crate::ui::pick_item(ui, follows.is_none() && m.signal.source == s, name).clicked() {
@@ -360,16 +371,6 @@ impl View<'_> {
                         m.chain = None;
                     }
                     changed = true;
-                }
-            }
-            if !shared.is_empty() {
-                ui.separator();
-                hint(ui, "From LFOs & Modulators");
-                for (sid, name) in &shared {
-                    if crate::ui::pick_item(ui, follows.is_some_and(|(f, _)| f == *sid), name).clicked() {
-                        follow(m, *sid);
-                        changed = true;
-                    }
                 }
             }
         });
@@ -385,8 +386,8 @@ impl View<'_> {
         } else {
             Level::range(&mut m.signal.rate, 0.05, 20.0, "Cycles a second").log().default(0.5).width(width).show(ui);
         }
-        // Data: where a Knob's value comes from.
-        if m.signal.source == ModSource::Hand {
+        // Data: where a Knob's value comes from (not while it follows a panel modulator).
+        if m.signal.source == ModSource::Hand && follows.is_none() {
             let shown = m.data.as_ref().map_or("No data", |d| d.kind.name()).to_string();
             crate::ui::dropdown(ui, ("designer_data", id), width - 20.0).selected_text(shown).show_ui(ui, |ui| {
                 if crate::ui::pick_item(ui, m.data.is_none(), "No data (the knob)").clicked() {
@@ -1240,5 +1241,6 @@ pub fn follow(m: &mut phosphor_engine::Modulator, from: u64) {
     m.signal.source = ModSource::Hand;
     m.signal.invert = false;
     m.value = 1.0;
+    m.data = None;
     m.chain = Some(ModChain { from, mode: ChainMode::Multiply, amount: 1.0 });
 }

@@ -154,6 +154,7 @@ impl PhosphorApp {
         // playing by itself must make none, or Undo fills with noise and real edits fall off the end.
         println!("UNDO_STEPS {}", self.state.history.steps());
         println!("AUDIO {}", self.state.audio.debug_line());
+        println!("EVENTS fired={}", crate::data::EVENTS_FIRED.load(std::sync::atomic::Ordering::Relaxed));
         #[cfg(target_os = "macos")]
         if self.state.vcam.on {
             println!("VCAM connected={} status={:?}", self.state.vcam.connected(), crate::virtual_camera::status());
@@ -815,9 +816,16 @@ impl PhosphorApp {
                     comp.comp_mut(cid).unwrap().network = Some(net3);
                     comp.sync_network(cid);
                     let mid = comp.comp(cid).unwrap().network.as_ref().unwrap().node(nb).and_then(|n| n.modulator());
+                    // The event moves the first generator layer (`--gen`) to its next clip: a row of four is put in.
+                    let row = comp.layers.iter().find(|l| !l.designer && matches!(l.source, phosphor_engine::SourceSpec::Generator(_))).map(|l| l.id);
+                    if let Some(lid) = row {
+                        let gens = ["plasma", "tunnel", "noise", "rings"].map(|g| (g.to_string(), phosphor_engine::SourceSpec::Generator(g.to_string())));
+                        comp.place_clips(lid, 0, gens.to_vec());
+                    }
+                    let line = std::env::var("PHOSPHOR_DESIGNER_BAND").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.0 && *v < 1.0).unwrap_or(0.5);
                     if let Some(m) = comp.modulators.iter_mut().find(|m| Some(m.id) == mid) {
                         crate::panels::designer::follow(m, bid);
-                        m.event = Some(phosphor_engine::Trigger::default());
+                        m.event = Some(phosphor_engine::Trigger { threshold: line, target: row.map(|layer| phosphor_engine::ControlTarget::LayerStepClip { layer, forward: true }), ..Default::default() });
                     }
                     comp.sync_network(cid);
                     band_kept = Some(comp.modulators.iter().any(|m| Some(m.id) == mid && m.chain.is_some_and(|c| c.from == bid)));

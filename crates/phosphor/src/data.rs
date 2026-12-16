@@ -315,12 +315,16 @@ pub fn run(data: &mut DataRun, comp: &mut Composition, feeds: &crate::live_data:
                 && (above || e.both_ways)
                 && (e.target.is_some() || e.send.is_some())
             {
+                EVENTS_FIRED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 fire.push((e.target.clone(), e.send.clone(), e.value));
             }
         }
         fire
     }
 }
+
+/// How many events have fired since the start (the bench's EVENTS line).
+pub static EVENTS_FIRED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(test)]
 mod tests {
