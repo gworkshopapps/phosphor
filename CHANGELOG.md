@@ -8,6 +8,9 @@ What changed in each Phosphor release, newest first. Downloads are on the
 - Following the music's tempo (AUTO) no longer upsets clips that move on by beats. Each small tempo correction used
   to jump the beat count, so Autopilot's "after N beats" could race ahead and then stop for minutes. Now a tempo
   change only changes how fast the count goes, for Autopilot, quantised launches and everything else on the beat.
+- Windows: when the graphics card resets twice within ten minutes, Phosphor starts the next time through another
+  of the card's drivers (Vulkan, then OpenGL) instead of the one that keeps failing. Older Intel graphics lost
+  DirectX 12 again a minute after each restart. The choice is shown, and can be changed, in the Output panel.
 - Each layer has "next clip" and "previous clip" controls. Map them to a pad, a key or OSC, or use them as an Event's
   target: with an Audio beat (kick) modulator and Event on, every kick moves the layer on to its next clip (empty
   cells are skipped, and after the last clip it goes back to the first).

@@ -354,6 +354,20 @@ pub fn last_snapshot() -> Option<Snapshot> {
 /// A normal quit: the watchdog won't relaunch and the next start won't restore.
 /// Phosphor ends itself to start again (the graphics device was lost): said in crash.log, so the watchdog's restart
 /// and the report afterwards tell what happened.
+/// How many graphics card resets crash.log holds from the last `within` seconds (before this one is noted).
+pub fn recent_device_losses(within: u64) -> usize {
+    let Some(log) = crash_log_path().and_then(|p| std::fs::read_to_string(p).ok()) else { return 0 };
+    device_losses_since(&log, unix_now().saturating_sub(within))
+}
+
+fn device_losses_since(log: &str, since: u64) -> usize {
+    log.lines()
+        .filter(|l| l.contains("graphics device lost"))
+        .filter_map(|l| l.strip_prefix('[')?.split(']').next()?.trim().parse::<u64>().ok())
+        .filter(|t| *t >= since)
+        .count()
+}
+
 pub fn note_restart(why: &str) {
     log_line(&format!("[{}] {why}; restarting to draw again\n", unix_now()));
 }
@@ -1201,5 +1215,16 @@ mod tests {
         // An idle main thread still reads as idle with the steps shown.
         let idle = "Call graph:\n    2600 Thread_1   DispatchQueue_1: com.apple.main-thread  (serial)\n    + 2600 start  (in dyld) + 6992  [0x1]\n    + ! 2600 phosphor::main::h0123456789abcdef  (in Phosphor) + 3  [0x3]\n    + !   2600 -[NSApplication run]  (in AppKit) + 4  [0x4]\n    + !     2600 CFRunLoopRunSpecific  (in CoreFoundation) + 5  [0x5]\n    + !       2600 mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x7]\n    1 Thread_2\n";
         assert!(super::waiting_for_events(&super::main_thread_path(idle).join(" > ")));
+    }
+}
+
+#[cfg(test)]
+mod device_loss_tests {
+    #[test]
+    fn counts_only_recent_device_losses() {
+        let log = "[100] the graphics card reset (graphics device lost); restarting to draw again\n[500] quit unexpectedly\n[900] the graphics card reset (graphics device lost); restarting to draw again\n";
+        assert_eq!(super::device_losses_since(log, 0), 2);
+        assert_eq!(super::device_losses_since(log, 600), 1);
+        assert_eq!(super::device_losses_since(log, 1000), 0);
     }
 }

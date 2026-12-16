@@ -84,6 +84,23 @@ fn backend_rank(b: eframe::wgpu::Backend) -> u8 {
     }
 }
 
+/// After the card was lost again soon after a restart: the same card through its next way in (DirectX 12, then
+/// Vulkan, then OpenGL), when the system chose by itself or the saved choice is the one that failed. An old Intel HD
+/// 630 driver kept losing DirectX 12 a minute after each restart (reports #372, #373, #376, 2026-12-16).
+pub fn next_way_in(failed: (&str, eframe::wgpu::Backend), cards: &[(String, eframe::wgpu::Backend)], wanted: Option<&str>) -> Option<String> {
+    use eframe::wgpu::Backend as B;
+    if !cfg!(windows) && !cfg!(test) {
+        return None;
+    }
+    let (name, backend) = failed;
+    if wanted.is_some_and(|w| w != label(name, backend) && w != name) {
+        return None;
+    }
+    let order = [B::Dx12, B::Vulkan, B::Gl];
+    let at = order.iter().position(|b| *b == backend)?;
+    order[at + 1..].iter().find(|b| cards.iter().any(|(n, cb)| n == name && cb == *b)).map(|b| label(name, *b))
+}
+
 /// For eframe: picks the saved card (when one was saved); on Windows always (to prefer DirectX 12, see `backend_rank`).
 pub fn selector() -> Option<eframe::egui_wgpu::NativeAdapterSelectorMethod> {
     let wanted = wanted();
@@ -106,6 +123,17 @@ pub fn selector() -> Option<eframe::egui_wgpu::NativeAdapterSelectorMethod> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_lost_card_moves_to_its_next_way_in() {
+        use eframe::wgpu::Backend as B;
+        let hd = "Intel(R) HD Graphics 630";
+        let cards = vec![(hd.to_string(), B::Dx12), (hd.to_string(), B::Vulkan), (hd.to_string(), B::Gl), ("Microsoft Basic Render Driver".to_string(), B::Dx12)];
+        assert_eq!(super::next_way_in((hd, B::Dx12), &cards, None).as_deref(), Some(super::label(hd, B::Vulkan).as_str()));
+        assert_eq!(super::next_way_in((hd, B::Vulkan), &cards, Some(&super::label(hd, B::Vulkan))).as_deref(), Some(super::label(hd, B::Gl).as_str()));
+        assert_eq!(super::next_way_in((hd, B::Gl), &cards, None), None, "nothing after OpenGL");
+        assert_eq!(super::next_way_in((hd, B::Dx12), &cards, Some("Other card")), None, "a card picked by hand stays");
+    }
+
     #[test]
     fn the_named_card_else_the_strongest() {
         use eframe::wgpu::DeviceType as D;

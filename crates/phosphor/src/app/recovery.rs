@@ -72,6 +72,17 @@ impl PhosphorApp {
         if let (Ok(json), Some(dir)) = (serde_json::to_string(&snap), crate::show::storage_dir()) {
             let _ = crate::project_files::write_whole(&dir.join("recovery.json"), json);
         }
+        // Lost again within 10 minutes of the last time: start next time through the card's next way in.
+        if crate::recovery::recent_device_losses(600) > 0
+            && let Some(rs) = &self.state.render_state
+        {
+            let now = rs.adapter.get_info();
+            let cards: Vec<(String, eframe::wgpu::Backend)> = rs.available_adapters.iter().map(|a| { let i = a.get_info(); (i.name, i.backend) }).collect();
+            if let Some(next) = crate::gpu_pick::next_way_in((&now.name, now.backend), &cards, crate::gpu_pick::wanted().as_deref()) {
+                log::error!("the graphics card was lost twice in 10 minutes: starting next time through {next}");
+                let _ = crate::gpu_pick::set(Some(&next));
+            }
+        }
         crate::recovery::note_restart("the graphics card reset (graphics device lost)");
         std::process::exit(3);
     }
