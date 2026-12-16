@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use phosphor_engine::control::MAX_SHARED;
-use phosphor_engine::{ChainMode, Composition, DataFeed, DataKind, DesignerNode, ISS_READINGS, LiveText, MathMode, ModSource, Network, NodeKind, NumberOp, PortKind, QUAKE_READINGS, SWITCH_INPUTS, SavedBox, SourceSpec, Trigger, WEATHER_READINGS};
+use phosphor_engine::{ChainMode, Composition, ModChain, DataFeed, DataKind, DesignerNode, ISS_READINGS, LiveText, MathMode, ModSource, Network, NodeKind, NumberOp, PortKind, QUAKE_READINGS, SWITCH_INPUTS, SavedBox, SourceSpec, Trigger, WEATHER_READINGS};
 use crate::ui::guarded;
 
 use super::*;
@@ -340,24 +340,42 @@ impl View<'_> {
         };
         let value = self.shared.iter().find(|(k, _)| *k == mid).map_or(0.0, |x| x.1);
         ui.add(crate::ui::meter(value).desired_width(width).desired_height(METER_H)).on_hover_text("Its value now (0 to 1)");
+        // The LFOs & Modulators panel's own modulators (Sound bands, LFOs, step tracks): a Number can follow one.
+        let shared: Vec<(u64, String)> = self.comp.modulators.iter().filter(|m| !m.designer).map(|m| (m.id, m.name.clone())).collect();
         let Some(m) = self.comp.modulators.iter_mut().find(|m| m.id == mid) else { return false };
         let mut changed = false;
         let is_op = m.op.is_some();
+        let follows = following(m, &shared);
         if let Some(op) = m.op.as_mut() {
             op_rows(ui, op, id, width);
         }
         if !is_op {
-        let shown = m.signal.source.name().to_string();
+        let shown = follows.map_or_else(|| m.signal.source.name().to_string(), |(_, name)| name.to_string());
         crate::ui::dropdown(ui, ("designer_source", id), width - 20.0).selected_text(shown).show_ui(ui, |ui| {
             for s in ModSource::ALL.into_iter().filter(|s| *s != ModSource::Drawn) {
                 let name = if s == ModSource::Hand { "Knob (a value you set or map)" } else { s.name() };
-                if crate::ui::pick_item(ui, m.signal.source == s, name).clicked() {
+                if crate::ui::pick_item(ui, follows.is_none() && m.signal.source == s, name).clicked() {
                     m.signal.source = s;
+                    if follows.is_some() {
+                        m.chain = None;
+                    }
                     changed = true;
                 }
             }
+            if !shared.is_empty() {
+                ui.separator();
+                hint(ui, "From LFOs & Modulators");
+                for (sid, name) in &shared {
+                    if crate::ui::pick_item(ui, follows.is_some_and(|(f, _)| f == *sid), name).clicked() {
+                        follow(m, *sid);
+                        changed = true;
+                    }
+                }
+            }
         });
-        if m.signal.source == ModSource::Hand {
+        if let Some((_, name)) = follows {
+            hint(ui, format!("Follows {name} (LFOs & Modulators)"));
+        } else if m.signal.source == ModSource::Hand {
             // (Mappable: right-click › Learn maps a MIDI / OSC knob to it.)
             Level::percent(&mut m.value, "Value").default(0.5).width(width).target(ControlTarget::Modulator(mid)).show(ui);
         } else if m.signal.source.is_audio() {
@@ -461,7 +479,7 @@ impl View<'_> {
                 m.event = event.then(Trigger::default);
                 changed = true;
             }
-            if let Some(c) = m.chain.as_mut().filter(|_| !is_op) {
+            if let Some(c) = m.chain.as_mut().filter(|_| !is_op && follows.is_none()) {
                 let mut mode = c.mode;
                 crate::ui::dropdown(ui, ("designer_chain", id), 110.0).selected_text(mode.name()).show_ui(ui, |ui| {
                     for k in ChainMode::ALL {
@@ -1159,6 +1177,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_number_follows_a_sound_band_from_the_modulators_panel() {
+        use phosphor_engine::Modulator;
+        let band = Modulator { id: 1, name: "Band 1".into(), signal: phosphor_engine::Modulation { source: ModSource::Hand, ..Default::default() }, band: Some([40.0, 120.0]), value: 0.7, ..Default::default() };
+        let mut number = Modulator { id: 2, name: "Number".into(), designer: true, ..Default::default() };
+        let shared = vec![(1, "Band 1".to_string())];
+        assert_eq!(following(&number, &shared), None);
+        follow(&mut number, 1);
+        assert_eq!(following(&number, &shared), Some((1, "Band 1")));
+        let mods = [band, number];
+        let out = phosphor_engine::evaluate(&mods, &Default::default(), &mut Default::default());
+        assert!((out[1].1 - 0.7).abs() < 1e-6, "the Number reads the band: {}", out[1].1);
+    }
+
+    #[test]
+    fn the_designer_keeps_a_number_following_a_panel_band() {
+        let mut comp = Composition::default();
+        let bid = comp.new_id();
+        let signal = phosphor_engine::Modulation { source: ModSource::Hand, ..Default::default() };
+        comp.modulators.push(phosphor_engine::Modulator { id: bid, name: "Band 1".into(), signal, band: Some([40.0, 120.0]), ..Default::default() });
+        let cid = comp.add_comp("Designer");
+        comp.start_network(cid);
+        let mut net = comp.comp(cid).unwrap().network.clone().unwrap();
+        let nb = net.add(NodeKind::Number, [0.0, 0.0]);
+        comp.comp_mut(cid).unwrap().network = Some(net);
+        comp.sync_network(cid);
+        let mid = comp.comp(cid).unwrap().network.as_ref().unwrap().node(nb).and_then(|n| n.modulator()).expect("a modulator");
+        follow(comp.modulators.iter_mut().find(|m| m.id == mid).unwrap(), bid);
+        comp.sync_network(cid);
+        comp.sync_network(cid);
+        let m = comp.modulators.iter().find(|m| m.id == mid).unwrap();
+        assert_eq!(m.chain.map(|c| c.from), Some(bid), "still follows the band after the Designer syncs");
+        // The band comes first, so the Number reads this frame's value.
+        assert!(comp.modulators.iter().position(|m| m.id == bid) < comp.modulators.iter().position(|m| m.id == mid));
+    }
+
+    #[test]
     fn the_add_menu_search_finds_boxes_operators_effects_and_generators() {
         let kinds = NodeKind::ALL;
         let found = |q: &str| find_boxes(q, &kinds);
@@ -1173,4 +1227,18 @@ mod tests {
         assert!(found("e").len() <= 14);
         assert!(found("zzzqqq").is_empty());
     }
+}
+
+/// The panel modulator (id, name) a Number box follows: a knob at full, scaled by that modulator.
+fn following<'a>(m: &phosphor_engine::Modulator, shared: &'a [(u64, String)]) -> Option<(u64, &'a str)> {
+    let c = m.chain.filter(|c| m.op.is_none() && m.signal.source == ModSource::Hand && c.mode == ChainMode::Multiply)?;
+    shared.iter().find(|(id, _)| *id == c.from).map(|(id, name)| (*id, name.as_str()))
+}
+
+/// Makes a Number box follow a panel modulator (a Sound band, an LFO): its value is that modulator's.
+pub fn follow(m: &mut phosphor_engine::Modulator, from: u64) {
+    m.signal.source = ModSource::Hand;
+    m.signal.invert = false;
+    m.value = 1.0;
+    m.chain = Some(ModChain { from, mode: ChainMode::Multiply, amount: 1.0 });
 }

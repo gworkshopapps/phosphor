@@ -804,8 +804,26 @@ impl PhosphorApp {
                 comp.sync_network(cid);
                 let wired = comp.connect_boxes(cid, &[], lfo, fx, 1);
                 comp.sync_network(cid);
+                // PHOSPHOR_DESIGNER_BAND=1: a Sound band (LFOs & Modulators) and a Number box following it, with an Event.
+                let mut band_kept = None;
+                if std::env::var("PHOSPHOR_DESIGNER_BAND").is_ok() {
+                    let bid = comp.new_id();
+                    let signal = phosphor_engine::Modulation { source: phosphor_engine::ModSource::Hand, ..Default::default() };
+                    comp.modulators.insert(0, phosphor_engine::Modulator { id: bid, name: "Band 1".into(), signal, band: Some([40.0, 120.0]), value: 0.0, ..Default::default() });
+                    let mut net3 = comp.comp(cid).unwrap().network.clone().unwrap();
+                    let nb = net3.add(NodeKind::Number, [560.0, 420.0]);
+                    comp.comp_mut(cid).unwrap().network = Some(net3);
+                    comp.sync_network(cid);
+                    let mid = comp.comp(cid).unwrap().network.as_ref().unwrap().node(nb).and_then(|n| n.modulator());
+                    if let Some(m) = comp.modulators.iter_mut().find(|m| Some(m.id) == mid) {
+                        crate::panels::designer::follow(m, bid);
+                        m.event = Some(phosphor_engine::Trigger::default());
+                    }
+                    comp.sync_network(cid);
+                    band_kept = Some(comp.modulators.iter().any(|m| Some(m.id) == mid && m.chain.is_some_and(|c| c.from == bid)));
+                }
                 let net = comp.comp(cid).unwrap().network.clone().unwrap();
-                println!("QUICK designer: {} boxes, shown={:?}, number wired={wired}", net.nodes.len(), net.shown());
+                println!("QUICK designer: {} boxes, shown={:?}, number wired={wired}, band followed={band_kept:?}", net.nodes.len(), net.shown());
                 self.switch_workspace(3);
                 continue;
             }

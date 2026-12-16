@@ -4,6 +4,11 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.68 (2026-12-16)
+- Designer: a Number box can follow any of your modulators from LFOs & Modulators, such as a Sound band. Pick it at
+  the bottom of the box's source list. With Event on, a Sound band set to the kick's frequencies (40 to 120 Hz)
+  moves a layer to its next clip only on the kick, not on every loud sound.
+
 ## 0.5.67 (2026-12-16)
 - Following the music's tempo (AUTO) no longer upsets clips that move on by beats. Each small tempo correction used
   to jump the beat count, so Autopilot's "after N beats" could race ahead and then stop for minutes. Now a tempo
