@@ -4,6 +4,9 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.69 (2026-12-16)
+- Mac: Phosphor no longer freezes on some Intel Macs after an output window opens or changes size.
+
 ## 0.5.68 (2026-12-16)
 - Designer: a Number box can follow any of your modulators from LFOs & Modulators, such as a Sound band. Pick it at
   the bottom of the box's source list. With Event on, a Sound band set to the kick's frequencies (40 to 120 Hz)

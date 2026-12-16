@@ -90,6 +90,32 @@ pub struct SharedState {
     viewport_from_window: HashMap<WindowId, ViewportId>,
     focused_viewport: Option<ViewportId>,
     resized_viewport: Option<ViewportId>,
+    /// PHOSPHOR PATCH: when `resized_viewport` last resized (see `end_quiet_resize`).
+    resized_at: Option<Instant>,
+}
+
+/// PHOSPHOR PATCH: a window that hasn't resized or moved for this long is done resizing.
+const RESIZE_QUIET: std::time::Duration = std::time::Duration::from_millis(300);
+
+impl SharedState {
+    /// PHOSPHOR PATCH: a resize ends at the window's next other event, but an output window may never get one (no
+    /// pointer over it), so it stayed presenting "with the transaction" for good: each present then waited on the
+    /// main thread until the graphics chip took the frame, and a slow chip froze the app (reports 2026-12-16, 0.5.68,
+    /// Intel Iris Plus 645, watchdog: stuck in `present > waitUntilScheduled`). Ended after `RESIZE_QUIET` as well.
+    fn end_quiet_resize(&mut self, now: Instant) {
+        if let (Some(id), Some(at)) = (self.resized_viewport, self.resized_at)
+            && resize_is_over(at, now)
+        {
+            log::info!("a window is done resizing ({} ms without a resize)", RESIZE_QUIET.as_millis());
+            self.painter.on_window_resize_state_change(id, false);
+            self.resized_viewport = None;
+            self.resized_at = None;
+        }
+    }
+}
+
+fn resize_is_over(at: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(at) >= RESIZE_QUIET
 }
 
 pub type Viewports = egui::OrderedViewportIdMap<Viewport>;
@@ -360,6 +386,7 @@ impl<'app> WgpuWinitApp<'app> {
             painter,
             focused_viewport: Some(ViewportId::ROOT),
             resized_viewport: None,
+            resized_at: None,
         }));
 
         {
@@ -630,6 +657,7 @@ impl WgpuWinitRunning<'_> {
         let (viewport_ui_cb, raw_input, is_visible, show_ui) = {
             profiling::scope!("Prepare");
             let mut shared_lock = shared.borrow_mut();
+            shared_lock.end_quiet_resize(Instant::now());
 
             let SharedState {
                 viewports, painter, ..
@@ -932,6 +960,11 @@ impl WgpuWinitRunning<'_> {
         {
             shared.painter.on_window_resize_state_change(id, false);
             shared.resized_viewport = None;
+            shared.resized_at = None;
+        }
+        // PHOSPHOR PATCH: a Moved during a resize counts as the resize going on (see `end_quiet_resize`).
+        if event_keeps_resize_active && viewport_id.is_some() && shared.resized_viewport == viewport_id {
+            shared.resized_at = Some(Instant::now());
         }
 
         match event {
@@ -973,6 +1006,7 @@ impl WgpuWinitRunning<'_> {
                         shared.resized_viewport = viewport_id;
                         shared.painter.on_window_resize_state_change(id, true);
                     }
+                    shared.resized_at = Some(Instant::now());
                     shared.painter.on_window_resized(id, width, height);
                     repaint_asap = true;
                 }
