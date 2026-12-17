@@ -4,6 +4,11 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.72 (2026-12-17)
+- Mac: an output filling a screen no longer shows a band of the desktop across its top when macOS nudges it under the
+  menu bar (this can happen when a projector or display re-syncs). Phosphor now puts it back right away instead of up
+  to a second later.
+
 ## 0.5.71 (2026-12-17)
 - Projects are saved compressed, so a show file is many times smaller (a 51 KB project saves at about 4 KB). Phosphor
   opens compressed and plain project files alike. Autosaves stay uncompressed so they cost nothing during a show.
