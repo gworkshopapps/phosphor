@@ -181,6 +181,12 @@ impl PhosphorApp {
 
         let open_audio = bench.as_ref().is_some_and(|b| b.audio);
         let fresh_install = bench.is_none() && stored(KEY_COMPOSITION).is_none() && stored(KEY_PROJECT_IN_RECOVERY).is_none();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            crate::backups::set_keep_copies(crate::backups::keep_copies_default(stored(KEY_BACKUPS).as_deref(), fresh_install));
+            crate::backups::set_compress(stored(KEY_BACKUPS_COMPRESS).is_none_or(|v| v == "1"));
+            crate::backups::set_compress_auto(stored(KEY_BACKUPS_COMPRESS_AUTO).is_some_and(|v| v == "1"));
+        }
         let library_default_done = stored(KEY_LIBRARY_DEFAULT).is_some();
         let mut app = Self {
             #[cfg(target_arch = "wasm32")]

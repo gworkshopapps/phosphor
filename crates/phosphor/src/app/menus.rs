@@ -448,6 +448,8 @@ impl PhosphorApp {
                         #[cfg(not(target_arch = "wasm32"))]
                         crate::panels::cache::cache_rows(ui, &mut self.state);
                         #[cfg(not(target_arch = "wasm32"))]
+                        crate::panels::saving::saving_rows(ui, &mut self.state);
+                        #[cfg(not(target_arch = "wasm32"))]
                         {
                             ui.separator();
                             crate::support::privacy_section(ui, &mut self.state);

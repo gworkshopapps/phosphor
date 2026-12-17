@@ -202,6 +202,19 @@ fn ahead_mark(copy: &Path) -> PathBuf {
     copy.with_extension("ahead")
 }
 
+/// A project file's text, plain or gzip-compressed (backup copies can be: `backups::compress`). Every place that
+/// opens a project file reads it through this.
+pub fn read_project(path: &Path) -> std::io::Result<String> {
+    let bytes = std::fs::read(path)?;
+    if bytes.starts_with(&crate::backups::GZIP) {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&bytes[..]), &mut text)?;
+        Ok(text)
+    } else {
+        String::from_utf8(bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    }
+}
+
 /// Keeps `json` as this computer's copy of `project`. `ahead` = the project's own file doesn't have this yet.
 pub fn keep_copy(project: &str, json: &str, ahead: bool) -> std::io::Result<()> {
     let path = kept_copy_path(project).ok_or_else(|| std::io::Error::other("no settings folder"))?;
@@ -260,7 +273,7 @@ fn refresh_copy_at(project: &Path, copy: &Path) {
     if ahead_mark(copy).exists() || modified(copy).is_some_and(|c| c >= file_time) {
         return;
     }
-    if let Ok(json) = std::fs::read_to_string(project)
+    if let Ok(json) = read_project(project)
         && phosphor_engine::Composition::from_json(&json).is_ok()
     {
         let _ = keep_copy_at(copy, &json, false);

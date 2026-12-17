@@ -114,6 +114,10 @@ impl PhosphorApp {
         {
             storage.set_string(KEY_CACHE_DAYS, crate::cache_store::days().to_string());
             storage.set_string(KEY_CACHE_GB, crate::media::clip_cache::cap_gb().to_string());
+            let flag = |on: bool| if on { "1" } else { "0" }.to_string();
+            storage.set_string(KEY_BACKUPS, flag(crate::backups::keep_copies()));
+            storage.set_string(KEY_BACKUPS_COMPRESS, flag(crate::backups::compress()));
+            storage.set_string(KEY_BACKUPS_COMPRESS_AUTO, flag(crate::backups::compress_auto()));
         }
         storage.set_string(KEY_SHORTCUT_KEYS, crate::menu::keys::to_setting());
         storage.set_string(KEY_SEND_PROBLEMS, if self.state.bug.send_problems { "1" } else { "0" }.into());

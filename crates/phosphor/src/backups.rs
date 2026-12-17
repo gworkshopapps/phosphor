@@ -1,7 +1,43 @@
 //! Project backups and autosave: every save first copies the file that's there into "<name> Backups" next to it
 //! (the newest `KEEP` stay), and a project that has a file can save itself every few minutes when it changed.
+//! Copies can be kept gzip-compressed (same `.phosphor` name; `project_files::read_project` opens either), made on
+//! the save thread. Settings (brightness menu › Saving): copies on / off (off for new users: owner 2026-12-17, don't
+//! fill their disk), compressed for saves by hand, compressed for autosaves (off: no extra work mid-show).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static KEEP_COPIES: AtomicBool = AtomicBool::new(true);
+static COMPRESS: AtomicBool = AtomicBool::new(true);
+static COMPRESS_AUTO: AtomicBool = AtomicBool::new(false);
+
+/// Backup copies are made at all.
+pub fn keep_copies() -> bool {
+    KEEP_COPIES.load(Ordering::Relaxed)
+}
+pub fn set_keep_copies(on: bool) {
+    KEEP_COPIES.store(on, Ordering::Relaxed);
+}
+/// Copies made by a save by hand are compressed.
+pub fn compress() -> bool {
+    COMPRESS.load(Ordering::Relaxed)
+}
+pub fn set_compress(on: bool) {
+    COMPRESS.store(on, Ordering::Relaxed);
+}
+/// Copies made by autosave are compressed.
+pub fn compress_auto() -> bool {
+    COMPRESS_AUTO.load(Ordering::Relaxed)
+}
+pub fn set_compress_auto(on: bool) {
+    COMPRESS_AUTO.store(on, Ordering::Relaxed);
+}
+
+/// Whether copies are kept, from the stored setting: as chosen, else off for a new user and on for someone who had
+/// Phosphor before the setting existed (an update never changes what they had).
+pub fn keep_copies_default(stored: Option<&str>, fresh_install: bool) -> bool {
+    stored.map_or(!fresh_install, |v| v == "1")
+}
 
 /// Backups kept per project.
 pub const KEEP: usize = 10;
@@ -19,6 +55,14 @@ const AUTO: &str = " autosave";
 /// Copies the file at `project` (if any) into its backups folder, named by the time (UTC), and drops the oldest
 /// beyond `KEEP` of its kind (`auto` = made by autosave). Returns the copy's path.
 pub fn back_up(project: &Path, unix_secs: u64, auto: bool) -> std::io::Result<Option<PathBuf>> {
+    if !keep_copies() {
+        return Ok(None);
+    }
+    back_up_as(project, unix_secs, auto, if auto { compress_auto() } else { compress() })
+}
+
+/// `back_up` with compression chosen here (tests; the settings are read by `back_up`).
+pub fn back_up_as(project: &Path, unix_secs: u64, auto: bool, compressed: bool) -> std::io::Result<Option<PathBuf>> {
     if !project.exists() {
         return Ok(None);
     }
@@ -28,7 +72,18 @@ pub fn back_up(project: &Path, unix_secs: u64, auto: bool) -> std::io::Result<Op
     let ext = project.extension().map_or_else(|| "phosphor".into(), |e| e.to_string_lossy().into_owned());
     let kind = if auto { AUTO } else { "" };
     let copy = dir.join(format!("{stem} {}{kind}.{ext}", stamp(unix_secs)));
-    std::fs::copy(project, &copy)?;
+    if compressed {
+        let text = std::fs::read(project)?;
+        if text.starts_with(&GZIP) {
+            std::fs::copy(project, &copy)?;
+        } else {
+            let mut gz = flate2::write::GzEncoder::new(Vec::with_capacity(text.len() / 4), flate2::Compression::default());
+            std::io::Write::write_all(&mut gz, &text)?;
+            std::fs::write(&copy, gz.finish()?)?;
+        }
+    } else {
+        std::fs::copy(project, &copy)?;
+    }
     // Oldest first by name (the stamp sorts by time), this kind only.
     let mut all: Vec<PathBuf> = std::fs::read_dir(&dir)?
         .flatten()
@@ -43,6 +98,9 @@ pub fn back_up(project: &Path, unix_secs: u64, auto: bool) -> std::io::Result<Op
     }
     Ok(Some(copy))
 }
+
+/// The first bytes of a gzip file.
+pub const GZIP: [u8; 2] = [0x1f, 0x8b];
 
 /// "2026-10-22 14-05-33" (UTC) from Unix seconds: sorts by time, and is safe in a file name.
 pub fn stamp(unix_secs: u64) -> String {
@@ -95,10 +153,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let project = dir.join("Show.phosphor");
-        assert_eq!(back_up(&project, 1, false).unwrap(), None, "nothing to back up yet");
+        assert_eq!(back_up_as(&project, 1, false, false).unwrap(), None, "nothing to back up yet");
         for k in 0..13u64 {
             std::fs::write(&project, format!("version {k}")).unwrap();
-            back_up(&project, 1_792_677_933 + k, false).unwrap();
+            back_up_as(&project, 1_792_677_933 + k, false, false).unwrap();
         }
         let mut kept: Vec<String> = std::fs::read_dir(folder(&project)).unwrap().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap()).collect();
         kept.sort();
@@ -116,16 +174,48 @@ mod tests {
         let project = dir.join("Show.phosphor");
         for k in 0..3u64 {
             std::fs::write(&project, format!("hand {k}")).unwrap();
-            back_up(&project, 1_792_677_933 + k, false).unwrap();
+            back_up_as(&project, 1_792_677_933 + k, false, false).unwrap();
         }
         for k in 0..30u64 {
             std::fs::write(&project, format!("auto {k}")).unwrap();
-            back_up(&project, 1_792_680_000 + k, true).unwrap();
+            back_up_as(&project, 1_792_680_000 + k, true, false).unwrap();
         }
         let kept: Vec<String> = std::fs::read_dir(folder(&project)).unwrap().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap()).collect();
         assert_eq!(kept.iter().filter(|k| k.starts_with("hand")).count(), 3, "{kept:?}");
         assert_eq!(kept.iter().filter(|k| k.starts_with("auto")).count(), KEEP, "{kept:?}");
         assert!(kept.contains(&"auto 29".to_string()));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A compressed copy is smaller, opens as the project it was, and counts toward the same ten as plain ones
+    /// (copies made before compression existed are still pruned with them).
+    #[test]
+    fn compressed_copies_open_and_count() {
+        let dir = std::env::temp_dir().join(format!("phosphor-gzbackups-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let project = dir.join("Show.phosphor");
+        let json = phosphor_engine::Composition::opening().to_json();
+        for k in 0..13u64 {
+            std::fs::write(&project, format!("{}{}", json, " ".repeat(k as usize))).unwrap();
+            let copy = back_up_as(&project, 1_792_677_933 + k, false, k % 2 == 0).unwrap().unwrap();
+            let read = crate::project_files::read_project(&copy).unwrap();
+            assert_eq!(read.trim_end(), json, "copy {k} reads back");
+            if k % 2 == 0 {
+                assert!(std::fs::read(&copy).unwrap().starts_with(&GZIP));
+                assert!(std::fs::metadata(&copy).unwrap().len() * 2 < json.len() as u64, "compressed");
+                assert!(phosphor_engine::Composition::from_json(&read).is_ok());
+            }
+        }
+        assert_eq!(std::fs::read_dir(folder(&project)).unwrap().count(), KEEP);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copies_off_for_new_users_only() {
+        assert!(!keep_copies_default(None, true), "a new user starts without copies");
+        assert!(keep_copies_default(None, false), "someone who had Phosphor keeps them");
+        assert!(keep_copies_default(Some("1"), true));
+        assert!(!keep_copies_default(Some("0"), false));
     }
 }

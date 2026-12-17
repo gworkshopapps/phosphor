@@ -145,6 +145,10 @@ const KEY_PROJECT_PATH: &str = "project_path";
 /// the user quit without saving (the saved file opens next time), "" = saved.
 const KEY_QUIT_UNSAVED: &str = "quit_unsaved";
 const KEY_AUTOSAVE: &str = "autosave";
+/// Backup copies before each save: kept at all, compressed for saves by hand, compressed for autosaves ("1" / "0").
+const KEY_BACKUPS: &str = "backup_copies";
+const KEY_BACKUPS_COMPRESS: &str = "backup_compress";
+const KEY_BACKUPS_COMPRESS_AUTO: &str = "backup_compress_auto";
 /// Cache settings: days unused before the clean-up removes a clip copy or thumbnail (0 = never), and the most the
 /// clip copies may take, in GB.
 const KEY_CACHE_DAYS: &str = "cache_days";
@@ -790,6 +794,14 @@ impl State {
         }
     }
 
+    /// A project file's text (a compressed backup copy too: `project_files::read_project`).
+    fn read_project_text(path: &str) -> Result<String, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return crate::project_files::read_project(std::path::Path::new(path)).map_err(|e| e.to_string());
+        #[cfg(target_arch = "wasm32")]
+        return std::fs::read_to_string(path).map_err(|e| e.to_string());
+    }
+
     /// Opens the project at `path`; false when it couldn't be (said in the notice).
     pub fn open_project_file(&mut self, path: &str) -> bool {
         // A drive that came back under another name ("_FOOTAGE 1"): the project is opened from where it is now.
@@ -836,7 +848,7 @@ impl State {
             self.notice = Some(crate::ui::notice::problem(format!("Couldn't open \"{name}\": its drive isn't connected ({asked}), and this computer has no copy of it yet. Plug the drive in once: from then on Phosphor keeps a copy here, so it opens without the drive.")));
             return false;
         }
-        match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|j| Composition::from_json(&j).map(|c| (c, j)).map_err(|e| e.to_string())) {
+        match Self::read_project_text(path).and_then(|j| Composition::from_json(&j).map(|c| (c, j)).map_err(|e| e.to_string())) {
             Ok((comp, json)) => {
                 let newer = comp.made_by_newer();
                 self.load_composition(comp);

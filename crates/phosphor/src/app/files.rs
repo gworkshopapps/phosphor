@@ -321,7 +321,7 @@ impl PhosphorApp {
                 }
                 Purpose::MergeProject => {
                     if let Some(p) = paths.first() {
-                        let read = std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|j| Composition::from_json(&j).map_err(|e| e.to_string()));
+                        let read = crate::project_files::read_project(p).map_err(|e| e.to_string()).and_then(|j| Composition::from_json(&j).map_err(|e| e.to_string()));
                         st.notice = Some(match read {
                             Ok(other) => {
                                 let m = st.comp.merge(other);
