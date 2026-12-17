@@ -4,6 +4,14 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.71 (2026-12-17)
+- Projects are saved compressed, so a show file is many times smaller (a 51 KB project saves at about 4 KB). Phosphor
+  opens compressed and plain project files alike. Autosaves stay uncompressed so they cost nothing during a show.
+- New Saving settings in the settings menu (the sun button): Autosave, compress the project file, compress autosaves,
+  and backup copies. Backup copies start off for new users so they don't fill the disk; if you had them, they stay on.
+- Note: a Phosphor older than 0.5.71 can't open a compressed project. Switch off "Compress the project file" if you
+  need to open your shows in an older version.
+
 ## 0.5.70 (2026-12-17)
 - A layout set to open when Phosphor starts now opens in its own area (Show, Outputs, Control or Designer). It used
   to open in whichever area was showing when you quit, so that area's own panels went missing.
