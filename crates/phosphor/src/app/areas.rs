@@ -26,6 +26,20 @@ pub(crate) fn area_of(tab: Tab) -> Option<usize> {
     areas
 }
 
+/// The area a whole arrangement belongs to: the home area of most of its panels (None: only panels of any area, e.g.
+/// the Library). A layout saved in Show opens in Show at startup, whichever area Phosphor was left in (#382: a
+/// startup layout went into the area open at Quit, which then lost its own panels and showed Show's twice).
+pub(crate) fn area_of_layout(dock: &DockState<Tab>, detached: &[Tab]) -> Option<usize> {
+    let mut counts = vec![0usize; super::layout::LAYOUTS.len()];
+    for tab in dock.iter_all_tabs().map(|(_, t)| *t).chain(detached.iter().copied()) {
+        if let Some(a) = area_of(tab) {
+            counts[a] += 1;
+        }
+    }
+    let best = counts.iter().copied().max().unwrap_or(0);
+    (best > 0).then(|| counts.iter().position(|&c| c == best)).flatten()
+}
+
 /// Is the Library open in this arrangement?
 pub(crate) fn library_open(dock: &DockState<crate::panels::Tab>) -> bool {
     dock.iter_all_tabs().any(|(_, t)| LIBRARY.contains(t))
@@ -83,6 +97,21 @@ impl PhosphorApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_layout_knows_its_area() {
+        for (i, (name, make)) in super::super::layout::LAYOUTS.iter().enumerate() {
+            assert_eq!(area_of_layout(&make(), &[]), Some(i), "{name}");
+        }
+        let library = DockState::new(LIBRARY.to_vec());
+        assert_eq!(area_of_layout(&library, &[]), None, "only the Library: any area");
+        // Show's arrangement with the Mixer floating is still Show's.
+        let mut show = super::super::layout::layout_show();
+        let path = show.find_tab(&Tab::Mixer).unwrap();
+        show.remove_tab(path);
+        show.add_window(vec![Tab::Mixer]);
+        assert_eq!(area_of_layout(&show, &[]), Some(0));
+    }
 
     #[test]
     fn panels_find_their_area() {

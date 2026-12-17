@@ -102,6 +102,8 @@ impl PhosphorApp {
         let recovering = snapshot.is_some();
         #[cfg(target_arch = "wasm32")]
         let recovering = false;
+        // The layout to open with (an exported show's or your startup one): put in its own area once the areas are known.
+        let mut opening_layout: Option<(DockState<Tab>, Vec<Tab>)> = None;
         if !recovering {
             // An exported show opens with the layout it was exported with; otherwise your startup layout.
             #[cfg(not(target_arch = "wasm32"))]
@@ -109,10 +111,7 @@ impl PhosphorApp {
             #[cfg(target_arch = "wasm32")]
             let show_layout: Option<SavedLayout> = None;
             let startup = layouts.startup.as_deref().and_then(|n| layouts.find(n)).and_then(|i| layouts.get(i));
-            if let Some((d, det)) = show_layout.map(|l| (l.dock, l.detached)).or(startup) {
-                dock = d;
-                detached = det;
-            }
+            opening_layout = show_layout.map(|l| (l.dock, l.detached)).or(startup);
         }
         // The areas, each its own arrangement (2026-10-19): the first launch with them starts from the defaults in
         // Show; after that every area comes back the way you left it.
@@ -132,6 +131,17 @@ impl PhosphorApp {
         let area = if first_areas { 0 } else { stored(KEY_AREA).and_then(|s| s.parse().ok()).unwrap_or(0) };
         // The current area's arrangement is `dock` itself, not a saved copy.
         area_docks.remove(&area);
+        if !first_areas && let Some((d, det)) = opening_layout {
+            match super::areas::area_of_layout(&d, &det).filter(|a| *a != area) {
+                Some(home) => {
+                    area_docks.insert(home, (d, det));
+                }
+                None => {
+                    dock = d;
+                    detached = det;
+                }
+            }
+        }
         let known: Vec<Tab> = stored(KEY_KNOWN_TABS).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         ensure_new_tabs(&mut dock, &known, area);
         // Account moved from the bottom panels to the top bar (2026-10-15): take it out of saved layouts once.
