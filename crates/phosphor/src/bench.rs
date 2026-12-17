@@ -302,7 +302,7 @@ impl BenchConfig {
 
     fn composition_base(&self) -> Composition {
         if let Some(path) = &self.project
-            && let Ok(json) = std::fs::read_to_string(path)
+            && let Ok(json) = read_project(path)
             && let Ok(comp) = Composition::from_json(&json)
         {
             return comp;
@@ -404,4 +404,14 @@ mod tests {
         assert_eq!(cfg.ui_stall, Some((200.0, 2.0)));
         assert!(cfg.open_outputs);
     }
+}
+
+/// A project file's text, plain or compressed.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_project(path: &str) -> std::io::Result<String> {
+    crate::project_files::read_project(std::path::Path::new(path))
+}
+#[cfg(target_arch = "wasm32")]
+fn read_project(path: &str) -> std::io::Result<String> {
+    std::fs::read_to_string(path)
 }

@@ -33,6 +33,8 @@ pub struct Job {
     pub json: String,
     pub auto: bool,
     pub secs: u64,
+    /// Written gzip-compressed (`backups::compress_file_for`, read when the save is written).
+    pub compress: bool,
 }
 
 /// How a save went.
@@ -73,7 +75,8 @@ pub fn save_now(job: &Job) -> Outcome {
     }
     // A backup that can't be made (a read-only backups folder, a full drive) is said, but never stops the save.
     let backup = crate::backups::back_up(path, job.secs, job.auto).err().map(|e| e.to_string());
-    match crate::project_files::write_whole(path, &job.json) {
+    let written = if job.compress { crate::backups::gzip(job.json.as_bytes()).and_then(|gz| crate::project_files::write_whole(path, gz)) } else { crate::project_files::write_whole(path, &job.json) };
+    match written {
         Ok(()) => {
             let _ = crate::project_files::keep_copy(&job.path, &job.json, false);
             Outcome::Saved { backup }
@@ -186,7 +189,7 @@ fn write_one(id: u64, r: Request, written: &mut HashMap<String, u64>, write: fn(
     let outcome = if unchanged {
         Outcome::Unchanged
     } else {
-        let job = Job { path: r.path.clone(), json, auto: r.auto, secs: r.secs };
+        let job = Job { path: r.path.clone(), json, auto: r.auto, secs: r.secs, compress: crate::backups::compress_file_for(r.auto) };
         let outcome = write(&job);
         if matches!(outcome, Outcome::Saved { .. } | Outcome::KeptHere) {
             written.insert(r.path.clone(), hash);
@@ -261,7 +264,7 @@ mod tests {
         let done = saver.take_done();
         assert!(!done.is_empty() && done.iter().all(|d| matches!(d.outcome, Outcome::Saved { backup: None })));
         assert_eq!(done.last().unwrap().hash, hash("3"));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), show("3").to_json());
+        assert_eq!(crate::project_files::read_project(std::path::Path::new(&path)).unwrap(), show("3").to_json());
         assert!(saver.pending.is_empty(), "nothing left on its way");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -279,7 +282,7 @@ mod tests {
         assert!(saver.finish(Duration::from_secs(10)));
         let done = saver.take_done();
         assert_eq!(done.len(), 1);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), comp.to_json());
+        assert_eq!(crate::project_files::read_project(std::path::Path::new(&path)).unwrap(), comp.to_json());
         assert_eq!((done[0].hash, done[0].generation), (crate::app::hash_text(&comp.to_json()), 42));
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -303,13 +306,13 @@ mod tests {
         saver.save(text(&path, "2", true, Some(saved)));
         assert!(saver.finish(Duration::from_secs(10)));
         assert!(matches!(saver.take_done()[0].outcome, Outcome::Saved { .. }));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), show("2").to_json());
+        assert_eq!(crate::project_files::read_project(std::path::Path::new(&path)).unwrap(), show("2").to_json());
         // A manual save of the same text is written anyway.
         std::fs::remove_file(&path).unwrap();
         saver.save(text(&path, "2", false, None));
         assert!(saver.finish(Duration::from_secs(10)));
         assert!(matches!(saver.take_done()[0].outcome, Outcome::Saved { .. }));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), show("2").to_json());
+        assert_eq!(crate::project_files::read_project(std::path::Path::new(&path)).unwrap(), show("2").to_json());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -323,5 +326,25 @@ mod tests {
         assert_eq!(again.outcome, Outcome::Unchanged);
         let other = write_one(2, text("/nowhere/Show.phosphor", "3", true, Some(0)), &mut written, |_| Outcome::Saved { backup: None });
         assert!(matches!(other.outcome, Outcome::Saved { .. }));
+    }
+
+    /// Save can write the project compressed and autosave plain, one after the other in the same file: it reads back
+    /// the same either way, shrinks when compressed, and the next save backs up the compressed one.
+    #[test]
+    fn a_project_file_can_be_compressed_or_plain() {
+        let d = dir("compressed");
+        let path = d.join("Show.phosphor");
+        let p = path.to_string_lossy().into_owned();
+        let comp = phosphor_engine::Composition::opening();
+        let json = comp.to_json();
+        let job = |compress, auto, secs| Job { path: p.clone(), json: json.clone(), auto, secs, compress };
+        assert!(matches!(save_now(&job(true, false, 1)), Outcome::Saved { backup: None }));
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.starts_with(&crate::backups::GZIP) && bytes.len() * 3 < json.len(), "{} of {}", bytes.len(), json.len());
+        assert_eq!(crate::project_files::read_project(&path).unwrap(), json);
+        assert!(matches!(save_now(&job(false, true, 2)), Outcome::Saved { .. }));
+        assert!(!std::fs::read(&path).unwrap().starts_with(&crate::backups::GZIP), "autosave wrote plain");
+        assert_eq!(phosphor_engine::Composition::from_json(&crate::project_files::read_project(&path).unwrap()).unwrap(), phosphor_engine::Composition::from_json(&json).unwrap());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

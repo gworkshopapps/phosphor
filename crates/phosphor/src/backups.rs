@@ -1,13 +1,43 @@
 //! Project backups and autosave: every save first copies the file that's there into "<name> Backups" next to it
 //! (the newest `KEEP` stay), and a project that has a file can save itself every few minutes when it changed.
-//! Copies can be kept gzip-compressed (same `.phosphor` name; `project_files::read_project` opens either), made on
-//! the save thread. Settings (brightness menu › Saving): copies on / off (off for new users: owner 2026-12-17, don't
-//! fill their disk), compressed for saves by hand, compressed for autosaves (off: no extra work mid-show).
+//! The project file itself is written gzip-compressed (owner 2026-12-17: small saves, for everyone; switch off in
+//! Saving), autosaves plain unless chosen (no extra work mid-show). Copies can be compressed too. Same `.phosphor`
+//! name either way: `project_files::read_project` opens plain and compressed alike, and a file may change between
+//! them from one save to the next. All of it happens on the save thread. Settings (brightness menu › Saving): copies on
+//! / off (off for new users: owner 2026-12-17, don't fill their disk), compressed for saves by hand / for autosaves.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+static COMPRESS_FILE: AtomicBool = AtomicBool::new(true);
+static COMPRESS_AUTOSAVE_FILE: AtomicBool = AtomicBool::new(false);
 static KEEP_COPIES: AtomicBool = AtomicBool::new(true);
+
+/// Save writes the project file compressed.
+pub fn compress_file() -> bool {
+    COMPRESS_FILE.load(Ordering::Relaxed)
+}
+pub fn set_compress_file(on: bool) {
+    COMPRESS_FILE.store(on, Ordering::Relaxed);
+}
+/// Autosave writes the project file compressed.
+pub fn compress_autosave_file() -> bool {
+    COMPRESS_AUTOSAVE_FILE.load(Ordering::Relaxed)
+}
+pub fn set_compress_autosave_file(on: bool) {
+    COMPRESS_AUTOSAVE_FILE.store(on, Ordering::Relaxed);
+}
+/// Whether a save (`auto` = by autosave) writes the project file compressed.
+pub fn compress_file_for(auto: bool) -> bool {
+    if auto { compress_autosave_file() } else { compress_file() }
+}
+
+/// `text` gzip-compressed.
+pub fn gzip(text: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut gz = flate2::write::GzEncoder::new(Vec::with_capacity(text.len() / 4), flate2::Compression::default());
+    std::io::Write::write_all(&mut gz, text)?;
+    gz.finish()
+}
 static COMPRESS: AtomicBool = AtomicBool::new(true);
 static COMPRESS_AUTO: AtomicBool = AtomicBool::new(false);
 
@@ -77,9 +107,7 @@ pub fn back_up_as(project: &Path, unix_secs: u64, auto: bool, compressed: bool) 
         if text.starts_with(&GZIP) {
             std::fs::copy(project, &copy)?;
         } else {
-            let mut gz = flate2::write::GzEncoder::new(Vec::with_capacity(text.len() / 4), flate2::Compression::default());
-            std::io::Write::write_all(&mut gz, &text)?;
-            std::fs::write(&copy, gz.finish()?)?;
+            std::fs::write(&copy, gzip(&text)?)?;
         }
     } else {
         std::fs::copy(project, &copy)?;

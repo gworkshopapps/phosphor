@@ -147,6 +147,9 @@ const KEY_QUIT_UNSAVED: &str = "quit_unsaved";
 const KEY_AUTOSAVE: &str = "autosave";
 /// Backup copies before each save: kept at all, compressed for saves by hand, compressed for autosaves ("1" / "0").
 const KEY_BACKUPS: &str = "backup_copies";
+/// The project file written compressed by Save / by autosave ("1" / "0"; Save's is on for everyone unless switched off).
+const KEY_COMPRESS_FILE: &str = "compress_file";
+const KEY_COMPRESS_AUTOSAVE_FILE: &str = "compress_autosave_file";
 const KEY_BACKUPS_COMPRESS: &str = "backup_compress";
 const KEY_BACKUPS_COMPRESS_AUTO: &str = "backup_compress_auto";
 /// Cache settings: days unused before the clean-up removes a clip copy or thumbnail (0 = never), and the most the

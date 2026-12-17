@@ -141,6 +141,42 @@ fn collect(paths: Vec<PathBuf>) -> Vec<Found> {
 mod tests {
     use super::*;
 
+    /// Every saved project kept for the old-projects test opens compressed as it does plain.
+    #[test]
+    fn every_old_project_opens_compressed() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../phosphor-engine/tests/old_projects");
+        let dir = std::env::temp_dir().join(format!("phosphor-gzfixtures-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut n = 0;
+        for e in std::fs::read_dir(&fixtures).unwrap().flatten() {
+            let plain = std::fs::read(e.path()).unwrap();
+            let gz = dir.join(e.file_name());
+            std::fs::write(&gz, crate::backups::gzip(&plain).unwrap()).unwrap();
+            let text = read_project(&gz).unwrap();
+            assert_eq!(text.as_bytes(), &plain[..], "{:?}", e.file_name());
+            assert!(phosphor_engine::Composition::from_json(&text).is_ok(), "{:?}", e.file_name());
+            n += 1;
+        }
+        assert!(n > 10, "fixtures found: {n}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// This computer's copy of a compressed project is made (plain) like any other's.
+    #[test]
+    fn a_compressed_project_gets_its_copy() {
+        let dir = std::env::temp_dir().join(format!("phosphor-gzcopy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let project = dir.join("Show.phosphor");
+        let json = phosphor_engine::Composition::opening().to_json();
+        std::fs::write(&project, crate::backups::gzip(json.as_bytes()).unwrap()).unwrap();
+        let copy = dir.join("copy.json");
+        refresh_copy_at(&project, &copy);
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), json);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Project files in nested folders are found (newest first); hidden folders, backups and other files aren't.
     #[test]
     fn finds_project_files_newest_first() {
