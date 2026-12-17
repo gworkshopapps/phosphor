@@ -355,9 +355,14 @@ impl PhosphorApp {
                     }
                 }
                 // Still covering its screen? macOS puts a window back under the menu bar now and then, which slid the
-                // picture (and every slice mapped on it) down by the menu bar's height. Looked at once a second.
-                if fullscreen && out.place.is_none() && now - out.cover_checked >= 1.0 {
+                // picture (and every slice mapped on it) down by the menu bar's height, the desktop showing above it as
+                // a band (#382). Looked at once a second, and in the very frame the window is seen to have moved (put
+                // back within a frame instead of up to a second later). Overriding NSWindow's constrainFrameRect so
+                // macOS can't move it was tried: together with this it stopped the event loop on the mini; left out.
+                let at = ctx.input(|i| i.viewport().outer_rect);
+                if fullscreen && out.place.is_none() && (at != out.cover_rect || now - out.cover_checked >= 1.0) {
                     out.cover_checked = now;
+                    out.cover_rect = at;
                     if let Some(d) = out.display.and_then(|id| crate::screens::displays().into_iter().find(|d| d.id == id))
                         && crate::screens::covers(&title, &d) == Some(false)
                     {

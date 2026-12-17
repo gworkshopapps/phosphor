@@ -224,6 +224,9 @@ pub struct OutputShared {
     pub uncover: bool,
     /// When a full-screen output last checked it still covers its screen (macOS moves it now and then).
     pub cover_checked: f64,
+    /// Where the window was at that check: a window that has moved since is checked at once (it showed the desktop
+    /// above it for up to a second when only the once-a-second look caught it; #382).
+    pub cover_rect: Option<egui::Rect>,
     /// When that was last written to the log (once a minute at most).
     pub cover_logged: f64,
     /// A bare key (F, E, Esc) pressed once in this window and when: it acts on the second press (`pressed_twice`).
