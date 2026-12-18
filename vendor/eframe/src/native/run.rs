@@ -28,7 +28,7 @@ use crate::{
 // outputs at full rate through `App::logic` (which paces itself), so don't throttle it to 10 fps.
 // Windows too: a minimized control window left the output window on a projector at 9 fps
 // (report #295, 2026-12-09). Keep this when upgrading eframe (see the project instructions).
-const INVISIBLE_WINDOW_REPAINT_INTERVAL: Duration = Duration::from_millis(2);
+pub(super) const INVISIBLE_WINDOW_REPAINT_INTERVAL: Duration = Duration::from_millis(2);
 
 // ----------------------------------------------------------------------------
 fn create_event_loop(native_options: &mut epi::NativeOptions) -> Result<EventLoop<UserEvent>> {
@@ -116,6 +116,10 @@ struct WinitAppWrapper<T: WinitApp> {
 
 /// PHOSPHOR PATCH: how long an asked-for redraw may take before the window is painted directly (macOS).
 const REDRAW_OVERDUE: Duration = Duration::from_millis(250);
+
+/// PHOSPHOR PATCH: when no window has a repaint booked, the control window gets one this much later. Phosphor always
+/// has a next frame; a path that ends without asking for it must not stop the show until the next mouse or key event.
+const NOTHING_BOOKED: Duration = Duration::from_millis(250);
 
 /// PHOSPHOR PATCH: how long the loop is left to wait after a window whose redraws don't come was painted directly.
 /// Each such paint asks for the next one at once, and the app holds its frame rate with a sleep inside the paint, so
@@ -399,6 +403,13 @@ impl<T: WinitApp> WinitAppWrapper<T> {
             .copied()
             .chain(self.redraw_asked.values().map(|asked| *asked + REDRAW_OVERDUE))
             .min();
+        // PHOSPHOR PATCH: never wait without an end while the control window is there (see `NOTHING_BOOKED`).
+        let next_repaint_time = next_repaint_time.or_else(|| {
+            let root = self.winit_app.window_id_from_viewport_id(egui::ViewportId::ROOT)?;
+            let due = Instant::now() + NOTHING_BOOKED;
+            self.windows_next_repaint_times.insert(root, due);
+            Some(due)
+        });
         event_loop.set_control_flow(match next_repaint_time {
             Some(next_repaint_time) => ControlFlow::WaitUntil(next_repaint_time),
             None => ControlFlow::Wait,

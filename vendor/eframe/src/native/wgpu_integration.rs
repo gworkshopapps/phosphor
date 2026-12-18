@@ -775,6 +775,13 @@ impl WgpuWinitRunning<'_> {
 
             return Ok(if integration.should_close() {
                 EventResult::CloseRequested
+            } else if is_root_viewport {
+                // PHOSPHOR PATCH: the covered control window always books its next tick. Only `App::logic` ran, and it
+                // asks for another only when the last drawn frame is a while ago: a window covered (or a display gone
+                // to sleep) right after a frame left nothing booked, and the loop waited until some event came, the
+                // show standing still ("no frames for 20 s, but not stuck", reports #352, #392, #400; made to happen
+                // 2026-12-18 by putting the display to sleep).
+                EventResult::RepaintAt(window_id, Instant::now() + super::run::INVISIBLE_WINDOW_REPAINT_INTERVAL)
             } else {
                 EventResult::Wait
             });

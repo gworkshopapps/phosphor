@@ -1606,6 +1606,9 @@ impl eframe::App for PhosphorApp {
                     self.finish_bench(ctx, now);
                 }
             }
+            // (On a computer eframe books the next tick of a covered or minimized window itself, a couple of
+            // milliseconds on. Asking here too meant "now": the loop never rested and took a whole core.)
+            #[cfg(target_arch = "wasm32")]
             ctx.request_repaint();
         }
     }
