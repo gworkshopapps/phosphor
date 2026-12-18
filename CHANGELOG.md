@@ -4,6 +4,11 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.73 (2026-12-18)
+- Mac: the show no longer stops when the display goes to sleep or another window covers Phosphor's main window. It could
+  stand still until you moved the mouse or pressed a key, and with an output filling the screen it sometimes never came
+  back. It now keeps running at full rate.
+
 ## 0.5.72 (2026-12-17)
 - Mac: an output filling a screen no longer shows a band of the desktop across its top when macOS nudges it under the
   menu bar (this can happen when a projector or display re-syncs). Phosphor now puts it back right away instead of up
