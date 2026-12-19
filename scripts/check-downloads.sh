@@ -182,6 +182,14 @@ fi
 if [[ "${CHECK_RUN:-1}" == 1 && -n "$DMG_APP" && "$(uname -m)" == arm64 ]] && [[ "$(ioreg -n Root -d1)" == *'CGSSessionScreenIsLocked"=Yes'* ]]; then
   note "the app wasn't started: the screen is locked (macOS's first-launch prompt can't show)"
 elif [[ "${CHECK_RUN:-1}" == 1 && -n "$DMG_APP" && "$(uname -m)" == arm64 ]]; then
+  # CHECK_WAIT=minutes: macOS's prompt needs somebody at this Mac to click Open within two minutes, so wait until the
+  # mouse or keyboard was used in the last seconds (that long at most) before bringing it up.
+  if [[ -n "${CHECK_WAIT:-}" ]]; then
+    echo "Waiting for somebody at this Mac (up to $CHECK_WAIT minutes)"
+    idle() { ioreg -c IOHIDSystem | awk '/HIDIdleTime/ { print int($NF / 1000000000); exit }'; }
+    until_s=$((SECONDS + CHECK_WAIT * 60))
+    while [[ "$(idle)" -gt 8 && $SECONDS -lt $until_s ]]; do sleep 3; done
+  fi
   echo "Starting it"
   # A minute at most: a launch that hangs fails here instead of waiting forever.
   started=$SECONDS
