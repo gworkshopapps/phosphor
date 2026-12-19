@@ -492,7 +492,7 @@ fn diagnostics_named(st: &mut State, crash: bool) -> String {
     // frames, warnings), without the lines that only say a movie opened.
     // (After a crash, Phosphor has been relaunched: the run that crashed is the previous log.)
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(path) = crate::session_log::path().map(|p| if crash { p.with_file_name("session-previous.log") } else { p })
+    if let Some(path) = if crash { crate::session_log::previous() } else { crate::session_log::path() }
         && let Ok(log) = std::fs::read_to_string(&path)
     {
         let tail = recent_activity(&log, 60);
