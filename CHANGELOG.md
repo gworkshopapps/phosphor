@@ -4,6 +4,11 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.74 (2026-12-18)
+- Mac: if the graphics chip stops answering, Phosphor now waits for it and carries on when it recovers. If it stays
+  stuck for about 8 seconds, Phosphor restarts by itself and brings your show and output windows back. Before, it could
+  freeze completely.
+
 ## 0.5.73 (2026-12-18)
 - Mac: the show no longer stops when the display goes to sleep or another window covers Phosphor's main window. It could
   stand still until you moved the mouse or pressed a key, and with an output filling the screen it sometimes never came
