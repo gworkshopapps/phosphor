@@ -21,7 +21,11 @@ pub struct GpuGuard {
 }
 
 impl GpuGuard {
-    pub fn install(device: &wgpu::Device) -> Self {
+    pub fn install(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        #[cfg(target_os = "macos")]
+        stick_for_tests(device, queue);
+        #[cfg(not(target_os = "macos"))]
+        let _ = queue;
         let guard = GpuGuard::default();
         let errors = guard.errors.clone();
         device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
@@ -88,6 +92,32 @@ impl GpuGuard {
     }
 }
 
+/// Tests (`PHOSPHOR_TEST_STICK_GPU=seconds:pieces`): after that many seconds the chip gets work it can never finish, as
+/// in report #401. macOS gives up on each piece after about 5 s, so one piece = a chip that goes on by itself, several
+/// = one that stays stopped.
+#[cfg(target_os = "macos")]
+fn stick_for_tests(device: &wgpu::Device, queue: &wgpu::Queue) {
+    use objc2_metal::{MTLCommandBuffer, MTLCommandQueue, MTLDevice};
+    let Ok(asked) = std::env::var("PHOSPHOR_TEST_STICK_GPU") else { return };
+    let Some((secs, pieces)) = asked.split_once(':').and_then(|(s, n)| Some((s.parse::<u64>().ok()?, n.parse::<u32>().ok()?))) else { return };
+    let (device, queue) = (device.clone(), queue.clone());
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(secs));
+        // SAFETY: only adds command buffers of our own to wgpu's queue; they touch none of its resources.
+        let (Some(d), Some(q)) = (unsafe { device.as_hal::<wgpu::hal::api::Metal>() }, unsafe { queue.as_hal::<wgpu::hal::api::Metal>() }) else { return };
+        let Some(never) = d.raw_device().newEvent() else { return };
+        log::error!(target: "phosphor::gpu", "test: {pieces} pieces of work the graphics chip can't finish");
+        for _ in 0..pieces {
+            if let Some(c) = q.as_raw().commandBuffer() {
+                c.encodeWaitForEvent_value(&never, 1);
+                c.commit();
+            }
+        }
+        // (Kept: the waiting work needs it.)
+        std::mem::forget(never);
+    });
+}
+
 /// A multi-line wgpu error as one log line (its words, spaces squeezed).
 fn one_line(e: &str) -> String {
     e.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -102,8 +132,8 @@ mod tests {
     fn a_gpu_error_is_caught_not_fatal() {
         let instance = wgpu::Instance::default();
         let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else { return };
-        let Ok((device, _queue)) = pollster::block_on(adapter.request_device(&Default::default())) else { return };
-        let guard = GpuGuard::install(&device);
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&Default::default())) else { return };
+        let guard = GpuGuard::install(&device, &queue);
         for _ in 0..2 {
             // MAP_READ with STORAGE isn't allowed: a validation error (would end the app without the guard).
             let _ = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 16, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::STORAGE, mapped_at_creation: false });

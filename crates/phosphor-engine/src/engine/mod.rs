@@ -263,6 +263,8 @@ mod encode;
 mod external;
 pub use external::ExternalJob;
 mod fit;
+mod gpu_watch;
+pub use gpu_watch::GpuPace;
 mod media;
 mod mesh;
 mod passes;
@@ -341,6 +343,7 @@ pub struct Engine {
     /// LED / DMX pixel sampling of the program.
     sampler: sample::PixelSampler,
     frame_index: u64,
+    gpu_watch: gpu_watch::GpuWatch,
     /// One target per configured output, at that output's size.
     output_targets: HashMap<u64, Option<Target>>,
     /// Outputs that are flipped or delayed: drawn here first, then mirrored / held back into `output_targets`.
@@ -422,6 +425,7 @@ impl Engine {
             one_off_reads: Capture::with_slots(4),
             sampler: Default::default(),
             frame_index: 0,
+            gpu_watch: Default::default(),
             output_targets: HashMap::new(),
             output_extra: HashMap::new(),
             look_hold: None,

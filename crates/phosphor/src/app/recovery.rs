@@ -56,13 +56,37 @@ impl PhosphorApp {
         }
     }
 
-    /// The graphics device was lost (a driver reset): the show is written down as it is and Phosphor ends without
-    /// quitting, so the watchdog starts it again and it reopens where it was (`restore`). Recordings are finished
+    /// Before each turn of the loop: a graphics chip that finishes nothing gets no new frames (`Engine::gpu_pace`) and
+    /// the interface slows down with it (its windows hand over work too); one that stays stopped means starting again
+    /// with the show, before Metal blocks Phosphor for good (report #401). Not while rendering to a file: every frame
+    /// of that is needed, however long it takes.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn watch_gpu(&mut self) {
+        use phosphor_engine::GpuPace;
+        let pace = match self.state.core.lock().engine.as_mut() {
+            Some(engine) if self.state.offline.is_none() => engine.gpu_pace(),
+            _ => GpuPace::Keeping,
+        };
+        let behind = pace != GpuPace::Keeping;
+        if behind != self.gpu_behind {
+            self.gpu_behind = behind;
+            log::warn!("{}", if behind { "the graphics chip has finished no frame for a moment: drawing waits for it" } else { "the graphics chip goes on: drawing again" });
+        }
+        if pace == GpuPace::Stopped && !self.bench_session {
+            self.restart_to_draw_again("the graphics chip stopped finishing work");
+        }
+        if self.gpu_behind {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
+    /// The graphics device was lost (a driver reset) or stopped (`watch_gpu`): the show is written down as it
+    /// is and Phosphor ends without quitting, so the watchdog starts it again and it reopens where it was (`restore`). Recordings are finished
     /// first and saves in progress get a few seconds.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn restart_for_lost_device(&mut self) {
-        log::error!("the graphics device was lost: restarting Phosphor to draw again");
-        let _busy = crate::recovery::busy("restarting after the graphics card reset");
+    pub(crate) fn restart_to_draw_again(&mut self, why: &str) {
+        log::error!("{why}: restarting Phosphor to draw again");
+        let _busy = crate::recovery::busy("restarting to draw again");
         for r in std::iter::once(&mut self.state.stream).chain(self.state.recorders.iter_mut()).filter(|r| r.busy()) {
             r.stop_and_wait();
         }
@@ -83,7 +107,7 @@ impl PhosphorApp {
                 let _ = crate::gpu_pick::set(Some(&next));
             }
         }
-        crate::recovery::note_restart("the graphics card reset (graphics device lost)");
+        crate::recovery::note_restart(why);
         std::process::exit(3);
     }
 

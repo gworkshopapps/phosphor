@@ -245,6 +245,13 @@ fn frame(job: &FrameJob, now: f64, core: &Core, presenter: &mut blit::Presenter)
         let mut held = core.lock();
         let RenderCore { engine, media, mod_phases, .. } = &mut *held;
         let Some(engine) = engine.as_mut() else { return };
+        // The graphics chip finishes nothing: no more work for it until it goes on (the interface restarts Phosphor if
+        // it never does: `PhosphorApp::watch_gpu`).
+        if engine.gpu_pace() != phosphor_engine::GpuPace::Keeping {
+            drop(held);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            return;
+        }
         let comp = &*job.comp;
         media.sync(comp, engine);
         media.preload_clips(comp, job.clip_page, crate::panels::CLIP_PAGE_SIZE);

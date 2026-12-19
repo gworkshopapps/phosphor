@@ -40,6 +40,12 @@ impl PhosphorApp {
         if !self.bench_session {
             self.heartbeat.beat(now);
         }
+        if self.gpu_behind {
+            self.state.preview_wants.clear();
+            self.state.monitor_wants.clear();
+            self.state.monitor_held.clear();
+            return;
+        }
         // Following another Phosphor: its project and beat; the show runs at its time. Leading: tell followers.
         #[cfg(not(target_arch = "wasm32"))]
         let show = self.state.follow_frame(now);

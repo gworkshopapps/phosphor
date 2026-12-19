@@ -156,7 +156,7 @@ impl PhosphorApp {
         // The guard first: the engine builds its shaders as it's made, and a shader one driver refuses (Windows'
         // basic driver, report 2026-12-09) must be logged and skipped, not end the program.
         #[cfg(not(target_arch = "wasm32"))]
-        let gpu_guard = render_state.as_ref().map(|rs| crate::gpu_guard::GpuGuard::install(&rs.device));
+        let gpu_guard = render_state.as_ref().map(|rs| crate::gpu_guard::GpuGuard::install(&rs.device, &rs.queue));
         let engine = render_state.as_ref().map(|rs| Engine::new(rs.device.clone(), rs.queue.clone()));
         #[cfg(not(target_arch = "wasm32"))]
         #[cfg(target_os = "macos")]
@@ -465,6 +465,7 @@ impl PhosphorApp {
             welcome_open: false,
             #[cfg(not(target_arch = "wasm32"))]
             heartbeat: Default::default(),
+            gpu_behind: false,
             bench_session: bench.is_some(),
             guarded: None,
             quit_confirmed: false,

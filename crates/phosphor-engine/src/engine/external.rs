@@ -69,6 +69,11 @@ impl Engine {
         self.externals.done.load(std::sync::atomic::Ordering::Acquire) >= self.frame_index
     }
 
+    /// The last frame the GPU had finished at the last `gpu_caught_up`.
+    pub(super) fn frames_done(&self) -> u64 {
+        self.externals.done.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// After a frame is submitted: note when the GPU is done with it (`gpu_caught_up`).
     pub(super) fn mark_external_frame(&self) {
         let done = self.externals.done.clone();
