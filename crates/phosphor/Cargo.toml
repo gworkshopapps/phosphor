@@ -1,6 +1,6 @@
 [package]
 name = "phosphor"
-version = "0.5.74"
+version = "0.5.75"
 license = "GPL-3.0-or-later"
 edition = "2024"
 default-run = "phosphor"

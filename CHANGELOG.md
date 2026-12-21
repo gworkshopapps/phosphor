@@ -4,6 +4,16 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.75 (2026-12-21)
+- Typing a size for a comp (a group with its own size) no longer turns the window black. A very narrow, tall comp, or a
+  width only half typed, asked for a picture bigger than the graphics card can make; nothing drew after that, and
+  graphics memory filled up until Phosphor restarted. Projects saved with such a size now open and draw normally.
+- Comp and output sizes change when you press Enter or leave the field, not with every digit.
+- The Inspector's picture of a tall comp no longer pushes its size settings off the panel.
+- Very wide outputs (over 4096 pixels) with Smooth edges on draw again; they show without the smoothing.
+- If graphics memory runs out, Phosphor makes a smaller picture instead of showing black.
+- Two copies of Phosphor open at once each keep their own log, so a problem report describes the right one.
+
 ## 0.5.74 (2026-12-18)
 - Mac: if the graphics chip stops answering, Phosphor now waits for it and carries on when it recovers. If it stays
   stuck for about 8 seconds, Phosphor restarts by itself and brings your show and output windows back. Before, it could
