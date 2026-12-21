@@ -747,8 +747,7 @@ fn find_app(dir: &std::path::Path) -> Option<PathBuf> {
 pub fn relaunch(ctx: &egui::Context, app: &std::path::Path) {
     let path = app.to_string_lossy().to_string();
     if cfg!(windows) {
-        // ping is cmd's portable "wait a moment".
-        let _ = crate::os::command("cmd").args(["/C", &format!("ping -n 3 127.0.0.1 >nul & start \"\" \"{path}\"")]).spawn();
+        let _ = start_later(&path).spawn();
     } else if cfg!(target_os = "macos") {
         let _ = crate::os::command("sh").arg("-c").arg(format!("sleep 1.5; open \"{path}\"")).spawn();
     } else {
@@ -758,6 +757,19 @@ pub fn relaunch(ctx: &egui::Context, app: &std::path::Path) {
         let _ = crate::os::command("sh").args(["-c", "sleep 1.5; exec \"$0\" >/dev/null 2>&1"]).arg(&start).spawn();
     }
     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+}
+
+/// Windows: opens `path` a moment from now, whatever happens to this program.
+#[cfg(not(target_arch = "wasm32"))]
+fn start_later(path: &str) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut cmd = crate::os::command("cmd");
+    // ping is cmd's portable "wait a moment". The line goes to cmd as it is written here: passed as an ordinary
+    // argument its quotes became \", and Windows said it couldn't find "\\" instead of opening the new Phosphor.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::raw_arg(&mut cmd, format!("/D /S /C \"ping -n 3 127.0.0.1 >nul & start \"\" \"{path}\"\""));
+    let _ = path;
+    cmd
 }
 
 /// Linux: what starts the installed Phosphor: the Phosphor.sh beside the program when the package has one.
@@ -939,6 +951,25 @@ mod tests {
         let text = r#"{"tag_name":"v0.5.44","assets":[{"name":"Phosphor-mac.zip","browser_download_url":"https://x/arm.zip","size":40421186},{"name":"Phosphor-mac-intel.zip","browser_download_url":"https://x/intel.zip","size":5},{"name":"Phosphor-windows.zip","browser_download_url":"https://x/win.zip","size":6},{"name":"Phosphor-linux-arm64.tar.gz","browser_download_url":"https://x/pi.tar.gz","size":7}]}"#;
         let r = super::parse_release(text).unwrap().unwrap();
         assert!(r.size.is_some(), "the size of this build's download is read");
+    }
+
+    /// The new Phosphor is opened from a folder with a space in its name ("Program Files"), as cmd really runs it.
+    #[cfg(windows)]
+    #[test]
+    fn windows_opens_the_new_version() {
+        let dir = std::env::temp_dir().join(format!("phosphor start later {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (script, mark) = (dir.join("new one.cmd"), dir.join("opened.txt"));
+        std::fs::write(&script, "@echo opened> \"%~dp0opened.txt\"\r\n@exit\r\n").unwrap();
+        assert!(super::start_later(&script.to_string_lossy()).status().unwrap().success());
+        for _ in 0..50 {
+            if mark.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(mark.exists(), "the new version wasn't opened");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
