@@ -18,7 +18,7 @@ pub const RELEASES_PAGE: &str = "https://github.com/gworkshopapps/phosphor/relea
 /// Redirects to the newest release's page; no API rate limit (the fallback check reads the tag from where it lands).
 pub const LATEST_PAGE: &str = "https://github.com/gworkshopapps/phosphor/releases/latest";
 /// This build's download name (what `scripts/release-github.sh` uploads): Intel Macs have their own build; Linux has
-/// the ARM package (Raspberry Pi). A system with no download of its own ("") is pointed to the release page.
+/// an ARM package (Raspberry Pi) and one for Intel / AMD PCs. A system with no download of its own ("") is pointed to the release page.
 pub const ASSET_NAME: &str = if cfg!(windows) {
     "Phosphor-windows.zip"
 } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
@@ -27,6 +27,8 @@ pub const ASSET_NAME: &str = if cfg!(windows) {
     "Phosphor-mac.zip"
 } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
     "Phosphor-linux-arm64.tar.gz"
+} else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    "Phosphor-linux-x86_64.tar.gz"
 } else {
     ""
 };
@@ -1127,7 +1129,7 @@ mod tests {
     #[test]
     fn release_json() {
         let json = format!(
-            r#"{{"tag_name":"v0.3.0","body":"notes","html_url":"https://x/y","assets":[{{"name":"Phosphor-mac-intel.zip","browser_download_url":"https://x/intel.zip"}},{{"name":"Phosphor-mac.zip","browser_download_url":"https://x/arm.zip"}},{{"name":"Phosphor-windows.zip","browser_download_url":"https://x/win.zip"}},{{"name":"Phosphor-linux-arm64.tar.gz","browser_download_url":"https://x/pi.tar.gz"}}]}}"#
+            r#"{{"tag_name":"v0.3.0","body":"notes","html_url":"https://x/y","assets":[{{"name":"Phosphor-mac-intel.zip","browser_download_url":"https://x/intel.zip"}},{{"name":"Phosphor-mac.zip","browser_download_url":"https://x/arm.zip"}},{{"name":"Phosphor-windows.zip","browser_download_url":"https://x/win.zip"}},{{"name":"Phosphor-linux-arm64.tar.gz","browser_download_url":"https://x/pi.tar.gz"}},{{"name":"Phosphor-linux-x86_64.tar.gz","browser_download_url":"https://x/pc.tar.gz"}}]}}"#
         );
         let r = parse_release(&json).unwrap().unwrap();
         assert_eq!(r.version, "0.3.0");
@@ -1136,6 +1138,7 @@ mod tests {
             "Phosphor-mac.zip" => Some("https://x/arm.zip"),
             "Phosphor-windows.zip" => Some("https://x/win.zip"),
             "Phosphor-linux-arm64.tar.gz" => Some("https://x/pi.tar.gz"),
+            "Phosphor-linux-x86_64.tar.gz" => Some("https://x/pc.tar.gz"),
             _ => None,
         };
         assert_eq!(r.zip.as_deref(), want, "this build's own download (none for a system without one)");

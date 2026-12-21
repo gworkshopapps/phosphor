@@ -2,7 +2,7 @@
 # Checks the release downloads the way people's computers unpack them, before (or after) they're published.
 # Usage: scripts/check-downloads.sh DIR      DIR holds the assets (any of them; missing ones are skipped):
 #   Phosphor-mac.zip  Phosphor-<version>-macOS.dmg (Phosphor-mac.dmg before 0.5.54)  Phosphor-mac-intel.zip  Phosphor-windows.zip  Phosphor-<version>-Windows-setup.exe  SHA256SUMS
-#   Phosphor-linux-arm64.tar.gz
+#   Phosphor-linux-arm64.tar.gz  Phosphor-linux-x86_64.tar.gz
 # or:    scripts/check-downloads.sh --release v0.5.0     downloads that release's assets first.
 # Exits 1 on any FAIL. Nothing from the downloads is run except the Apple Silicon app's --version (CHECK_RUN=0 skips).
 #
@@ -141,22 +141,23 @@ check_windows() {
   fi
 }
 
+# check_linux ARCH WHAT-`file`-SAYS
 check_linux() {
-  local tar="$DIR/Phosphor-linux-arm64.tar.gz"
-  [[ -f "$tar" ]] || { note "Phosphor-linux-arm64.tar.gz: not here, skipped"; return; }
-  echo "Phosphor-linux-arm64.tar.gz"
-  local out="$WORK/linux"; mkdir -p "$out"
-  tar -xzf "$tar" -C "$out" 2>/dev/null || { bad "Linux package: couldn't unpack"; return; }
+  local name="Phosphor-linux-$1.tar.gz" kind="$2" tar="$DIR/Phosphor-linux-$1.tar.gz"
+  [[ -f "$tar" ]] || { note "$name: not here, skipped"; return; }
+  echo "$name"
+  local out="$WORK/linux-$1"; mkdir -p "$out"
+  tar -xzf "$tar" -C "$out" 2>/dev/null || { bad "Linux $1 package: couldn't unpack"; return; }
   local exe; exe=$(find "$out" -type f -name 'phosphor*' ! -name '*.*' | head -1)
   [[ -n "$exe" ]] || exe=$(find "$out" -type f -perm +111 | head -1)
-  [[ -n "$exe" ]] || { bad "Linux package: no program inside"; return; }
-  file -b "$exe" | grep -q 'ARM aarch64' && ok "Linux package: 64-bit ARM program ($(basename "$exe"))" || bad "Linux package: $(file -b "$exe")"
-  [[ -x "$exe" ]] && ok "Linux package: the program keeps its run permission" || bad "Linux package: the program isn't marked runnable"
+  [[ -n "$exe" ]] || { bad "Linux $1 package: no program inside"; return; }
+  file -b "$exe" | grep -q "$kind" && ok "Linux $1 package: $kind program ($(basename "$exe"))" || bad "Linux $1 package: $(file -b "$exe")"
+  [[ -x "$exe" ]] && ok "Linux $1 package: the program keeps its run permission" || bad "Linux $1 package: the program isn't marked runnable"
   local needed; needed=$(objdump -p "$exe" 2>/dev/null | awk '/NEEDED/{print $2}')
   local packed=""; for lib in $needed; do find "$out" -name "$lib*" | grep -q . && packed="$packed $lib"; done
-  local outside; outside=$(for lib in $needed; do find "$out" -name "$lib*" | grep -q . || echo "$lib"; done | grep -vE '^(libc|libm|libdl|libpthread|librt|libgcc_s|libstdc\+\+|ld-linux-aarch64|libutil)\.so' | tr '\n' ' ')
-  note "Linux package: libraries the system must have: ${outside:-none}"
-  if find "$out" -maxdepth 2 -iname 'README*' -o -maxdepth 2 -iname 'install*' | grep -q .; then ok "Linux package: has install notes"; else note "Linux package: no README / install notes inside"; fi
+  local outside; outside=$(for lib in $needed; do find "$out" -name "$lib*" | grep -q . || echo "$lib"; done | grep -vE '^(libc|libm|libdl|libpthread|librt|libgcc_s|libstdc\+\+|ld-linux-aarch64|ld-linux-x86-64|libutil)\.so' | tr '\n' ' ')
+  note "Linux $1 package: libraries the system must have: ${outside:-none}"
+  if find "$out" -maxdepth 2 -iname 'README*' -o -maxdepth 2 -iname 'install*' | grep -q .; then ok "Linux $1 package: has install notes"; else note "Linux $1 package: no README / install notes inside"; fi
 }
 
 DMG_APP=""
@@ -165,7 +166,8 @@ check_dmg
 # The Intel build is notarized at release time (scripts/notarize-app-zip.sh); INTEL_NOTARIZED=0 for a raw CI zip.
 check_mac_zip Phosphor-mac-intel.zip "Intel Mac zip" "${INTEL_NOTARIZED:-1}" x86_64
 check_windows
-check_linux
+check_linux arm64 'ARM aarch64'
+check_linux x86_64 'x86-64'
 # The checksums people can check a download against (releases from 0.5.55).
 if [[ -f "$DIR/SHA256SUMS" ]]; then
   echo "SHA256SUMS"
