@@ -82,17 +82,30 @@ pub fn install(log: &std::path::Path) {
     use std::os::fd::IntoRawFd;
     let Ok(file) = std::fs::OpenOptions::new().create(true).append(true).open(log) else { return };
     LOG.store(file.into_raw_fd(), Ordering::SeqCst);
+    #[cfg(target_os = "linux")]
+    roomy_spare_stack();
     for (signal, _, _) in SIGNALS {
         // SAFETY: a zeroed sigaction with our handler and flags set; the handler only does what its comment says.
         unsafe {
             let mut action: libc::sigaction = std::mem::zeroed();
             action.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as usize;
             // On the thread's spare stack when it has one (a stack that ran out can't run a handler on itself).
-            action.sa_flags = libc::SA_ONSTACK;
+            // (Linux: an end from outside runs on the stack the thread already has. Its spare one is a few KB on every
+            // thread but this, too small to read the stack in: that crashed, and the report lost where it was.)
+            action.sa_flags = if cfg!(target_os = "linux") && signal == libc::SIGTERM { 0 } else { libc::SA_ONSTACK };
             libc::sigemptyset(&mut action.sa_mask);
             libc::sigaction(signal, &action, std::ptr::null_mut());
         }
     }
+}
+
+/// Linux: a spare stack with room to read the crashed one in, for the thread this is called on (the main one).
+#[cfg(target_os = "linux")]
+fn roomy_spare_stack() {
+    const ROOM: usize = 512 * 1024;
+    let stack = libc::stack_t { ss_sp: Box::leak(vec![0u8; ROOM].into_boxed_slice()).as_mut_ptr().cast(), ss_flags: 0, ss_size: ROOM };
+    // SAFETY: the memory is ours, that big, and never freed.
+    unsafe { libc::sigaltstack(&stack, std::ptr::null_mut()) };
 }
 
 #[cfg(unix)]

@@ -998,7 +998,7 @@ mod tests {
         assert_eq!(super::download_words(12_400_000, Some(40_421_186)), "Downloading… 12 of 40 MB");
         assert_eq!(super::download_words(3_000_000, None), "Downloading… 3 MB");
         assert_eq!(super::download_words(0, None), "Downloading…");
-        let text = r#"{"tag_name":"v0.5.44","assets":[{"name":"Phosphor-mac.zip","browser_download_url":"https://x/arm.zip","size":40421186},{"name":"Phosphor-mac-intel.zip","browser_download_url":"https://x/intel.zip","size":5},{"name":"Phosphor-windows.zip","browser_download_url":"https://x/win.zip","size":6},{"name":"Phosphor-linux-arm64.tar.gz","browser_download_url":"https://x/pi.tar.gz","size":7}]}"#;
+        let text = r#"{"tag_name":"v0.5.44","assets":[{"name":"Phosphor-mac.zip","browser_download_url":"https://x/arm.zip","size":40421186},{"name":"Phosphor-mac-intel.zip","browser_download_url":"https://x/intel.zip","size":5},{"name":"Phosphor-windows.zip","browser_download_url":"https://x/win.zip","size":6},{"name":"Phosphor-linux-arm64.tar.gz","browser_download_url":"https://x/pi.tar.gz","size":7},{"name":"Phosphor-linux-x86_64.tar.gz","browser_download_url":"https://x/pc.tar.gz","size":8}]}"#;
         let r = super::parse_release(text).unwrap().unwrap();
         assert!(r.size.is_some(), "the size of this build's download is read");
     }
