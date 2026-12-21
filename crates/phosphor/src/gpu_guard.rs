@@ -66,6 +66,9 @@ impl GpuGuard {
 
     /// Errors since the last look, written to the log; the first one ever (or a lost device) as a notice.
     pub fn poll(&self) -> Option<String> {
+        if let Some(note) = phosphor_engine::take_made_smaller() {
+            log::warn!(target: "phosphor::gpu", "{note}");
+        }
         let lost = self.lost.swap(false, Ordering::Relaxed);
         let mut logged = self.logged.lock().ok()?;
         if logged.is_some_and(|t| t.elapsed().as_secs_f32() < 1.0) && !lost {

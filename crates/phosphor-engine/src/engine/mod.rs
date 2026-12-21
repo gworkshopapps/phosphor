@@ -165,6 +165,13 @@ const GENERATOR_OUT_KEY: u64 = u64::MAX - 1;
 /// Width of the per-layer thumbnails; height follows the canvas aspect.
 pub const THUMBNAIL_WIDTH: u32 = 240;
 
+/// How tall a thumbnail is for a canvas of this size: its shape, but never more than 4 times as tall as wide. (A
+/// canvas 16 wide and 1080 tall, an LED strip or a width half typed, asked for 16200 pixels: more than any card
+/// allows, and nothing drew any more, #435.)
+fn thumb_height((w, h): (u32, u32)) -> u32 {
+    ((THUMBNAIL_WIDTH as u64 * h as u64 / w.max(1) as u64) as u32).clamp(1, THUMBNAIL_WIDTH * 4)
+}
+
 /// Resource slot for the master effect chain (never a real layer id).
 pub const MASTER_ID: u64 = u64::MAX;
 
@@ -617,7 +624,8 @@ impl Engine {
 
     // "And God said, Let there be light: and there was light." Genesis 1:3 (KJV)
     pub fn render(&mut self, comp: &Composition, time: f32, mods: &ModInputs) -> FrameInfo {
-        let (w, h) = (comp.width.max(16), comp.height.max(16));
+        let most = crate::gpu::max_texture_side();
+        let (w, h) = (comp.width.clamp(16, most), comp.height.clamp(16, most));
         // (A jump in time, a pause: a normal step rather than a leap.)
         let step = time - self.last_time;
         self.frame_step = if step > 0.0 && step < 0.25 { step } else { 1.0 / 60.0 };
@@ -664,7 +672,7 @@ impl Engine {
         let mut current: Option<usize> = None; // which accum holds the stack so far
         let mut layers_drawn = 0;
 
-        let thumb_h = (THUMBNAIL_WIDTH * h / w).max(1);
+        let thumb_h = thumb_height((w, h));
         let monitors = std::mem::take(&mut self.monitor_req);
         if self.monitor_targets.len() < monitors.len() {
             self.monitor_targets.resize_with(monitors.len(), || None);
@@ -709,7 +717,7 @@ impl Engine {
                         *slot = None;
                     }
                 }
-                let cctx = MixCtx { canvas: size, thumb_h: (THUMBNAIL_WIDTH * size.1 / size.0.max(1)).max(1), ..ctx };
+                let cctx = MixCtx { canvas: size, thumb_h: thumb_height(size), ..ctx };
                 let (cur, drawn) = self.mix_stack(comp, Some(c.id), any_solo, &mut feeds, &cctx, &mut passes);
                 layers_drawn += drawn;
                 let view = cur.map(|i| self.accum[i].as_ref().unwrap().view.clone());
@@ -764,12 +772,13 @@ impl Engine {
             }
             // Its mapping, or the comp it shows as its program (one full-size slice).
             let (ow, oh) = o.size((w, h));
-            let (ow, oh) = (ow.max(16), oh.max(16));
+            let (ow, oh) = (ow.clamp(16, most), oh.clamp(16, most));
             let mapping = mapping::Mapping::animated(o.effective_mapping(), mods, ow as f32 / oh as f32);
             let slot = self.output_targets.entry(o.id).or_insert(None);
             Target::ensure(slot, &device, "output", ow, oh);
             // Smooth edges: everything below draws at twice the size; `finish_outputs` scales it down.
-            let ss = if o.smooth { 2 } else { 1 };
+            // (Not where twice the size is more than the card can draw: a wall over 4096 pixels wide.)
+            let ss = if o.smooth && ow.max(oh) * 2 <= most { 2 } else { 1 };
             let (ow, oh) = (ow * ss, oh * ss);
             let view = if o.flip_x || o.flip_y || o.delay_frames > 0 || o.smooth {
                 let extra = self.output_extra.entry(o.id).or_default();

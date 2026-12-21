@@ -38,7 +38,9 @@ pub(crate) fn comp_inspector(ui: &mut egui::Ui, c: &mut Comp, thumb: Option<egui
         ui.spacing_mut().slider_width = (ui.available_width() - 210.0).max(80.0);
         let (cw, ch) = c.size(master);
         let w = ui.available_width().min(360.0);
-        thumbnail(ui, thumb, egui::vec2(w, w * ch as f32 / cw.max(1) as f32), c.enabled);
+        // (Its shape, but never taller than wide: a narrow comp's picture pushed its own size fields off the panel.)
+        let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, w));
+        thumbnail(ui, thumb, crate::ui::fit_rect(area, cw as f32 / ch.max(1) as f32).size().max(egui::vec2(8.0, 8.0)), c.enabled);
         let what = "A comp is a canvas of its own: its layers mix at its size, then its effects run, then it mixes into the master like a layer. The screen button sends it to outputs of its own.";
         crate::ui::name_row(ui, &mut c.name, what, |ui| {
             let on = toggle(ui, &mut c.enabled, "ON");
@@ -53,9 +55,10 @@ pub(crate) fn comp_inspector(ui: &mut egui::Ui, c: &mut Comp, thumb: Option<egui
                 (c.width, c.height) = if same { (0, 0) } else { master };
             }
             if !same {
-                ui.add(egui::DragValue::new(&mut c.width).range(16..=8192).suffix(" w"));
+                // (Taken once typed whole: "1920" isn't 1, then 19 pixels wide on the way.)
+                ui.add(egui::DragValue::new(&mut c.width).range(16..=8192).update_while_editing(false).suffix(" w"));
                 ui.label("×");
-                ui.add(egui::DragValue::new(&mut c.height).range(16..=8192).suffix(" h"));
+                ui.add(egui::DragValue::new(&mut c.height).range(16..=8192).update_while_editing(false).suffix(" h"));
             }
         });
         if c.width != 0 {

@@ -1673,3 +1673,46 @@ fn see_through_parts_show_the_layer_below() {
         assert!(px[0] > 230 && px[1] < 25 && px[2] < 25, "red under the {} picture expected, got {px:?}", if keyed { "keyed" } else { "clear" });
     }
 }
+
+/// Any size a comp or an output can be given draws without a graphics error (#435: a narrow, tall comp asked for a
+/// thumbnail taller than the card allows; every frame after that was refused, black, and graphics memory filled up).
+#[test]
+fn every_size_a_comp_or_output_can_have_draws() {
+    let Some(mut engine) = test_engine() else { return };
+    let errors = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen = errors.clone();
+    engine.device().on_uncaptured_error(std::sync::Arc::new(move |e: wgpu::Error| seen.lock().unwrap().push(e.to_string().split_whitespace().collect::<Vec<_>>().join(" "))));
+    let mut bad = Vec::new();
+    let mut check = |engine: &mut Engine, comp: &Composition, what: String| {
+        engine.render(comp, 0.0, &ModInputs::default());
+        let _ = engine.device().poll(wgpu::PollType::wait_indefinitely());
+        let errs = std::mem::take(&mut *errors.lock().unwrap());
+        if let Some(e) = errs.first() {
+            bad.push(format!("{what}: {} errors, first: {}", errs.len(), e.chars().take(230).collect::<String>()));
+        }
+    };
+    let project = || {
+        let mut comp = Composition { width: 1920, height: 1080, ..Default::default() };
+        comp.layers.push(LayerState { id: 1, source: SourceSpec::Generator("solid".into()), ..Default::default() });
+        comp
+    };
+    for (w, h) in [(1, 1080), (16, 1080), (30, 1920), (64, 1920), (300, 1080), (1080, 16), (8192, 16), (16, 8192), (0, 500), (99999, 1080)] {
+        let mut comp = project();
+        let id = comp.add_comp("Wings");
+        let c = comp.comp_mut(id).unwrap();
+        (c.width, c.height) = (w, h);
+        comp.layers[0].comp = Some(id);
+        check(&mut engine, &comp, format!("comp {w}x{h}"));
+    }
+    for (w, h, smooth) in [(16, 8192, false), (5000, 1080, true), (1080, 5000, true), (20000, 1080, false)] {
+        let mut comp = project();
+        comp.outputs = vec![crate::OutputConfig { id: 77, enabled: true, width: w, height: h, smooth, ..Default::default() }];
+        check(&mut engine, &comp, format!("output {w}x{h} smooth {smooth}"));
+    }
+    for (w, h) in [(16, 1080), (20000, 1080)] {
+        let mut comp = project();
+        (comp.width, comp.height) = (w, h);
+        check(&mut engine, &comp, format!("project {w}x{h}"));
+    }
+    assert!(bad.is_empty(), "refused by the graphics card:\n{}", bad.join("\n"));
+}

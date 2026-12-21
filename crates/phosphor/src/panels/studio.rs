@@ -1193,8 +1193,8 @@ pub(crate) fn properties(ui: &mut egui::Ui, st: &mut State) {
                 crate::ui::text_field(ui, &mut o.name, "", Some(f32::INFINITY));
                 super::program_picker(ui, o, &comps);
                 crate::ui::field(ui, "Size", |ui| {
-                    guarded!(ui, o.width, egui::DragValue::new(&mut o.width).range(0..=8192).suffix(" w"));
-                    guarded!(ui, o.height, egui::DragValue::new(&mut o.height).range(0..=8192).suffix(" h"));
+                    guarded!(ui, o.width, egui::DragValue::new(&mut o.width).range(0..=8192).update_while_editing(false).suffix(" w"));
+                    guarded!(ui, o.height, egui::DragValue::new(&mut o.height).range(0..=8192).update_while_editing(false).suffix(" h"));
                     hint(ui, "0 = canvas size");
                 });
                 color_grade_editor(ui, o.id, &mut o.color);

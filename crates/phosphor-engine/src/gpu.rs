@@ -434,6 +434,8 @@ pub struct Target {
     pub view: wgpu::TextureView,
     pub width: u32,
     pub height: u32,
+    /// The size it was asked for (`width` × `height` is less where the card can't make one that big).
+    pub(crate) asked: (u32, u32),
 }
 
 impl Target {
@@ -441,6 +443,9 @@ impl Target {
         Self::with_format(device, label, width, height, FORMAT)
     }
 
+    /// A picture to draw into. Never one the card refuses: a refused texture makes every frame that touches it fail
+    /// (black, and the uploads waiting on those frames fill graphics memory until the card is lost: #435). Too long a
+    /// side is cut to what's allowed; refused anyway (no memory left), it's made at half the size, and half again.
     pub(crate) fn with_format(
         device: &wgpu::Device,
         label: &'static str,
@@ -448,9 +453,21 @@ impl Target {
         height: u32,
         format: wgpu::TextureFormat,
     ) -> Self {
-        let texture = device.create_texture(&texture_desc(label, width, height, format));
-        let view = texture.create_view(&Default::default());
-        Self { texture, view, width: width.max(1), height: height.max(1) }
+        let most = max_texture_side();
+        let (mut w, mut h) = (width.clamp(1, most), height.clamp(1, most));
+        loop {
+            let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+            let texture = device.create_texture(&texture_desc(label, w, h, format));
+            let refused = no_memory(memory);
+            if !refused || w.max(h) <= 64 {
+                let view = texture.create_view(&Default::default());
+                return Self { texture, view, width: w, height: h, asked: (width.max(1), height.max(1)) };
+            }
+            if let Ok(mut note) = MADE_SMALLER.lock() {
+                *note = Some(format!("no graphics memory for a {w}×{h} picture ({label}): made at half that size"));
+            }
+            (w, h) = ((w / 2).max(1), (h / 2).max(1));
+        }
     }
 
     /// Reallocates only when the size changes.
@@ -458,10 +475,24 @@ impl Target {
         Self::ensure_format(slot, device, label, w, h, FORMAT);
     }
 
-    /// Reallocates only when the size or format changes.
+    /// Reallocates only when the size asked for or the format changes.
     pub(crate) fn ensure_format(slot: &mut Option<Target>, device: &wgpu::Device, label: &'static str, w: u32, h: u32, format: wgpu::TextureFormat) {
-        if !matches!(slot, Some(t) if t.width == w.max(1) && t.height == h.max(1) && t.texture.format() == format) {
+        if !matches!(slot, Some(t) if t.asked == (w.max(1), h.max(1)) && t.texture.format() == format) {
             *slot = Some(Target::with_format(device, label, w, h, format));
         }
     }
+}
+
+/// The last picture made smaller for want of memory, for the app's log.
+static MADE_SMALLER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub fn take_made_smaller() -> Option<String> {
+    MADE_SMALLER.lock().ok()?.take()
+}
+
+/// Did making something fail for want of memory? (Known at once on the desktop; the browser only says later: no.)
+fn no_memory(scope: wgpu::ErrorScopeGuard) -> bool {
+    let mut answer = std::pin::pin!(scope.pop());
+    let mut now = std::task::Context::from_waker(std::task::Waker::noop());
+    matches!(std::future::Future::poll(answer.as_mut(), &mut now), std::task::Poll::Ready(Some(_)))
 }

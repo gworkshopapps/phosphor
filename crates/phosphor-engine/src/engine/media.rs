@@ -23,7 +23,7 @@ impl Engine {
         }
         let res = self.layers.entry(layer).or_default();
         let slot = if outgoing { &mut res.media_out } else { &mut res.media };
-        let reuse = matches!(slot, Some(Media::Rgba(t)) if t.width == width && t.height == height);
+        let reuse = matches!(slot, Some(Media::Rgba(t)) if t.asked == (width, height));
         if !reuse {
             *slot = Some(Media::Rgba(Target::new(&self.gpu.device, "media", width, height)));
         }
@@ -70,7 +70,7 @@ impl Engine {
                 return;
             }
             let w = w as u32;
-            if slot.as_ref().is_none_or(|t| t.width != w || t.height != h) {
+            if slot.as_ref().is_none_or(|t| t.asked != (w, h)) {
                 *slot = Some(Target::new(device, label, w, h));
             }
             let t = slot.as_ref().unwrap();
@@ -149,9 +149,9 @@ impl Engine {
                     view_formats: &[],
                 });
                 let view = t.create_view(&Default::default());
-                Target { texture: t, view, width: bw * 4, height: bh * 4 }
+                Target { texture: t, view, width: bw * 4, height: bh * 4, asked: (bw * 4, bh * 4) }
             });
-            *slot = Some(Media::Compressed { target: Target { texture, view, width: bw * 4, height: bh * 4 }, alpha, format });
+            *slot = Some(Media::Compressed { target: Target { texture, view, width: bw * 4, height: bh * 4, asked: (bw * 4, bh * 4) }, alpha, format });
         }
         let Some(Media::Compressed { target, alpha, .. }) = slot else { return };
         if let (Some(a), Some(blocks)) = (alpha.as_ref(), alpha_blocks) {
@@ -198,7 +198,7 @@ impl Engine {
         let (cw, ch) = (width.div_ceil(2), height.div_ceil(2));
         // Only our own 8-bit TV-range textures are reused (zero-copy frames bring their own).
         let reuse = matches!(slot, Some(Media::Nv12 { luma, full_range: false, .. })
-            if luma.width == width && luma.height == height && luma.texture.format() == wgpu::TextureFormat::R8Unorm && luma.texture.usage().contains(wgpu::TextureUsages::COPY_DST));
+            if luma.asked == (width, height) && luma.texture.format() == wgpu::TextureFormat::R8Unorm && luma.texture.usage().contains(wgpu::TextureUsages::COPY_DST));
         if !reuse {
             *slot = Some(Media::Nv12 {
                 luma: Target::with_format(device, "luma", width, height, wgpu::TextureFormat::R8Unorm),
@@ -260,5 +260,5 @@ fn zero_copy_target(views: &mut Vec<(wgpu::Texture, wgpu::TextureView, u64)>, te
             view
         }
     };
-    Target { texture, view, width: size.width, height: size.height }
+    Target { texture, view, width: size.width, height: size.height, asked: (size.width, size.height) }
 }
