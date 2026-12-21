@@ -1696,7 +1696,7 @@ fn every_size_a_comp_or_output_can_have_draws() {
         comp.layers.push(LayerState { id: 1, source: SourceSpec::Generator("solid".into()), ..Default::default() });
         comp
     };
-    for (w, h) in [(1, 1080), (16, 1080), (30, 1920), (64, 1920), (300, 1080), (1080, 16), (8192, 16), (16, 8192), (0, 500), (99999, 1080)] {
+    for (w, h) in [(1, 1080), (16, 1080), (480, 1080), (30, 1920), (64, 1920), (300, 1080), (1080, 16), (8192, 16), (16, 8192), (0, 500), (99999, 1080)] {
         let mut comp = project();
         let id = comp.add_comp("Wings");
         let c = comp.comp_mut(id).unwrap();
@@ -1709,10 +1709,16 @@ fn every_size_a_comp_or_output_can_have_draws() {
         comp.outputs = vec![crate::OutputConfig { id: 77, enabled: true, width: w, height: h, smooth, ..Default::default() }];
         check(&mut engine, &comp, format!("output {w}x{h} smooth {smooth}"));
     }
-    for (w, h) in [(16, 1080), (20000, 1080)] {
+    for (w, h) in [(16, 1080), (1080, 16), (480, 1080), (20000, 1080)] {
         let mut comp = project();
         (comp.width, comp.height) = (w, h);
         check(&mut engine, &comp, format!("project {w}x{h}"));
+        // The Explorer's tiles and its picked tile drawn big follow the canvas's shape too.
+        for source in [MASTER_ID, 1] {
+            let tile = || PreviewItem::Generator("plasma".into());
+            engine.request_previews(source, vec![(tile(), PreviewRefresh::Live), (PreviewItem::Stage(Box::new(tile())), PreviewRefresh::Live)]);
+            check(&mut engine, &comp, format!("tiles of a project {w}x{h}, source {source}"));
+        }
     }
     assert!(bad.is_empty(), "refused by the graphics card:\n{}", bad.join("\n"));
 }
