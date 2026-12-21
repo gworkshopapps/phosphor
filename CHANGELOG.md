@@ -4,6 +4,15 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.76 (2026-12-21)
+- Windows: "Relaunch now" after an update opens the new Phosphor. It closed Phosphor and Windows said it could not find
+  "\\". The version you update from does the reopening, so you may see that message one last time while updating to this
+  one: the update is installed, just open Phosphor again.
+- Quitting while an update was downloading no longer makes the next updates fail with "being used by another process".
+  The download stops with Phosphor and goes on from there next time.
+- A download that didn't arrive whole is fetched again instead of being unpacked.
+- Windows: the update waits a moment for an antivirus that is still reading the new files, instead of giving up.
+
 ## 0.5.75 (2026-12-21)
 - Typing a size for a comp (a group with its own size) no longer turns the window black. A very narrow, tall comp, or a
   width only half typed, asked for a picture bigger than the graphics card can make; nothing drew after that, and
