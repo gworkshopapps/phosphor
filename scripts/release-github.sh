@@ -118,7 +118,8 @@ fi
 # The Linux packages (ARM for the Raspberry Pi, x86_64 for PCs), when their build of this code succeeded (optional).
 LINUX_RUN=$(bash scripts/ci-run.sh linux.yml --success || true)
 rm -rf dist/linux
-for arch in arm64 x86_64; do
+# (The PC one goes out only with LINUX_X64=1, until its first release is agreed.)
+for arch in arm64 ${LINUX_X64:+x86_64}; do
   if [ -n "$LINUX_RUN" ] && gh run download "$LINUX_RUN" -R gworkshopapps/phosphor -n "Phosphor-linux-$arch" -D dist/linux 2>/dev/null; then
     ASSETS="$ASSETS dist/linux/Phosphor-linux-$arch.tar.gz"
     echo "Adding the Linux $arch build from run $LINUX_RUN"

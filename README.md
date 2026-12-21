@@ -16,18 +16,27 @@ coming from [Resolume](https://phosphorfx.com/resolume-alternative/), [VDMX](htt
 
 ## Install
 
-### macOS (Apple silicon)
+All downloads are on the [latest release](https://github.com/gworkshopapps/phosphor/releases/latest). Phosphor updates
+itself after that (Help › Check for Updates…).
 
-Download `Phosphor-mac.zip` from the [latest release](https://github.com/gworkshopapps/phosphor/releases/latest),
-unzip, drag Phosphor to Applications. **First launch:** macOS says it can't verify Phosphor (the app isn't
-notarized). Click Done, open System Settings → Privacy & Security, scroll down and click **Open Anyway**; that's
-once. (Terminal alternative: `xattr -dr com.apple.quarantine /Applications/Phosphor.app`.) After that Phosphor
-updates itself (Help › Check for Updates…).
+### macOS
 
-### Windows 10/11 (preview)
+- **Apple silicon:** open the disk image (`Phosphor-…-macOS.dmg`) and drag Phosphor to Applications, or unzip
+  `Phosphor-mac.zip`.
+- **Intel Macs:** `Phosphor-mac-intel.zip` (macOS 10.15 or newer).
 
-Download `Phosphor-windows.zip` from the same release, unzip anywhere and run Phosphor.exe. Windows warns once
-because the app isn't signed: **More info**, **Run anyway**. Spout, NDI and Export Show work there too.
+Both are signed and notarized by Apple; macOS asks once whether to open an app from the internet: click **Open**.
+
+### Windows 10/11
+
+Run the installer (`Phosphor-…-Windows-setup.exe`), or unzip `Phosphor-windows.zip` anywhere and run Phosphor.exe.
+Windows may warn the first time because the app isn't code-signed: **More info**, **Run anyway**. Spout, NDI and Export
+Show work there too.
+
+### Linux on ARM (preview)
+
+`Phosphor-linux-arm64.tar.gz`, for the Raspberry Pi 5 and other 64-bit ARM boards: unpack it and run `Phosphor.sh`.
+Often used as a player that follows a Phosphor on another computer; its README lists what isn't there on Linux.
 
 What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
@@ -78,7 +87,7 @@ cargo run --release -p phosphor
 Plays images and any common video (H.264/HEVC/ProRes/VP9/AV1 hardware-decoded, GIF, Hap, alpha
 formats). The **~** button next to any slider drives it from audio (Audio panel) or an LFO. The **MASTER**
 card at the top of Layers holds effects that run over the whole mix. **Mapping** adds corner-pinned
-surfaces you drag into place (press **E** in the output window to edit them on the projector). **MIDI / OSC** panel: pick a
+surfaces you drag into place (press **E** twice in the output window to edit them on the projector). **MIDI / OSC** panel: pick a
 target, press Learn, move a knob (or send from TouchOSC: UDP to this Mac, port 8000). **Stream & Record**: YouTube/Twitch/RTMP/SRT
 or a file, hardware-encoded, no OBS needed. **Clips**: drop media into the grid, click cells or press 1–9
 to trigger columns with per-layer transitions; Tap sets the tempo, Quantize snaps triggers to the beat.
@@ -87,7 +96,7 @@ to trigger columns with per-layer transitions; Tap sets the tempo, Quantize snap
 
 Drag images onto the window or use **Open…** on a layer. Panels can be dragged by their tabs to
 rearrange; **Reset Layout** restores the default. **Open Output** opens the output window; drag it
-to a projector and press **F** for fullscreen.
+to a projector and press **F** twice to fill its screen.
 
 ## Benchmark
 
@@ -101,7 +110,7 @@ Prints one JSON stats line per second and a `SUMMARY` line.
 ## Test
 
 ```bash
-cargo test   # includes WGSL validation of every shader, no GPU needed
+cargo test   # includes WGSL validation of every shader; tests that draw are skipped without a GPU
 ```
 
 ## License
