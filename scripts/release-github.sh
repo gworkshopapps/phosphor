@@ -41,12 +41,22 @@ if [ "${ALLOW_FAILED_BUILDS:-}" != 1 ]; then
 fi
 # Another Mac for the checks that open Phosphor's window (panels, freeze), so a release doesn't take the screen of
 # the Mac somebody is working at: FREEZE_HOST, or the one line of _local/freeze-host (a file kept out of the
-# repository). It needs Accessibility switched on for remote login. Not reachable: the checks run here.
+# repository). It needs Accessibility switched on for remote login. None named: the checks run here.
 FREEZE_HOST="${FREEZE_HOST:-$(cat _local/freeze-host 2>/dev/null || true)}"
-if [[ -n "$FREEZE_HOST" ]] && ssh -o BatchMode=yes -o ConnectTimeout=8 "$FREEZE_HOST" true 2>/dev/null; then
+if [[ -n "$FREEZE_HOST" ]]; then
+  reached=0
+  for try in 1 2 3 4 5; do
+    if ssh -o BatchMode=yes -o ConnectTimeout=8 "$FREEZE_HOST" true 2>/dev/null; then reached=1; break; fi
+    sleep 15
+  done
+  # Named but not reachable: stop. Running the checks here instead opens windows and types keys on a Mac somebody is
+  # working at (0.5.77's first try did, while this Mac dropped in and out of sleep). FREEZE_HOST= (empty) with no
+  # _local/freeze-host runs them here on purpose.
+  if [ "$reached" != 1 ]; then
+    echo "The Mac for the window checks ($FREEZE_HOST) can't be reached: nothing built or published. Start again when it answers." >&2
+    exit 1
+  fi
   export SKIP_PANEL_CHECK=1
-else
-  FREEZE_HOST=""
 fi
 # With the Developer ID certificate: notarized zip + installer disk image (scripts/notarize-mac.sh). Without it: an
 # unnotarized zip only (people then need right-click › Open the first time).
