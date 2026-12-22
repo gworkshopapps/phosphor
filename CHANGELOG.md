@@ -17,6 +17,7 @@ What changed in each Phosphor release, newest first. Downloads are on the
   by hand stays.
 - Linux: Phosphor no longer hangs at the start on a Wayland desktop, and outputs keep running when the control window is
   covered.
+- Linux: Phosphor no longer connects to its own MIDI port.
 
 ## 0.5.79 (2026-12-22)
 - With MAP mode on, the buttons in questions like "Save changes before quitting?" work again. A click linked them to a
