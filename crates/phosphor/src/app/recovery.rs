@@ -1,8 +1,63 @@
 //! Crash recovery: snapshot, restore and the recovered banner.
 
 use super::*;
+use crate::ui::{Answer, Answers};
+
+/// The arrangement of panels in a snapshot.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn dock_of(s: &crate::recovery::Snapshot) -> Option<DockState<Tab>> {
+    match s.dock.as_ref()? {
+        serde_json::Value::String(text) => from_text(text),
+        other => serde_json::from_value(other.clone()).ok(),
+    }
+}
 
 impl PhosphorApp {
+    /// The last show ended Phosphor again and again and was left out: open it once more, or go on without it. It's
+    /// kept as a project file whatever the answer.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn ask_safe_start(&mut self, ctx: &egui::Context) {
+        let Some(safe) = &self.safe_start else { return };
+        let words = Answers { main: Some("Start without it"), other: Some("Open it again"), ..Default::default() };
+        let mut answer = crate::ui::question(ctx, "phosphor_safe_start", "Phosphor kept closing with this show", &words, |ui| {
+            ui.label(format!("Phosphor closed by itself several times in a row soon after opening \"{}\", so it started without it this time. Nothing is lost: the show is kept in the file below, and in File › Open Recent.", safe.name));
+            ui.add_space(6.0);
+            crate::ui::hint(ui, safe.copy.to_string_lossy());
+            ui.add_space(6.0);
+            if crate::ui::command(ui, crate::ui::label(icon::FOLDER_OPEN, if cfg!(windows) { "Show in Explorer" } else { "Show in Finder" })).clicked() {
+                crate::os::reveal(&safe.copy);
+            }
+        });
+        // Another project opened meanwhile (a double-click in the Finder): that's an answer too.
+        if answer.is_none() && self.state.project_path.is_some() {
+            answer = Some(Answer::Main);
+        }
+        let Some(answer) = answer else { return };
+        let Some(safe) = self.safe_start.take() else { return };
+        crate::recovery::safe_start::answered();
+        let copy = safe.copy.to_string_lossy().into_owned();
+        self.state.recent.retain(|p| *p != copy);
+        self.state.recent.insert(0, copy);
+        let snapshot = if answer == Answer::Other { safe.snapshot() } else { None };
+        log::info!("the show that was left out: {}", if snapshot.is_some() { "opened again" } else { "started without it" });
+        match snapshot {
+            Some(mut s) => {
+                if let Some(comp) = s.comp.take() {
+                    self.state.load_composition(std::sync::Arc::unwrap_or_clone(comp));
+                    // (`restore` marks work that wasn't in its file as not saved.)
+                    s.comp = Some(self.state.shared_comp());
+                }
+                let of = s.of.clone().unwrap_or_default();
+                (self.state.project_path, self.state.cloud_project) = (of.path, of.cloud);
+                if let Some(dock) = dock_of(&s) {
+                    (self.dock, self.detached) = (dock, s.detached.clone());
+                }
+                self.restore(s);
+            }
+            None => self.report_last_end(),
+        }
+    }
+
     /// Puts the show back the way it was before an unexpected quit (and says so).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn restore(&mut self, s: crate::recovery::Snapshot) {
@@ -13,8 +68,13 @@ impl PhosphorApp {
         }
         log::info!("brought the show back after an unexpected end ({} layers)", s.comp.as_ref().map_or(0, |c| c.layers.len()));
         self.resume(s);
-        let st = &mut self.state;
         self.recovered = Some(streaming);
+        self.report_last_end();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn report_last_end(&mut self) {
+        let st = &mut self.state;
         // "Send problem reports" on: the crash report goes by itself (once: this runs once per crash).
         // Not before the one-time notice has been answered: it waits for "Keep sharing".
         // An end from outside while it was still drawing: one report a day from a computer, not one each time.
@@ -97,7 +157,8 @@ impl PhosphorApp {
         self.state.project_saver.finish(std::time::Duration::from_secs(10));
         let snap = self.snapshot();
         self.saver.finish();
-        if let (Ok(json), Some(dir)) = (serde_json::to_string(&snap), crate::show::storage_dir()) {
+        if self.safe_start.is_none()
+            && let (Ok(json), Some(dir)) = (serde_json::to_string(&snap), crate::show::storage_dir()) {
             let _ = crate::project_files::write_whole(&dir.join("recovery.json"), json);
         }
         // Lost again within 10 minutes of the last time: start next time through the card's next way in.

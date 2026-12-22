@@ -54,7 +54,11 @@ impl PhosphorApp {
         let quit_unsaved = stored(KEY_QUIT_UNSAVED);
         let accent = stored(KEY_ACCENT).and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
         #[cfg(not(target_arch = "wasm32"))]
-        let snapshot = if bench.is_none() { crate::recovery::begin_session() } else { None };
+        let (snapshot, safe_start) = match if bench.is_none() { crate::recovery::begin_session() } else { crate::recovery::LastRun::Quit } {
+            crate::recovery::LastRun::Quit => (None, None),
+            crate::recovery::LastRun::Ended(s) => (Some(*s), None),
+            crate::recovery::LastRun::LeftOut(safe) => (None, Some(safe)),
+        };
         #[cfg(target_arch = "wasm32")]
         let snapshot: Option<()> = None;
         // Whether the project below came from somewhere (not: the welcome one, on a first start or when nothing of the
@@ -62,6 +66,9 @@ impl PhosphorApp {
         let mut found = true;
         let comp = match &bench {
             Some(cfg) => cfg.composition(),
+            // The last show ended Phosphor again and again: an empty one until that's answered.
+            #[cfg(not(target_arch = "wasm32"))]
+            None if safe_start.is_some() => Composition::opening(),
             None => {
                 #[cfg(not(target_arch = "wasm32"))]
                 let recovered = snapshot.as_ref().and_then(|s| s.comp.clone()).map(std::sync::Arc::unwrap_or_clone);
@@ -91,6 +98,7 @@ impl PhosphorApp {
         #[cfg(not(target_arch = "wasm32"))]
         let (last_path, last_cloud) = match of {
             Some(of) => (of.path, of.cloud),
+            None if safe_start.is_some() => (None, None),
             None => (stored(KEY_PROJECT_PATH).filter(|p| !p.is_empty()), None),
         };
         #[cfg(target_arch = "wasm32")]
@@ -106,10 +114,7 @@ impl PhosphorApp {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(s) = &snapshot {
-            if let Some(d) = s.dock.as_ref().and_then(|v| match v {
-                serde_json::Value::String(text) => from_text(text),
-                other => serde_json::from_value(other.clone()).ok(),
-            }) {
+            if let Some(d) = super::recovery::dock_of(s) {
                 dock = d;
             }
             detached = s.detached.clone();
@@ -502,6 +507,8 @@ impl PhosphorApp {
             egui_ctx: cc.egui_ctx.clone(),
             areas_forget_at: 0.0,
             recovered: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            safe_start,
             panics: Vec::new(),
             detached,
         };
@@ -509,7 +516,7 @@ impl PhosphorApp {
         match snapshot {
             Some(s) => app.restore(s),
             // A normal start (not a test, not an exported show): back where it was when it last closed.
-            None if app.bench.is_none() && crate::show::bundled().is_none() => {
+            None if app.bench.is_none() && crate::show::bundled().is_none() && app.safe_start.is_none() => {
                 if let Some(s) = crate::recovery::last_snapshot() {
                     app.resume(s);
                 }
@@ -546,7 +553,11 @@ impl PhosphorApp {
         app.welcome_open = fresh_install;
         // The Projects window at start (not on the very first launch, in tests or in an exported show).
         // (Not over a show just brought back after a crash, either.)
-        app.state.projects.open = app.state.projects.at_start && !fresh_install && app.recovered.is_none() && app.bench.is_none() && !cfg!(target_arch = "wasm32") && {
+        #[cfg(not(target_arch = "wasm32"))]
+        let asking = app.safe_start.is_some();
+        #[cfg(target_arch = "wasm32")]
+        let asking = false;
+        app.state.projects.open = app.state.projects.at_start && !asking && !fresh_install && app.recovered.is_none() && app.bench.is_none() && !cfg!(target_arch = "wasm32") && {
             #[cfg(not(target_arch = "wasm32"))]
             let show = crate::show::bundled().is_some();
             #[cfg(target_arch = "wasm32")]

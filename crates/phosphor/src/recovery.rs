@@ -85,6 +85,17 @@ fn busy_path(pid: u32) -> Option<PathBuf> {
 
 mod busy;
 pub use busy::busy;
+pub mod safe_start;
+
+/// What the last run left (`begin_session`).
+pub enum LastRun {
+    /// It ended with a normal quit (or there was none).
+    Quit,
+    /// It ended some other way: its show comes back.
+    Ended(Box<Snapshot>),
+    /// It ended the same way again and again: its show is left out, and Phosphor asks.
+    LeftOut(safe_start::SafeStart),
+}
 
 /// This run's marker, kept open and locked for as long as Phosphor runs: the system lets go of the lock the moment the
 /// process ends, however it ends. (A process id alone can't say "still running": after a restart of the computer
@@ -322,13 +333,20 @@ fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// Marks this run as live. Returns the last snapshot if the previous run ended without a clean quit.
-pub fn begin_session() -> Option<Snapshot> {
+/// Marks this run as live, and says how the previous one ended.
+pub fn begin_session() -> LastRun {
+    begin().unwrap_or(LastRun::Quit)
+}
+
+fn begin() -> Option<LastRun> {
     let lock = lock_path(std::process::id())?;
     let _ = std::fs::create_dir_all(lock.parent()?);
     // Another copy that's still running isn't a crash; a marker whose run is gone is.
     let stale = stale_locks(lock.parent()?, held);
     let unclean = !stale.is_empty();
+    // (A marker is written once, when its run starts.)
+    let started = |p: &PathBuf| p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs());
+    let started = unclean.then(|| stale.iter().filter_map(started).max().unwrap_or(0));
     for old in stale {
         let _ = std::fs::remove_file(old);
     }
@@ -346,10 +364,16 @@ pub fn begin_session() -> Option<Snapshot> {
         let _ = f.try_lock();
         *SESSION_LOCK.lock().unwrap() = Some(f);
     }
+    // (An exported show always comes back: nobody may be there to ask.)
+    if crate::show::bundled().is_none()
+        && let Some(safe) = safe_start::begin(started)
+    {
+        return Some(LastRun::LeftOut(safe));
+    }
     if !unclean {
         return None;
     }
-    read_snapshot(&std::fs::read_to_string(snapshot_path()?).ok()?)
+    read_snapshot(&std::fs::read_to_string(snapshot_path()?).ok()?).map(|s| LastRun::Ended(Box::new(s)))
 }
 
 /// The project in the snapshot the last run left (whatever way it ended): the app's settings leave it out while the
@@ -481,7 +505,7 @@ pub fn spawn_watchdog() {
 
 /// The watchdog: waits for `pid` to exit, or to freeze (no heartbeat for `FROZEN_AFTER`
 /// seconds, in which case it's killed). If it went without a clean quit, reopens Phosphor
-/// (unless it has crashed 3 times in the last 2 minutes, to avoid a crash loop).
+/// (unless it has crashed more than `safe_start::LOOP` times in the last 2 minutes, to avoid a crash loop).
 pub fn run_watchdog(pid: u32) {
     // Windows: a handle held from the start keeps the process's exit code readable after it's gone (how it ended).
     #[cfg(windows)]
@@ -620,7 +644,8 @@ pub fn run_watchdog(pid: u32) {
         if let Some(p) = crashes_path() {
             let _ = std::fs::write(p, recent.iter().map(|t| t.to_string()).collect::<Vec<_>>().join("\n"));
         }
-        if recent.len() > 3 {
+        // (The last one opens without the show and asks: `safe_start`.)
+        if recent.len() > safe_start::LOOP {
             return;
         }
         relaunch();

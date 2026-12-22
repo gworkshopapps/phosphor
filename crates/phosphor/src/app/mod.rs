@@ -1431,6 +1431,9 @@ pub struct PhosphorApp {
     snapshot_path: Option<std::path::PathBuf>,
     #[cfg(not(target_arch = "wasm32"))]
     saver: crate::recovery::Saver,
+    /// The last show, left out because it ended Phosphor again and again, until it's answered what to do with it.
+    #[cfg(not(target_arch = "wasm32"))]
+    safe_start: Option<crate::recovery::safe_start::SafeStart>,
     /// The interface's context: `save_settings` saves its memory (without the areas it forgets: `forget_areas`).
     egui_ctx: egui::Context,
     /// When hidden tooltips, menus and pop-ups are next forgotten (`forget_areas`).
@@ -1673,7 +1676,8 @@ impl eframe::App for PhosphorApp {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let now = ui.ctx().input(|i| i.time);
-            if !self.bench_session && self.saver.due(now) {
+            // (Not while asking about a show that was left out: the snapshot on disk is that show's.)
+            if !self.bench_session && self.safe_start.is_none() && self.saver.due(now) {
                 let snap = self.snapshot();
                 self.saver.save(now, snap);
             }
@@ -1725,7 +1729,9 @@ impl eframe::App for PhosphorApp {
             log::info!(target: "phosphor::action", "quitting: writing the recovery snapshot");
             let snap = self.snapshot();
             self.saver.finish();
-            if let (Ok(json), Some(dir)) = (serde_json::to_string(&snap), crate::show::storage_dir()) {
+            // (A show that was left out and not answered for stays in it: the next start asks again.)
+            if self.safe_start.is_none()
+                && let (Ok(json), Some(dir)) = (serde_json::to_string(&snap), crate::show::storage_dir()) {
                 let _ = crate::project_files::write_whole(&dir.join("recovery.json"), json);
             }
             crate::recovery::end_session();

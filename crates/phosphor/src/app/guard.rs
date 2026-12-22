@@ -114,6 +114,8 @@ impl PhosphorApp {
     pub(crate) fn guard_answers(&mut self, ctx: &egui::Context) {
         self.save_before_quit(ctx);
         self.unsaved_from_last_time(ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.ask_safe_start(ctx);
         if self.guarded.is_none() {
             return;
         }

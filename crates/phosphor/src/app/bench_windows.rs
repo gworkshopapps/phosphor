@@ -8,7 +8,7 @@ use eframe::egui;
 
 /// Every window's name, for a script that takes them all (`--quick win_list` prints them).
 const WINDOWS: &[&str] = &[
-    "quit", "quit_named", "new", "outputs", "remove", "rename", "unsaved", "update", "update_urgent", "ready", "update_failed", "update_offline", "update_idle", "bug", "privacy", "lock", "unlock", "save_layout", "export", "templates",
+    "quit", "quit_named", "new", "outputs", "remove", "rename", "unsaved", "safe_start", "update", "update_urgent", "ready", "update_failed", "update_offline", "update_idle", "bug", "privacy", "lock", "unlock", "save_layout", "export", "templates",
     "welcome", "hello", "account", "projects", "shortcuts", "panels", "link", "shadertoy", "ai", "scan", "ledscan", "light", "effects", "sources", "convert", "fileinfo", "modulator", "import_avc", "import_mad", "follow", "pack_saving", "pack_saved", "pack_failed", "pack_opening", "pack_sending", "pack_receiving", "pack_offer",
 ];
 
@@ -44,6 +44,9 @@ impl PhosphorApp {
             "remove" => crate::ui::ask_confirm(ctx, "bench_remove", "Delete page \"Drums\"?", "The page and all its widgets are deleted.", "Delete page"),
             "rename" => crate::ui::ask_rename(ctx, "bench_rename", "Layout 1"),
             "unsaved" => self.unsaved_at_start = Some("/Shows/Friday Night.phosphor".into()),
+            "safe_start" => {
+                self.safe_start = Some(crate::recovery::safe_start::SafeStart { name: "Friday Night".into(), copy: "/Shows/Recovered/Friday Night 2026-12-22 16-14-48.phosphor".into() });
+            }
             "update" | "update_urgent" => (up.window, up.status) = (true, Status::Available(release)),
             "ready" => (up.window, up.status) = (true, Status::Ready("/Applications/Phosphor.app".into())),
             "update_failed" => (up.window, up.status) = (true, Status::InstallFailed(release, "The Applications folder can't be written to.".into())),
