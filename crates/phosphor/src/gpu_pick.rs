@@ -162,6 +162,13 @@ fn backend_rank(b: eframe::wgpu::Backend) -> u8 {
     }
 }
 
+/// A card's name without what only some ways in add to it: NVIDIA's DirectX 12 says "NVIDIA Quadro T1000", its Vulkan
+/// "Quadro T1000", its OpenGL "Quadro T1000/PCIe/SSE2" (found 2026-12-22: no next way in was ever found for one).
+fn card(name: &str) -> &str {
+    let name = name.split("/PCIe").next().unwrap_or(name).trim();
+    name.strip_prefix("NVIDIA ").unwrap_or(name)
+}
+
 /// After the card was lost again soon after a restart: the same card through its next way in (DirectX 12, then
 /// Vulkan, then OpenGL; `broken` ones left out), when the system chose by itself or the saved choice is the one that failed. An old Intel HD
 /// 630 driver kept losing DirectX 12 a minute after each restart (reports #372, #373, #376, 2026-12-16).
@@ -180,7 +187,7 @@ pub fn next_way_in(failed: (&str, eframe::wgpu::Backend), cards: &[(String, efra
     // random moment (igvk64.dll, report #418; on a UHD 630, 2026-12-21, 6 of 7 short runs, most within 7 seconds,
     // though one ran on for 18). OpenGL and DirectX 12 draw at 60 fps there.
     let broken = |b: &B| *b == B::Vulkan && name.contains("Intel") && name.contains("HD Graphics");
-    order[at + 1..].iter().find(|b| !broken(b) && cards.iter().any(|(n, cb)| n == name && cb == *b)).map(|b| label(name, *b))
+    order[at + 1..].iter().filter(|b| !broken(b)).find_map(|b| cards.iter().find(|(n, cb)| card(n) == card(name) && cb == b)).map(|(n, b)| label(n, *b))
 }
 
 /// The way in a graphics driver's DLL draws through (None: not a graphics driver's). NVIDIA's one for
@@ -247,7 +254,7 @@ fn take_over_older(hand: &mut Option<String>, automatic: Option<eframe::wgpu::Ad
     let saved_at = std::fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let log = crate::recovery::crash_log_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
     let first = label(&auto.name, auto.backend);
-    if to == first || !to.starts_with(&format!("{} · ", auto.name)) || !moved_by_older(&log, saved_at) {
+    if to == first || to.split(" · ").next().is_none_or(|n| card(n) != card(&auto.name)) || !moved_by_older(&log, saved_at) {
         return;
     }
     log::info!("{to} was Phosphor's own move after the graphics driver failed: automatic again once the driver is updated");
@@ -325,6 +332,9 @@ mod tests {
         assert_eq!(super::next_way_in((amd, B::Dx12), &amds, None).as_deref(), Some(super::label(amd, B::Vulkan).as_str()));
         assert_eq!(super::next_way_in((hd, B::Vulkan), &cards, Some(&super::label(hd, B::Vulkan))).as_deref(), Some(super::label(hd, B::Gl).as_str()));
         assert_eq!(super::next_way_in((hd, B::Gl), &cards, None), None, "nothing after OpenGL");
+        let nvidia = vec![("NVIDIA Quadro T1000".to_string(), B::Dx12), ("Quadro T1000".to_string(), B::Vulkan), ("Quadro T1000/PCIe/SSE2".to_string(), B::Gl)];
+        assert_eq!(super::next_way_in(("NVIDIA Quadro T1000", B::Dx12), &nvidia, None).as_deref(), Some(super::label("Quadro T1000", B::Vulkan).as_str()));
+        assert_eq!(super::next_way_in(("Quadro T1000", B::Vulkan), &nvidia, None).as_deref(), Some(super::label("Quadro T1000/PCIe/SSE2", B::Gl).as_str()));
         assert_eq!(super::next_way_in((hd, B::Dx12), &cards, Some("Other card")), None, "a card picked by hand stays");
     }
 
