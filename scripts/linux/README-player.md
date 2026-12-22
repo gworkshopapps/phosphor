@@ -1,9 +1,8 @@
 # Phosphor on Linux
 
-**Preview.** Two downloads: `Phosphor-linux-x86_64.tar.gz` for ordinary Intel / AMD PCs, and
-`Phosphor-linux-arm64.tar.gz` for the Raspberry Pi 5 and other 64-bit ARM boards. Both need glibc 2.36 or newer
-(Raspberry Pi OS Bookworm, Debian 12, Ubuntu 24.04) and a graphics driver with Vulkan. Both are the whole app; a common
-use is a **player** that follows a Phosphor on a Mac over the network and shows its outputs in sync.
+**Preview**, for the Raspberry Pi 5 and other 64-bit ARM boards. It needs glibc 2.36 or newer (Raspberry Pi OS Bookworm,
+Debian 12, Ubuntu 24.04) and a graphics driver with Vulkan. It is the whole app; a common use is a **player** that follows
+a Phosphor on a Mac over the network and shows its outputs in sync.
 
 ## Run it
 

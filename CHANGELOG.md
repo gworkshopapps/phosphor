@@ -4,6 +4,12 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.77 (2026-12-21)
+- Windows, Intel HD and UHD graphics: Phosphor no longer switches to Intel's Vulkan driver after a graphics card reset.
+  That driver could crash Phosphor again and again; it now goes to OpenGL instead.
+- Windows: a graphics driver that crashes Phosphor twice within an hour is left for the card's next one at the next
+  start. You can still pick one yourself under Graphics card in Output & Stats.
+
 ## 0.5.76 (2026-12-21)
 - Windows: "Relaunch now" after an update opens the new Phosphor. It closed Phosphor and Windows said it could not find
   "\\". The version you update from does the reopening, so you may see that message one last time while updating to this
