@@ -85,7 +85,7 @@ fn backend_rank(b: eframe::wgpu::Backend) -> u8 {
 }
 
 /// After the card was lost again soon after a restart: the same card through its next way in (DirectX 12, then
-/// Vulkan, then OpenGL), when the system chose by itself or the saved choice is the one that failed. An old Intel HD
+/// Vulkan, then OpenGL; `broken` ones left out), when the system chose by itself or the saved choice is the one that failed. An old Intel HD
 /// 630 driver kept losing DirectX 12 a minute after each restart (reports #372, #373, #376, 2026-12-16).
 pub fn next_way_in(failed: (&str, eframe::wgpu::Backend), cards: &[(String, eframe::wgpu::Backend)], wanted: Option<&str>) -> Option<String> {
     use eframe::wgpu::Backend as B;
@@ -98,7 +98,55 @@ pub fn next_way_in(failed: (&str, eframe::wgpu::Backend), cards: &[(String, efra
     }
     let order = [B::Dx12, B::Vulkan, B::Gl];
     let at = order.iter().position(|b| *b == backend)?;
-    order[at + 1..].iter().find(|b| cards.iter().any(|(n, cb)| n == name && cb == *b)).map(|b| label(name, *b))
+    // Not Vulkan on Intel's HD and UHD chips: Intel's Vulkan driver for them damages memory and ends Phosphor at some
+    // random moment (igvk64.dll, report #418; on a UHD 630, 2026-12-21, 6 of 7 short runs, most within 7 seconds,
+    // though one ran on for 18). OpenGL and DirectX 12 draw at 60 fps there.
+    let broken = |b: &B| *b == B::Vulkan && name.contains("Intel") && name.contains("HD Graphics");
+    order[at + 1..].iter().find(|b| !broken(b) && cards.iter().any(|(n, cb)| n == name && cb == *b)).map(|b| label(name, *b))
+}
+
+/// The way in a graphics driver's DLL draws through (None: not a graphics driver's). NVIDIA's one for
+/// Vulkan also does OpenGL, which has no next way in anyway.
+fn driver_way_in(dll: &str) -> Option<eframe::wgpu::Backend> {
+    use eframe::wgpu::Backend as B;
+    let dll = dll.to_lowercase();
+    let is = |names: &[&str]| names.iter().any(|n| dll.starts_with(n));
+    if is(&["igvk", "amdvlk", "nvoglv"]) {
+        Some(B::Vulkan)
+    } else if is(&["igd12", "igd10", "igc64", "nvwgf2", "nvldumd", "amdxx", "amdxc", "atidxx", "atiumd", "d3d12"]) {
+        Some(B::Dx12)
+    } else {
+        None
+    }
+}
+
+/// How many crashes inside the graphics driver of this way in crash.log holds from `since` on.
+fn driver_crashes(log: &str, since: u64, way: eframe::wgpu::Backend) -> usize {
+    let mut at = 0;
+    let mut n = 0;
+    for l in log.lines() {
+        if let Some(t) = l.strip_prefix('[').and_then(|l| l.split(']').next()).and_then(|t| t.trim().parse::<u64>().ok()) {
+            at = t;
+        } else if at >= since && l.trim_start().starts_with("code 0x") && l.split(" at ").nth(1).and_then(|m| m.split('+').next()).and_then(driver_way_in) == Some(way) {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Windows, at the start: the driver we'd draw through ended Phosphor twice in the last hour, so this start goes
+/// through the card's next way in, and stays there. (An Intel HD 630 lost DirectX 12 twice, was moved to Vulkan, and
+/// Intel's Vulkan driver then crashed again and again: report #418.) Crashes from before the choice was last changed
+/// don't count: a way in picked by hand gets its chance.
+fn after_driver_crashes(name: &str, backend: eframe::wgpu::Backend, cards: &[(String, eframe::wgpu::Backend)], wanted: Option<&str>) -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let secs = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let chosen_at = path().and_then(|p| std::fs::metadata(p).ok()?.modified().ok()).map_or(0, secs);
+    let log = std::fs::read_to_string(crate::recovery::crash_log_path()?).ok()?;
+    let since = secs(std::time::SystemTime::now()).saturating_sub(3600).max(chosen_at);
+    (driver_crashes(&log, since, backend) >= 2).then(|| next_way_in((name, backend), cards, wanted))?
 }
 
 /// For eframe: picks the saved card (when one was saved); on Windows always (to prefer DirectX 12, see `backend_rank`).
@@ -108,11 +156,21 @@ pub fn selector() -> Option<eframe::egui_wgpu::NativeAdapterSelectorMethod> {
         return None;
     }
     Some(std::sync::Arc::new(move |adapters: &[eframe::wgpu::Adapter], _surface: Option<&eframe::wgpu::Surface<'_>>| {
-        let chosen = pick(adapters, wanted.as_deref(), |a| {
+        let info = |a: &eframe::wgpu::Adapter| {
             let i = a.get_info();
             (i.name, i.device_type, i.backend)
-        })
-        .cloned();
+        };
+        let mut wanted = wanted.clone();
+        let mut chosen = pick(adapters, wanted.as_deref(), info).cloned();
+        if let Some(now) = chosen.as_ref().map(|a| a.get_info()) {
+            let cards: Vec<_> = adapters.iter().map(|a| { let i = a.get_info(); (i.name, i.backend) }).collect();
+            if let Some(next) = after_driver_crashes(&now.name, now.backend, &cards, wanted.as_deref()) {
+                log::error!("the graphics driver of {} crashed twice in the last hour: starting through {next}", label(&now.name, now.backend));
+                let _ = set(Some(&next));
+                chosen = pick(adapters, Some(&next), info).cloned();
+                wanted = Some(next);
+            }
+        }
         // In the log, so a report says which ways in a computer offered and which one was taken.
         let all: Vec<String> = adapters.iter().map(|a| { let i = a.get_info(); label(&i.name, i.backend) }).collect();
         let used = chosen.as_ref().map(|a| { let i = a.get_info(); label(&i.name, i.backend) });
@@ -128,10 +186,32 @@ mod tests {
         use eframe::wgpu::Backend as B;
         let hd = "Intel(R) HD Graphics 630";
         let cards = vec![(hd.to_string(), B::Dx12), (hd.to_string(), B::Vulkan), (hd.to_string(), B::Gl), ("Microsoft Basic Render Driver".to_string(), B::Dx12)];
-        assert_eq!(super::next_way_in((hd, B::Dx12), &cards, None).as_deref(), Some(super::label(hd, B::Vulkan).as_str()));
+        // (The names are the same for every way in on a Mac: what tells them apart is checked on Windows.)
+        assert_eq!(super::next_way_in((hd, B::Dx12), &cards, None).as_deref(), Some(super::label(hd, B::Gl).as_str()), "never Intel HD's Vulkan");
+        let amd = "AMD Radeon(TM) Graphics";
+        let amds = vec![(amd.to_string(), B::Dx12), (amd.to_string(), B::Vulkan), (amd.to_string(), B::Gl)];
+        assert_eq!(super::next_way_in((amd, B::Dx12), &amds, None).as_deref(), Some(super::label(amd, B::Vulkan).as_str()));
         assert_eq!(super::next_way_in((hd, B::Vulkan), &cards, Some(&super::label(hd, B::Vulkan))).as_deref(), Some(super::label(hd, B::Gl).as_str()));
         assert_eq!(super::next_way_in((hd, B::Gl), &cards, None), None, "nothing after OpenGL");
         assert_eq!(super::next_way_in((hd, B::Dx12), &cards, Some("Other card")), None, "a card picked by hand stays");
+    }
+
+    /// crash.log as report #418 had it: a driver's crash counts for its own way in, from the given time on.
+    #[test]
+    fn crashes_inside_the_graphics_driver_are_counted() {
+        use super::{driver_crashes, label, next_way_in};
+        use eframe::wgpu::Backend as B;
+        let log = "[100] the graphics card reset (graphics device lost); restarting to draw again\n\
+            [200] crashed: access violation (touched memory it doesn't have)\n  code 0xC0000005 at igvk64.dll+0x503B86, writing 0x234EC40D0D0\n  main thread at: <unknown> < memset\n\
+            [300] crashed: access violation (touched memory it doesn't have)\n  code 0xC0000005 at igvk64.dll+0x48B8F0, reading 0x2003007E490\n\
+            [400] crashed: access violation (touched memory it doesn't have)\n  code 0xC0000005 at ntdll.dll+0x1\n\
+            [500] crashed: access violation (touched memory it doesn't have)\n  code 0xC0000005 at igd12umd64.dll+0x2\n";
+        assert_eq!(driver_crashes(log, 0, B::Vulkan), 2);
+        assert_eq!(driver_crashes(log, 250, B::Vulkan), 1, "older ones don't count");
+        assert_eq!(driver_crashes(log, 0, B::Dx12), 1);
+        assert_eq!(driver_crashes(log, 0, B::Gl), 0);
+        let cards = [("HD 630".to_string(), B::Dx12), ("HD 630".to_string(), B::Vulkan), ("HD 630".to_string(), B::Gl)];
+        assert_eq!(next_way_in(("HD 630", B::Vulkan), &cards, Some(&label("HD 630", B::Vulkan))).as_deref(), Some(label("HD 630", B::Gl).as_str()), "Vulkan's next is OpenGL");
     }
 
     #[test]
