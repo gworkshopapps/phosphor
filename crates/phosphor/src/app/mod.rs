@@ -597,6 +597,11 @@ pub struct State {
     pub account: crate::account::Account,
     pub account_ui: crate::panels::AccountUi,
     pub cloud_project: Option<(String, String)>,
+    /// What was sent to the account last: which project (`opened`) and its edits then (its answer may come after
+    /// another project was opened, or more edits).
+    cloud_sent: Option<(u64, u64)>,
+    /// Counts the projects opened in this run.
+    opened: u64,
     /// Account window open (top bar), and the startup hello about accounts (until "Don't show again").
     pub account_window: bool,
     pub account_hello: bool,
@@ -687,6 +692,7 @@ impl State {
         }
         let name = self.account_name();
         let id = self.cloud_project.as_ref().map_or(String::new(), |(id, _)| id.clone());
+        self.cloud_sent = Some((self.opened, self.history.generation()));
         self.account.save(ctx, &id, &name, &self.comp.to_json());
         true
     }
@@ -902,6 +908,7 @@ impl State {
             self.data = Default::default();
         }
         self.project_opened = true;
+        self.opened += 1;
         self.outputs_on_open();
     }
 
@@ -1704,6 +1711,8 @@ impl eframe::App for PhosphorApp {
             crate::recovery::end_session();
             log::info!(target: "phosphor::action", "quitting: done");
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::update::open_after_quit();
     }
 }
 
@@ -1739,7 +1748,9 @@ impl PhosphorApp {
                 },
                 crate::account::Event::Saved(id, name) => {
                     st.notice = Some(format!("Saved {name} to your account"));
-                    st.saved_generation = st.history.generation();
+                    // Only the project that was sent, with the edits it had then: another one may be open by now.
+                    let Some((_, edits)) = st.cloud_sent.take().filter(|(which, _)| *which == st.opened) else { continue };
+                    st.saved_generation = edits;
                     // Its file on this computer knows its account copy from now on.
                     #[cfg(not(target_arch = "wasm32"))]
                     if let Some(p) = &st.project_path {

@@ -212,6 +212,24 @@ impl Default for Composition {
     }
 }
 
+/// Puts 0 for each `null` in a list of numbers, and leaves out a setting that is `null` (it gets its default).
+fn lost_numbers(v: &mut serde_json::Value) {
+    use serde_json::Value;
+    match v {
+        Value::Array(a) => {
+            if a.iter().all(|x| x.is_number() || x.is_null()) {
+                a.iter_mut().filter(|x| x.is_null()).for_each(|x| *x = 0.0.into());
+            }
+            a.iter_mut().for_each(lost_numbers);
+        }
+        Value::Object(o) => {
+            o.retain(|_, x| !x.is_null());
+            o.values_mut().for_each(lost_numbers);
+        }
+        _ => {}
+    }
+}
+
 impl Composition {
     /// A small starter project so a fresh launch shows something moving.
     pub fn starter() -> Self {
@@ -811,7 +829,16 @@ impl Composition {
     /// Reads a project; older formats are brought up to date (`migrate`). A newer format still opens (unknown
     /// settings are dropped): check `made_by_newer` to warn.
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        let mut comp: Self = serde_json::from_str(json)?;
+        let mut comp: Self = match serde_json::from_str(json) {
+            Ok(comp) => comp,
+            // A number that wasn't one (a slice pulled into a triangle did that) is saved as `null`, and one of those
+            // made the whole project unreadable. It's read as 0 instead; what's still wrong then is the first error.
+            Err(e) => {
+                let mut tree: serde_json::Value = serde_json::from_str(json)?;
+                lost_numbers(&mut tree);
+                serde_json::from_value(tree).map_err(|_| e)?
+            }
+        };
         comp.migrate();
         comp.normalize_groups();
         // A file whose id counter is behind its ids (hand-edited, made by another tool, an old bug): new things
@@ -839,6 +866,23 @@ impl Composition {
             self.version = 1;
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_project_with_lost_numbers_opens() {
+    let mut comp = Composition { width: 640, height: 480, ..Default::default() };
+    comp.layers.push(LayerState { id: 1, name: "kept".into(), ..Default::default() });
+    comp.outputs.push(OutputConfig { id: 2, ..Default::default() });
+    comp.outputs[0].mapping.surfaces.push(crate::Surface { id: 3, corners: [[f32::NAN, 0.25], [1.0, 0.0], [f32::INFINITY, 1.0], [0.0, 1.0]], opacity: f32::NAN, ..Default::default() });
+    let json = serde_json::to_string(&comp).unwrap();
+    assert!(json.contains("null"));
+    let back = Composition::from_json(&json).expect("opens");
+    assert_eq!((back.width, back.layers[0].name.as_str()), (640, "kept"));
+    let s = &back.outputs[0].mapping.surfaces[0];
+    assert_eq!((s.corners[0], s.corners[2]), ([0.0, 0.25], [0.0, 1.0]));
+    assert!(s.opacity.is_finite());
+    assert!(Composition::from_json("{ not a project").is_err());
 }
 
 #[cfg(test)]

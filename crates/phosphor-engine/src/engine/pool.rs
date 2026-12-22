@@ -17,6 +17,10 @@ type SetKey = (u32, u32, wgpu::TextureFormat);
 /// A set nobody borrowed for this many frames is freed (a layer switched off, a canvas resized).
 const KEEP_FRAMES: u64 = 300;
 
+/// With more sets than this, one nobody borrowed for two frames goes at once: a slice's input dragged to a new size
+/// every frame left a set of three pictures for each size, gigabytes in a few seconds.
+const PLENTY: usize = 12;
+
 struct PoolSet {
     targets: [Target; 3],
     busy: bool,
@@ -70,12 +74,13 @@ impl ChainPool {
     /// After the frame is recorded: every set is free again, and sets nobody used for a while are dropped.
     pub(super) fn end_frame(&mut self, frame: u64) {
         self.leases.clear();
+        let keep = if self.sets.values().map(Vec::len).sum::<usize>() > PLENTY { 2 } else { KEEP_FRAMES };
         for sets in self.sets.values_mut() {
             for s in sets.iter_mut() {
                 s.busy = false;
             }
             // From the end only, so the sets still in use keep their place (a lease is an index).
-            while sets.last().is_some_and(|s| frame.saturating_sub(s.last_used) > KEEP_FRAMES) {
+            while sets.last().is_some_and(|s| frame.saturating_sub(s.last_used) > keep) {
                 sets.pop();
             }
         }

@@ -57,6 +57,9 @@ impl PhosphorApp {
         let snapshot = if bench.is_none() { crate::recovery::begin_session() } else { None };
         #[cfg(target_arch = "wasm32")]
         let snapshot: Option<()> = None;
+        // Whether the project below came from somewhere (not: the welcome one, on a first start or when nothing of the
+        // last one could be read), and the file it belongs to.
+        let mut found = true;
         let comp = match &bench {
             Some(cfg) => cfg.composition(),
             None => {
@@ -75,9 +78,23 @@ impl PhosphorApp {
                 #[cfg(target_arch = "wasm32")]
                 let last = || None;
                 // An exported show always starts from its own project (unless recovering from a crash).
-                recovered.or(show).or_else(|| stored(KEY_COMPOSITION).and_then(|json| Composition::from_json(&json).ok())).or_else(last).unwrap_or_else(Composition::opening)
+                recovered.or(show).or_else(|| stored(KEY_COMPOSITION).and_then(|json| Composition::from_json(&json).ok())).or_else(last).unwrap_or_else(|| {
+                    found = false;
+                    Composition::opening()
+                })
             }
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        let of = snapshot.as_ref().filter(|s| s.comp.is_some()).and_then(|s| s.of.clone());
+        #[cfg(target_arch = "wasm32")]
+        let of: Option<(Option<String>, Option<(String, String)>)> = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        let (last_path, last_cloud) = match of {
+            Some(of) => (of.path, of.cloud),
+            None => (stored(KEY_PROJECT_PATH).filter(|p| !p.is_empty()), None),
+        };
+        #[cfg(target_arch = "wasm32")]
+        let (last_path, last_cloud) = of.unwrap_or_else(|| (stored(KEY_PROJECT_PATH).filter(|p| !p.is_empty()), None));
         let stream_settings = stored(KEY_STREAM).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let recorder_settings: Vec<crate::stream::StreamSettings> = stored(KEY_RECORDERS).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let mut detached: Vec<Tab> = stored(KEY_DETACHED).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -333,7 +350,7 @@ impl PhosphorApp {
                 map_mode: false,
                 controls_locked: false,
                 fx_fades: Vec::new(),
-                project_path: stored(KEY_PROJECT_PATH).filter(|p| !p.is_empty()),
+                project_path: last_path.clone().filter(|_| found),
                 autosave: stored(KEY_AUTOSAVE).is_some_and(|v| v == "1"),
                 autosave_at: 0.0,
                 saved_hash: 0,
@@ -344,7 +361,9 @@ impl PhosphorApp {
                 project_saver: Default::default(),
                 account: Default::default(),
                 account_ui: Default::default(),
-                cloud_project: None,
+                cloud_project: last_cloud,
+                cloud_sent: None,
+                opened: 0,
                 account_window: false,
                 account_hello: bench.is_none() && !cfg!(target_arch = "wasm32") && stored(KEY_ACCOUNT_HELLO).is_none(),
                 // Ticked from the start: the card shows once, then never again unless they untick it.
@@ -512,6 +531,17 @@ impl PhosphorApp {
                 _ => {}
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if app.bench.is_none()
+            && let Some(path) = &last_path
+        {
+            if !found {
+                // Nothing of the last project could be read here: its file, never the welcome project under its name.
+                app.state.open_project_file(path);
+            } else if app.state.cloud_project.is_none() && app.state.project_path.as_deref() == Some(path) {
+                app.state.link_from_file(path);
+            }
+        }
         // A fresh install (nothing saved yet): say hello once.
         app.welcome_open = fresh_install;
         // The Projects window at start (not on the very first launch, in tests or in an exported show).
@@ -577,7 +607,8 @@ impl PhosphorApp {
         if app.bench.is_none()
             && let Some(path) = std::env::args().nth(1).filter(|a| !a.starts_with("--") && a.to_lowercase().ends_with(".phosphor"))
         {
-            let _ = app.state.open_project_file(&path);
+            // (Work brought back after a crash, not saved yet: asked first.)
+            app.guard(&cc.egui_ctx, super::guard::Guarded::OpenFile(path, false));
         }
         // A packed show the same way: asks where to unpack it.
         #[cfg(not(target_arch = "wasm32"))]

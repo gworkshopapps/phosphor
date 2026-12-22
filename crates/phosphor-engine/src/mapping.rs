@@ -2206,6 +2206,11 @@ pub fn square_to_quad(c: &[[f32; 2]; 4]) -> [f32; 9] {
         return [x1 - x0, x3 - x0, x0, y1 - y0, y3 - y0, y0, 0.0, 0.0, 1.0];
     }
     let det = dx1 * dy2 - dx2 * dy1;
+    // Three corners in a line, or two in one place (a triangle): no perspective fits it. The plain one through the
+    // first corner and its neighbours, never a number that isn't one (saved, it made the project unreadable).
+    if det.abs() < 1e-9 {
+        return [x1 - x0, x3 - x0, x0, y1 - y0, y3 - y0, y0, 0.0, 0.0, 1.0];
+    }
     let g = (dx3 * dy2 - dx2 * dy3) / det;
     let h = (dx1 * dy3 - dx3 * dy1) / det;
     [x1 - x0 + g * x1, x3 - x0 + h * x3, x0, y1 - y0 + g * y1, y3 - y0 + h * y3, y0, g, h, 1.0]
@@ -2864,5 +2869,26 @@ mod transform_box_tests {
         assert!(masks_triangles(std::slice::from_ref(&off)).is_empty());
         let hide = Mask { points: vec![[0.2, 0.2], [0.4, 0.2], [0.4, 0.4]], ..Default::default() };
         assert!(!masks_triangles(&[off, hide]).is_empty(), "other masks still work");
+    }
+}
+
+#[cfg(test)]
+mod triangle_tests {
+    use super::*;
+
+    /// A slice pulled into a triangle, or flat: every number stays a number, so the project it's in opens again.
+    #[test]
+    fn a_slice_pulled_into_a_triangle_keeps_real_numbers() {
+        let square = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        for corner in 0..4 {
+            for onto in 0..4 {
+                let mut c: [[f32; 2]; 4] = square;
+                c[corner] = c[onto];
+                assert!(square_to_quad(&c).iter().all(|v| v.is_finite()), "{c:?}");
+                c[corner] = [0.5, 0.5]; // (on the diagonal: three in a line)
+                assert!(square_to_quad(&c).iter().all(|v| v.is_finite()), "{c:?}");
+            }
+        }
+        assert!(square_to_quad(&[[0.5, 0.5]; 4]).iter().all(|v| v.is_finite()));
     }
 }

@@ -184,7 +184,7 @@ pub fn import(comp: &mut Composition, bytes: &[u8]) -> Result<Imported, String> 
         std::io::Read::read_to_string(&mut flate2::read::ZlibDecoder::new(bytes), &mut out).map_err(|e| format!("not a TouchOSC file ({e})"))?;
         out
     };
-    let doc = roxmltree::Document::parse(&text).map_err(|e| format!("not a TouchOSC layout ({e})"))?;
+    let doc = crate::deep::parse_xml(&text).map_err(|e| format!("not a TouchOSC layout ({e})"))?;
     let value_text = |n: roxmltree::Node, key: &str| prop(n, key).and_then(|p| p.children().find(|c| c.has_tag_name("value"))).and_then(|v| v.text()).map(str::to_string);
     let frame = |n: roxmltree::Node| -> [f32; 4] {
         let Some(v) = prop(n, "frame").and_then(|p| p.children().find(|c| c.has_tag_name("value"))) else { return [0.0; 4] };

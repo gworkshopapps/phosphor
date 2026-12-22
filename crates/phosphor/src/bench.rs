@@ -203,7 +203,10 @@ impl BenchConfig {
                 ("--direction", Some(v)) => cfg.direction = Some(v),
                 ("--select", Some(v)) => cfg.select = v.parse().ok(),
                 ("--ui-shot", Some(v)) => cfg.ui_shot = Some(v),
-                ("--live", Some(v)) => cfg.live = Some(v),
+                ("--live", Some(v)) => {
+                    crate::media::live::allow_test_pictures();
+                    cfg.live = Some(v);
+                }
                 ("--send-output", Some(v)) => cfg.send_output = Some(v),
                 ("--project", Some(v)) => cfg.project = Some(v),
                 ("--record", Some(v)) => cfg.record = Some(v),

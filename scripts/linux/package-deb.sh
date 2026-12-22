@@ -15,6 +15,9 @@ chmod 755 "$W"
 mkdir -p "$W/DEBIAN" "$W/opt" "$W/usr/bin" "$W/usr/share/applications" "$W/usr/share/mime/packages" "$W/usr/share/doc/phosphor-vj"
 cp -a "$FOLDER" "$W/opt/phosphor"
 ln -s /opt/phosphor/Phosphor.sh "$W/usr/bin/phosphor-vj"
+mkdir -p "$W/usr/share/polkit-1/actions"
+install -m 755 "$HERE/install-update" "$W/opt/phosphor/install-update"
+cp "$HERE/com.phosphorfx.update.policy" "$W/usr/share/polkit-1/actions/"
 cp "$HERE/Phosphor.desktop" "$W/usr/share/applications/"
 cp "$HERE/phosphor-vj.xml" "$W/usr/share/mime/packages/"
 cp "$ROOT/LICENSE" "$W/usr/share/doc/phosphor-vj/copyright"
@@ -31,8 +34,8 @@ Installed-Size: $(du -sk "$W/opt" | cut -f1)
 Section: video
 Priority: optional
 Homepage: https://phosphorfx.com
-Depends: libc6 (>= 2.35), libstdc++6, libasound2t64 | libasound2, libudev1, libusb-1.0-0, libvulkan1, libxkbcommon0, libxkbcommon-x11-0, curl
-Recommends: mesa-vulkan-drivers, policykit-1 | polkitd, xdg-utils
+Depends: libc6 (>= 2.35), libstdc++6, libasound2t64 | libasound2, libudev1, libusb-1.0-0, libvulkan1, libxkbcommon0, libxkbcommon-x11-0, curl, pkexec | policykit-1
+Recommends: mesa-vulkan-drivers, xdg-utils
 Description: VJ and live visuals
  Real-time visuals that follow the music: clips, effects, projection mapping
  on many outputs, LED and laser output, MIDI and OSC control.

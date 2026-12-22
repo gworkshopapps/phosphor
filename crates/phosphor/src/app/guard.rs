@@ -112,6 +112,8 @@ impl PhosphorApp {
             }
         } else if !crate::ui::asking(ctx, ASK) {
             self.guarded = None;
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::update::stay_open();
         }
     }
 
@@ -164,11 +166,16 @@ impl PhosphorApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             } else {
                 self.state.save_project_as();
+                #[cfg(not(target_arch = "wasm32"))]
+                crate::update::stay_open();
             }
         } else if discard {
             self.discard_on_quit = true;
             self.quit_confirmed = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else {
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::update::stay_open();
         }
     }
 

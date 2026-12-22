@@ -331,10 +331,42 @@ impl Drop for Seat {
     }
 }
 
+/// One microphone sample a viewer sent: kept to -1..1, and silence for one that isn't a number (it stayed in the beat
+/// detector's average for good, and no beat was found again).
+#[cfg(not(target_arch = "wasm32"))]
+fn sound_sample(bytes: [u8; 4]) -> f32 {
+    let v = f32::from_le_bytes(bytes);
+    if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 }
+}
+
 /// The sample rate a phone says its microphone sends, kept to rates a microphone has (a zero or a wild number
 /// would make the resampler ask for endless sound).
 fn audio_rate(text: &str) -> f32 {
     text.trim().parse::<f32>().ok().filter(|r| r.is_finite()).map_or(48_000.0, |r| r.clamp(8_000.0, 192_000.0))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn a_viewers_sound_is_always_sound() {
+    assert_eq!(sound_sample(0.5f32.to_le_bytes()), 0.5);
+    assert_eq!(sound_sample(9.0f32.to_le_bytes()), 1.0);
+    assert_eq!(sound_sample(f32::NAN.to_le_bytes()), 0.0);
+    assert_eq!(sound_sample(f32::INFINITY.to_le_bytes()), 0.0);
+}
+
+/// Stopping the Session with viewers connected, then starting it: the count of viewers is right again.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn stopping_with_viewers_leaves_no_count_behind() {
+    use std::sync::atomic::Ordering;
+    let mut s = NetSession::new();
+    let viewer = s.viewers.clone();
+    viewer.fetch_add(1, Ordering::Relaxed);
+    s.stop();
+    viewer.fetch_sub(1, Ordering::Relaxed);
+    assert_eq!(s.viewers.load(Ordering::Relaxed), 0);
+    s.viewers.fetch_add(1, Ordering::Relaxed);
+    assert_eq!(s.viewers.load(Ordering::Relaxed), 1);
 }
 
 #[cfg(test)]
@@ -781,8 +813,10 @@ impl NetSession {
         self.encoder = None;
         self.thumb_encoder = None;
         self.thumbs.lock().unwrap().clear();
-        self.viewers.store(0, Ordering::Relaxed);
-        self.audio_peers.store(0, Ordering::Relaxed);
+        // (New counts for the next run. Set to 0, each connection still ending took one off, past zero: the viewers of
+        // the next run could add up to 0 and were sent no picture.)
+        self.viewers = Default::default();
+        self.audio_peers = Default::default();
         self.status.clear();
     }
 
@@ -1028,7 +1062,7 @@ mod native {
         if path.starts_with("/follow") {
             let seat = super::Seat::join(&registry, super::PeerKind::Follower, &ip, "Phosphor (following)");
             let _ = tcp.set_nodelay(true);
-            let Ok(mut ws) = tungstenite::accept(stream) else { return };
+            let Ok(mut ws) = open_socket(stream, SMALL_MESSAGE) else { return };
             // With a session password, a follower must know it (the project is the whole show).
             let current = remote.3.lock().unwrap().clone();
             if let Some(current) = current
@@ -1177,6 +1211,16 @@ mod native {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
+    /// The longest message a remote, a guest or a follower sends (a command, a few hundred bytes), and a viewer's
+    /// microphone (a chunk of samples). The library's own limit is 64 MB: a phone could fill the computer's memory.
+    const SMALL_MESSAGE: usize = 256 * 1024;
+    const SOUND_MESSAGE: usize = 1024 * 1024;
+
+    fn open_socket(stream: crate::net_tls::Replay, longest: usize) -> Result<tungstenite::WebSocket<crate::net_tls::Replay>, ()> {
+        let config = tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(longest)).max_frame_size(Some(longest));
+        tungstenite::accept_with_config(stream, Some(config)).map_err(|_| ())
+    }
+
     /// Remote control: pushes the project state whenever it changes and queues the commands the
     /// page sends back (JSON objects like {"t":"opacity","layer":3,"v":0.5}).
     /// A guest (audience play) needs no password: it learns its seat number, every command it sends
@@ -1184,7 +1228,7 @@ mod native {
     fn control_socket(stream: crate::net_tls::Replay, tcp: TcpStream, running: Arc<AtomicBool>, remote: super::RemoteHub, seat: super::Seat, guest: bool) {
         let (state, cmds, count, password) = remote;
         let _ = tcp.set_nodelay(true);
-        let Ok(mut ws) = tungstenite::accept(stream) else { return };
+        let Ok(mut ws) = open_socket(stream, SMALL_MESSAGE) else { return };
         let _ = tcp.set_read_timeout(Some(Duration::from_millis(30)));
         // Guests aren't "remotes": they don't unlock layer thumbnails or count in the Session panel.
         if !guest {
@@ -1271,7 +1315,7 @@ mod native {
     /// chunks. Resampled to 48 kHz and queued for the audio analyzer.
     fn audio_socket(stream: crate::net_tls::Replay, tcp: TcpStream, running: Arc<AtomicBool>, peers: Arc<AtomicUsize>, ring: Arc<Mutex<VecDeque<f32>>>, seat: super::Seat) {
         let _ = &tcp;
-        let Ok(mut ws) = tungstenite::accept(stream) else { return };
+        let Ok(mut ws) = open_socket(stream, SOUND_MESSAGE) else { return };
         peers.fetch_add(1, Ordering::Relaxed);
         let mut rate = 48_000.0f32;
         while running.load(Ordering::Relaxed) && !seat.kicked() {
@@ -1286,7 +1330,7 @@ mod native {
                     }
                 }
                 tungstenite::Message::Binary(b) => {
-                    let samples: Vec<f32> = b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+                    let samples: Vec<f32> = b.chunks_exact(4).map(|c| super::sound_sample([c[0], c[1], c[2], c[3]])).collect();
                     if !samples.is_empty() {
                         seat.set_level((samples.iter().map(|v| v * v).sum::<f32>() / samples.len() as f32).sqrt());
                     }

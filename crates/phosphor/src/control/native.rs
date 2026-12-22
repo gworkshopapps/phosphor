@@ -130,6 +130,34 @@ fn parse_midi(msg: &[u8]) -> Option<Incoming> {
     }
 }
 
+/// How deep OSC bundles may sit inside each other (real ones: one, now and then two).
+const OSC_DEPTH: usize = 8;
+
+/// An OSC packet, or None when it isn't one. Bundles nested past `OSC_DEPTH` are refused before the decoder sees them:
+/// it calls itself once a level, and a single packet with thousands ended Phosphor (its stack ran out).
+pub(super) fn decode_osc(bytes: &[u8]) -> Option<rosc::OscPacket> {
+    fn shallow(b: &[u8], left: usize) -> bool {
+        let Some(mut rest) = b.strip_prefix(b"#bundle\0".as_slice()) else { return true };
+        if left == 0 {
+            return false;
+        }
+        rest = rest.get(8..).unwrap_or(&[]); // (the time tag)
+        while let Some((size, after)) = rest.split_first_chunk::<4>() {
+            let n = u32::from_be_bytes(*size) as usize;
+            let Some(inner) = after.get(..n) else { return true }; // (cut short: the decoder says no by itself)
+            if !shallow(inner, left - 1) {
+                return false;
+            }
+            rest = &after[n..];
+        }
+        true
+    }
+    if !shallow(bytes, OSC_DEPTH) {
+        return None;
+    }
+    rosc::decoder::decode_udp(bytes).ok().map(|(_, p)| p)
+}
+
 /// One OSC port's listener thread: every message is counted per sender (unless blocked) and delivered.
 fn listen_osc(port: u16, stop: Arc<AtomicBool>, tx: mpsc::Sender<Incoming>, text_tx: mpsc::Sender<(String, String)>, ask_tx: mpsc::Sender<super::ask::OscAsk>, activity: Arc<std::sync::Mutex<super::Activity>>) -> Result<(), String> {
     // (The listener being replaced lets go of the port within its read timeout.)
@@ -141,7 +169,7 @@ fn listen_osc(port: u16, stop: Arc<AtomicBool>, tx: mpsc::Sender<Incoming>, text
             let mut buf = [0u8; 65_536];
             while !stop.load(Ordering::Relaxed) {
                 let Ok((n, from)) = socket.recv_from(&mut buf) else { continue };
-                let Ok((_, packet)) = rosc::decoder::decode_udp(&buf[..n]) else { continue };
+                let Some(packet) = decode_osc(&buf[..n]) else { continue };
                 let ip = from.ip().to_string();
                 {
                     let mut a = activity.lock().unwrap();

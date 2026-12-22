@@ -7,6 +7,10 @@ impl PhosphorApp {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn restore(&mut self, s: crate::recovery::Snapshot) {
         let streaming = s.streaming;
+        // Work the last run hadn't saved is still not saved: replacing it asks first. (Not known: taken as not saved.)
+        if s.comp.is_some() && s.of.as_ref().is_none_or(|o| o.edited) {
+            self.state.mark_unsaved();
+        }
         log::info!("brought the show back after an unexpected end ({} layers)", s.comp.as_ref().map_or(0, |c| c.layers.len()));
         self.resume(s);
         let st = &mut self.state;
@@ -133,6 +137,7 @@ impl PhosphorApp {
             streaming: st.stream.running(),
             selected: st.selected,
             video_positions: st.core.lock().media.positions(),
+            of: Some(crate::recovery::ProjectOf { path: st.project_path.clone(), cloud: st.cloud_project.clone(), edited: st.edited() }),
         }
     }
 

@@ -1374,6 +1374,86 @@ fn two_rutt_etras_in_a_chain_dont_share_a_picture() {
     assert_eq!(engine.layers[&1].rutt.len(), 1, "removed: freed");
 }
 
+/// The same for points: dots, then lines and a mesh, in one chain (every output stood still).
+#[test]
+fn points_renders_in_a_chain_dont_share_a_picture() {
+    let Some(mut engine) = test_engine() else { return };
+    let mut comp = Composition { width: 64, height: 64, ..Default::default() };
+    let mut layer = LayerState { id: 1, source: SourceSpec::Generator("solid".into()), generator_values: vec![1.0, 1.0, 1.0], ..Default::default() };
+    let ids: Vec<&str> = crate::shaders::EFFECTS.iter().filter(|d| crate::shaders::points_render(d.entry)).map(|d| d.id).collect();
+    assert!(ids.len() >= 2, "{ids:?}");
+    for id in &ids {
+        layer.effects.push(comp.new_effect(id).expect(id));
+    }
+    comp.layers.push(layer);
+    let scope = engine.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    for _ in 0..3 {
+        engine.render(&comp, 0.0, &ModInputs::default());
+        let _ = engine.read_output();
+    }
+    let error = pollster::block_on(scope.pop());
+    assert!(error.is_none(), "{error:?}");
+}
+
+/// Dragging a slice's input region (a new size every frame) while it has an effect: the pictures of old sizes go.
+#[test]
+fn resizing_a_slice_with_an_effect_doesnt_fill_the_memory() {
+    let Some(mut engine) = test_engine() else { return };
+    let mut comp = Composition { width: 640, height: 360, next_id: 100, ..Default::default() };
+    comp.layers.push(LayerState { id: 1, source: SourceSpec::Generator("solid".into()), ..Default::default() });
+    let fx = comp.new_effect("invert").unwrap();
+    let mut o = crate::OutputConfig { id: 7, enabled: true, ..Default::default() };
+    o.mapping.enabled = true;
+    o.mapping.surfaces.push(crate::Surface { id: 8, effects: vec![fx], ..Default::default() });
+    comp.outputs = vec![o];
+    for k in 0..200 {
+        comp.outputs[0].mapping.surfaces[0].input[2] = 0.3 + k as f32 / 400.0;
+        engine.render(&comp, k as f32 / 60.0, &ModInputs::default());
+        let _ = engine.read_output();
+    }
+    assert!(engine.chains.set_count() <= 16, "{} sets kept", engine.chains.set_count());
+}
+
+/// Motion Flow with deep color keeps its previous picture from frame to frame.
+#[test]
+fn motion_flow_in_deep_color_keeps_its_last_picture() {
+    let Some(mut engine) = test_engine() else { return };
+    if !crate::gpu::deep_colour() {
+        return;
+    }
+    let mut comp = Composition { width: 64, height: 64, deep_color: true, ..Default::default() };
+    let mut layer = LayerState { id: 1, source: SourceSpec::Generator("solid".into()), ..Default::default() };
+    let id = crate::shaders::EFFECTS.iter().find(|d| d.entry == "fx_flow").map(|d| d.id).expect("Motion Flow");
+    layer.effects.push(comp.new_effect(id).unwrap());
+    comp.layers.push(layer);
+    let kept = |e: &Engine| e.layers[&1].history.values().next().map(|h| h.iter().map(|t| t.as_ref().unwrap().texture.clone()).collect::<Vec<_>>());
+    for _ in 0..3 {
+        engine.render(&comp, 0.0, &ModInputs::default());
+        let _ = engine.read_output();
+    }
+    let before = kept(&engine).expect("a history");
+    engine.render(&comp, 0.0, &ModInputs::default());
+    assert!(kept(&engine).unwrap() == before, "the same textures, not new empty ones");
+}
+
+/// A Hap movie wider than the card's textures (a 9600-wide wall) shows nothing; the other layers go on.
+#[test]
+fn a_hap_movie_too_wide_for_the_card_stops_nothing() {
+    let Some(mut engine) = test_engine() else { return };
+    if !engine.compressed_supported() {
+        return;
+    }
+    let mut comp = Composition { width: 16, height: 16, ..Default::default() };
+    comp.layers.push(LayerState { id: 1, source: SourceSpec::Generator("solid".into()), generator_values: vec![1.0, 1.0, 1.0], ..Default::default() });
+    comp.layers.push(LayerState { id: 2, source: SourceSpec::Movie { name: "wall".into(), path: Some("wall.mov".into()) }, ..Default::default() });
+    let scope = engine.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    engine.upload_compressed(2, false, 9600, 16, CompressedFormat::Bc1, &vec![0u8; 2400 * 4 * 8], None);
+    let px = middle(&mut engine, &comp);
+    let error = pollster::block_on(scope.pop());
+    assert!(error.is_none(), "{error:?}");
+    assert!(px[0] > 240, "the layer under it still shows: {px:?}");
+}
+
 /// Layers' effect chains draw in one shared set of pictures (one after the other), and each layer still shows its
 /// own result: red and blue inverted (cyan and yellow), added together = white; a slice with effects reading the
 /// master's chain after it keeps the master's picture (the master's set is never lent out mid-frame).

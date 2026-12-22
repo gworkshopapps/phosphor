@@ -163,6 +163,17 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
     !a.is_empty() && a > b
 }
 
+/// Release notes without their `<!-- … -->` marks: the page doesn't show those, so the update window doesn't either.
+fn words_only(notes: &str) -> String {
+    let mut out = String::new();
+    let mut rest = notes;
+    while let Some(at) = rest.find("<!--") {
+        out.push_str(&rest[..at]);
+        rest = rest[at..].find("-->").map_or("", |end| &rest[at + end + 3..]);
+    }
+    out + rest
+}
+
 fn parse_release(text: &str) -> Result<Option<Release>, String> {
     let v: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let Some(tag) = v.get("tag_name").and_then(|t| t.as_str()) else {
@@ -176,7 +187,7 @@ fn parse_release(text: &str) -> Result<Option<Release>, String> {
     let size = asset.and_then(|x| x.get("size").and_then(|s| s.as_u64()));
     Ok(Some(Release {
         version: tag.trim_start_matches(['v', 'V']).to_string(),
-        notes: v.get("body").and_then(|b| b.as_str()).unwrap_or("").to_string(),
+        notes: words_only(v.get("body").and_then(|b| b.as_str()).unwrap_or("")),
         page: v.get("html_url").and_then(|b| b.as_str()).unwrap_or(RELEASES_PAGE).to_string(),
         zip,
         size,
@@ -453,20 +464,44 @@ fn test_build_in(plist: &str) -> Option<String> {
     Some(value[..value.find("</string>")?].to_string())
 }
 
+/// What the folders updates are unpacked in are called.
+const UNPACK: &str = "unpack-";
+
+/// A new folder in `parent` that only this user can look into, with a name nobody can guess. (It was
+/// /tmp/phosphor-update-<process id>: on a Linux computer several people use, somebody else could make it first and
+/// swap the files in it before they were installed.)
+#[cfg(not(target_arch = "wasm32"))]
+fn private_folder(parent: &std::path::Path) -> Result<PathBuf, String> {
+    use std::hash::{BuildHasher as _, Hasher as _};
+    let any = std::collections::hash_map::RandomState::new().build_hasher().finish();
+    let dir = parent.join(format!("{UNPACK}{:x}{any:016x}", std::process::id()));
+    #[allow(unused_mut)]
+    let mut make = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
+    // (`create` fails when it's there already: never somebody else's.)
+    make.create(&dir).map_err(|e| format!("Couldn't make a folder to unpack in: {e}"))?;
+    Ok(dir)
+}
+
 /// curl → unzip → swap the bundle. Returns (path, installed?).
 #[cfg(not(target_arch = "wasm32"))]
 fn download_and_install(zip_url: &str, version: &str, size: Option<u64>, progress: &Arc<Mutex<String>>, show: &std::sync::atomic::AtomicBool) -> Result<(PathBuf, bool), String> {
-    let work = std::env::temp_dir().join(format!("phosphor-update-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
     // Downloaded into the cache folder, kept until it's installed: quitting Phosphor halfway (a slow connection took
     // two minutes for 40 MB, report 2026-12-05) resumes there next time instead of starting again.
-    let keep = crate::cache_store::folder("update").filter(|d| std::fs::create_dir_all(d).is_ok()).unwrap_or_else(|| work.clone());
+    let cache = crate::cache_store::folder("update").filter(|d| std::fs::create_dir_all(d).is_ok());
+    let work = private_folder(cache.as_deref().unwrap_or(&std::env::temp_dir()))?;
+    let keep = cache.unwrap_or_else(|| work.clone());
     let zip = keep.join(format!("{version}-{}", if asset().is_empty() { "Phosphor.zip" } else { asset() }));
     // Other versions' leftovers go.
     for e in std::fs::read_dir(&keep).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().to_string();
-        if !name.starts_with(&format!("{version}-")) {
+        if name.starts_with(UNPACK) {
+            // (Left by an update that was cut short; another Phosphor's own is newer than a day.)
+            if e.path() != work && e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|a| a.as_secs() > 86_400)) {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        } else if !name.starts_with(&format!("{version}-")) {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -477,7 +512,7 @@ fn download_and_install(zip_url: &str, version: &str, size: Option<u64>, progres
     let zip = &zip;
     if in_deb() {
         wait_for_the_show(progress, show);
-        let done = install_deb(zip, progress);
+        let done = install_deb(zip, version, progress);
         let _ = std::fs::remove_dir_all(&work);
         if done.is_ok() {
             let _ = std::fs::remove_file(zip);
@@ -526,13 +561,14 @@ fn wait_for_the_show(progress: &Arc<Mutex<String>>, show: &std::sync::atomic::At
 }
 
 /// Linux: the next .deb over this one, by the system's own installer. `pkexec` asks for the password in the desktop's
-/// own window; Phosphor never sees it.
+/// own window; Phosphor never sees it. What runs as root is our own small script, put there by the .deb: it installs
+/// the file only if it's the one published for that version (scripts/linux/install-update).
 #[cfg(not(target_arch = "wasm32"))]
-fn install_deb(deb: &std::path::Path, progress: &Arc<Mutex<String>>) -> Result<(PathBuf, bool), String> {
+fn install_deb(deb: &std::path::Path, version: &str, progress: &Arc<Mutex<String>>) -> Result<(PathBuf, bool), String> {
     // (Read first: once the file is replaced, Linux calls the running one "… (deleted)", and nothing would reopen.)
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     *progress.lock().unwrap() = "Installing (the system asks for your password)…".into();
-    let out = crate::os::command("pkexec").args(["apt-get", "install", "-y"]).arg(deb).output().map_err(|e| format!("Couldn't start the system's installer: {e}"))?;
+    let out = crate::os::command("pkexec").arg("/opt/phosphor/install-update").arg(deb).arg(version.trim_start_matches('v')).output().map_err(|e| format!("Couldn't start the system's installer: {e}"))?;
     match out.status.code() {
         Some(0) => Ok((exe, true)),
         // pkexec's own answers: the question was closed, or nobody here may answer it.
@@ -849,9 +885,35 @@ fn find_app(dir: &std::path::Path) -> Option<PathBuf> {
     None
 }
 
-/// Quits and opens the (new) app a moment later.
+/// The app to open once this one has quit (`relaunch`).
+#[cfg(not(target_arch = "wasm32"))]
+static OPEN_AFTER: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Quits, and opens the (new) app when that's done (`open_after_quit`). Quitting may ask first (unsaved changes, an
+/// output on screen) and may take long (a recording being finished): opened on a timer, the new one started beside
+/// the old, or on a Mac only brought the old one forward and nothing opened afterwards.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn relaunch(ctx: &egui::Context, app: &std::path::Path) {
+    *OPEN_AFTER.lock().unwrap() = Some(app.to_path_buf());
+    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+}
+
+/// The question before quitting was answered with no: quitting later is an ordinary quit.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn stay_open() {
+    *OPEN_AFTER.lock().unwrap() = None;
+}
+
+/// The last thing a quitting Phosphor does.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn open_after_quit() {
+    if let Some(app) = OPEN_AFTER.lock().unwrap().take() {
+        open_later(&app);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn open_later(app: &std::path::Path) {
     let path = app.to_string_lossy().to_string();
     if cfg!(windows) {
         let _ = start_later(&path).spawn();
@@ -863,7 +925,6 @@ pub fn relaunch(ctx: &egui::Context, app: &std::path::Path) {
         let start = linux_launcher(app);
         let _ = crate::os::command("sh").args(["-c", "sleep 1.5; exec \"$0\" >/dev/null 2>&1"]).arg(&start).spawn();
     }
-    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
 }
 
 /// Windows: opens `path` a moment from now, whatever happens to this program.
@@ -1080,6 +1141,21 @@ mod tests {
         letting_go.join().unwrap();
         assert_eq!(std::fs::read_to_string(&zip).unwrap(), "download");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Updates are unpacked where nobody else on the computer can look or make the folder first.
+    #[test]
+    fn updates_are_unpacked_in_a_folder_of_our_own() {
+        let parent = std::env::temp_dir();
+        let (a, b) = (super::private_folder(&parent).unwrap(), super::private_folder(&parent).unwrap());
+        assert_ne!(a, b, "never a name to guess");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(std::fs::metadata(&a).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        assert!(super::private_folder(&a.join("missing")).is_err());
+        let _ = (std::fs::remove_dir(&a), std::fs::remove_dir(&b));
     }
 
     /// A download starts, goes on from a part, starts again over a part that's no use, and is never written by two at once.
@@ -1303,6 +1379,8 @@ mod tests {
         );
         let r = parse_release(&json).unwrap().unwrap();
         assert_eq!(r.version, "0.3.0");
+        assert_eq!(super::words_only("new\n<!-- urgent-since: 0.5.78 -->\nmore"), "new\n\nmore");
+        assert_eq!(super::words_only("new <!-- never closed"), "new ");
         let want = match ASSET_NAME {
             "Phosphor-mac-intel.zip" => Some("https://x/intel.zip"),
             "Phosphor-mac.zip" => Some("https://x/arm.zip"),

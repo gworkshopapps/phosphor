@@ -75,6 +75,9 @@ pub fn read(path: &str) -> Result<AvcFile, String> {
 
 pub fn parse(text: &str, name: &str) -> Result<AvcFile, String> {
     let opts = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    if !crate::deep::xml(text) {
+        return Err("not a VDMX project (its parts are nested too deeply)".into());
+    }
     let doc = roxmltree::Document::parse_with_options(text, opts).map_err(|e| format!("not a VDMX project ({e})"))?;
     let root = doc.root_element().children().find(|c| c.is_element()).map(value).ok_or("not a VDMX project")?;
     let pages = root.get("_projPages").and_then(|p| p.get("contents")).ok_or("no media bin in this VDMX project")?;

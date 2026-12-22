@@ -1,0 +1,21 @@
+#!/bin/sh
+# Installs a Phosphor update as root (pkexec): install-update <the downloaded .deb> <version>
+# The file comes from a folder its user can write to, so it is never trusted: it is copied to a folder only root can
+# write, and installed only if its checksum is the one published with that version's release.
+set -eu
+umask 077
+DEB=$1 VER=$2
+case "$VER" in *[!0-9.]* | "" | .*) echo "not a version: $VER" >&2; exit 2 ;; esac
+NAME="Phosphor-linux-$(uname -m | sed 's/aarch64/arm64/').deb"
+D=$(mktemp -d /tmp/phosphor-install.XXXXXXXXXX)
+trap 'rm -rf "$D"' EXIT
+cp -- "$DEB" "$D/$NAME"
+curl -fsSL --proto =https --proto-redir =https --max-time 60 -o "$D/SHA256SUMS" -- "https://github.com/gworkshopapps/phosphor/releases/download/v$VER/SHA256SUMS"
+WANT=$(awk -v n="$NAME" '$2 == n { print $1 }' "$D/SHA256SUMS")
+GOT=$(sha256sum "$D/$NAME" | cut -d' ' -f1)
+if [ -z "$WANT" ] || [ "$WANT" != "$GOT" ]; then
+  echo "the download isn't the file published for $VER" >&2
+  exit 3
+fi
+chmod 755 "$D"; chmod 644 "$D/$NAME"
+apt-get install -y "$D/$NAME"

@@ -113,9 +113,12 @@ pub(crate) fn network(ui: &mut egui::Ui, st: &mut State) {
 #[cfg(not(target_arch = "wasm32"))]
 fn internet_row(ui: &mut egui::Ui, st: &mut State) {
     let locked = st.require_password && !st.remote_password.is_empty();
+    if !locked && st.internet.take().is_some() {
+        st.notice = Some(crate::ui::notice::problem("The Session is closed to the internet again: it had no password any more"));
+    }
     let mut on = st.internet.is_some();
     crate::ui::toolbar(ui, |ui| {
-        let r = ui.add_enabled_ui(locked || on, |ui| crate::ui::toggle(ui, &mut on, label(icon::GLOBE, "Reach from the internet"))).inner;
+        let r = ui.add_enabled_ui(locked, |ui| crate::ui::toggle(ui, &mut on, label(icon::GLOBE, "Reach from the internet"))).inner;
         if r.on_hover_text("Asks your router to let this Session in from outside, so a Phosphor somewhere else can follow this show or show its picture. Off again closes it").changed() {
             st.internet = on.then(|| {
                 let mut ports = vec![st.net.port];

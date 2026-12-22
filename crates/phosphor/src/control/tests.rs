@@ -1439,3 +1439,27 @@ fn step_clip_walks_the_row_and_wraps() {
     crate::control::set_target(&mut comp, &ControlTarget::LayerStepClip { layer: id, forward: true }, 1.0, &mut out);
     assert!(matches!(out.as_slice(), [crate::control::Deferred::Clip(l, 2)] if *l == id), "empty cells are skipped {out:?}");
 }
+
+/// An OSC bundle holding `levels` bundles inside each other.
+fn nested_bundle(levels: usize) -> Vec<u8> {
+    let mut inner: Vec<u8> = b"/a\0\0,\0\0\0".to_vec();
+    for _ in 0..levels {
+        let mut b = b"#bundle\0\0\0\0\0\0\0\0\x01".to_vec();
+        b.extend_from_slice(&(inner.len() as u32).to_be_bytes());
+        b.extend_from_slice(&inner);
+        inner = b;
+    }
+    inner
+}
+
+/// One packet with thousands of bundles inside each other used to run the listener out of stack and end the show.
+#[test]
+fn bundles_nested_too_deep_are_refused() {
+    use super::native::decode_osc;
+    assert!(decode_osc(&nested_bundle(0)).is_some() && decode_osc(&nested_bundle(1)).is_some() && decode_osc(&nested_bundle(8)).is_some());
+    assert!(decode_osc(&nested_bundle(9)).is_none());
+    let deep = nested_bundle(3200);
+    assert!(deep.len() < 65_507, "fits one packet");
+    assert!(std::thread::spawn(move || decode_osc(&deep).is_none()).join().unwrap());
+    assert!(decode_osc(b"#bundle\0").is_none() && decode_osc(b"").is_none(), "cut short: no packet, no panic");
+}

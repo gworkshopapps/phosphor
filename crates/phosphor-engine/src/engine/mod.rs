@@ -105,8 +105,9 @@ struct LayerResources {
     rutt: HashMap<u64, Option<Target>>,
     /// A slice drawn on its own (the output's size) before its own masks cut it; keyed by the slice's id.
     cut: Option<Target>,
-    /// What a points render (dots, mesh) draws into: the canvas size, whatever size the points came at.
-    pts: Option<Target>,
+    /// What a points render (dots, mesh) draws into, per effect id (two in one chain shared one: the second read the
+    /// picture it was drawing into, and no output drew any more): the canvas size, whatever size the points came at.
+    pts: HashMap<u64, Option<Target>>,
     /// Previous outputs of history effects (trails), per effect id, ping-ponged by frame parity.
     history: HashMap<u64, [Option<Target>; 2]>,
     /// Multi-pass shader buffers, per effect id (or `GENERATOR_KEY` for the layer's source).

@@ -516,8 +516,25 @@ void phosphor_vs_user() {{
     Ok(shader)
 }
 
+/// Brackets inside brackets past what a shader ever has. The converter calls itself once a level: a file with
+/// thousands ended the program (a stack that runs out can't be caught), at every start once it was in the library.
+fn nested_too_deep(src: &str) -> bool {
+    let mut depth = 0usize;
+    src.bytes().any(|c| {
+        match c {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        depth > 200
+    })
+}
+
 /// Runs naga: GLSL 450 fragment → validated module → WGSL text.
 fn glsl_to_wgsl(src: &str, stage: naga::ShaderStage) -> Result<String, IsfError> {
+    if nested_too_deep(src) {
+        return Err(IsfError::Glsl("its brackets are nested too deeply".into()));
+    }
     let mut frontend = naga::front::glsl::Frontend::default();
     let mut options = naga::front::glsl::Options::from(stage);
     options.defines.insert("__VERSION__".into(), "450".into());
@@ -612,3 +629,14 @@ pub fn curve_lut(points: &[f32], n: usize) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod nesting_tests {
+    #[test]
+    fn a_shader_with_endless_brackets_is_refused() {
+        let body = |n: usize| format!("/*{{\"ISFVSN\":\"2\"}}*/\nvoid main() {{ float x = {}1.0{}; gl_FragColor = vec4(x); }}", "(".repeat(n), ")".repeat(n));
+        assert!(crate::import("fine", &body(190), None).is_ok_and(|s| s.unsupported.is_none()));
+        let deep = body(60_000);
+        assert!(std::thread::spawn(move || crate::import("deep", &deep, None)).join().unwrap().is_err());
+    }
+}

@@ -118,6 +118,10 @@ impl Engine {
     /// the texture while size and format stay the same. `width`/`height` must be multiples of 4.
     pub fn upload_compressed(&mut self, layer: u64, outgoing: bool, width: u32, height: u32, format: CompressedFormat, blocks: &[u8], alpha_blocks: Option<&[u8]>) {
         let (bw, bh) = (width.div_ceil(4), height.div_ceil(4));
+        // (Bigger than the card's textures: nothing, as for other pictures. One refused texture stopped every output.)
+        if (bw * 4).max(bh * 4) > crate::gpu::max_texture_side() || bw * bh == 0 {
+            return;
+        }
         if blocks.len() < (bw * bh * format.block_bytes()) as usize || !self.compressed_supported() {
             return;
         }

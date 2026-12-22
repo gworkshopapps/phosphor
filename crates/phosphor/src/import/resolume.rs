@@ -66,7 +66,7 @@ pub fn read(path: &str) -> Result<AvcFile, String> {
 }
 
 pub fn parse(text: &str) -> Result<AvcFile, String> {
-    let doc = roxmltree::Document::parse(text).map_err(|e| format!("not a Resolume composition ({e})"))?;
+    let doc = crate::deep::parse_xml(text).map_err(|e| format!("not a Resolume composition ({e})"))?;
     let root = doc.root_element();
     if !root.has_tag_name("Composition") {
         return Err("not a Resolume composition (.avc)".into());

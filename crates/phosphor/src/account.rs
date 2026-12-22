@@ -76,6 +76,9 @@ struct AuthReply {
     error: Option<String>,
     #[serde(default, rename = "twoFactor")]
     two_factor: bool,
+    /// The server said this sign-in is no good (401, 403), not that it had trouble of its own.
+    #[serde(skip)]
+    refused: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -193,6 +196,8 @@ pub struct Account {
     told: String,
     pub busy: u32,
     pub checked: bool,
+    /// Who is signed in couldn't be asked (no internet, a server in trouble): when to try again.
+    ask_again_at: Option<f64>,
     /// The last sign-in needs the authenticator code.
     pub need_code: bool,
     started: bool,
@@ -212,7 +217,7 @@ impl Default for Account {
         let base = web_sys::window().and_then(|w| w.location().origin().ok()).unwrap_or_default();
         #[cfg(not(target_arch = "wasm32"))]
         let base = std::env::var("PHOSPHOR_CLOUD_URL").unwrap_or_else(|_| "https://phosphorfx.com".into());
-        let mut a = Self { base, user: None, ent: Entitlements::default(), projects: Vec::new(), storage: None, error: String::new(), told: String::new(), busy: 0, checked: false, need_code: false, started: false, docs: Default::default(), token: String::new(), browser: None, tx, rx };
+        let mut a = Self { base, user: None, ent: Entitlements::default(), projects: Vec::new(), storage: None, error: String::new(), told: String::new(), busy: 0, checked: false, ask_again_at: None, need_code: false, started: false, docs: Default::default(), token: String::new(), browser: None, tx, rx };
         a.token = load_token();
         a
     }
@@ -311,6 +316,7 @@ impl Account {
         if status >= 400 && a.error.is_none() {
             a.error = Some(format!("Request failed ({status})"));
         }
+        a.refused = matches!(status, 401 | 403);
         Reply::Auth(a)
     }
 
@@ -320,6 +326,8 @@ impl Account {
             self.checked = true;
             return;
         }
+        // (Asked again if this one never gets an answer; an answer that settles it takes this back.)
+        self.ask_again_at = Some(ctx.input(|i| i.time) + 60.0);
         self.request(ctx, "GET", "/api/auth/me", None, Self::auth_reply);
     }
 
@@ -433,6 +441,12 @@ impl Account {
     /// Applies replies; returns what the app has to act on. Cheap when nothing arrived.
     pub fn poll(&mut self, ctx: &egui::Context) -> Vec<Event> {
         let mut out = Vec::new();
+        if self.ask_again_at.is_some_and(|t| ctx.input(|i| i.time) >= t) {
+            self.ask_again_at = None;
+            if self.user.is_none() && !self.token.is_empty() {
+                self.check_session(ctx);
+            }
+        }
         let replies: Vec<Reply> = self.rx.try_iter().collect();
         for r in replies {
             self.busy = self.busy.saturating_sub(1);
@@ -458,6 +472,12 @@ impl Account {
                     self.checked = true;
                     self.need_code = a.two_factor;
                     if let Some(e) = a.error {
+                        // (A server in trouble, 429, 502…: still signed in, asked again in a while. Throwing the
+                        // token away signed people out for good over a hiccup.)
+                        if !a.refused && !self.token.is_empty() {
+                            self.ask_again_at = Some(ctx.input(|i| i.time) + 60.0);
+                            continue;
+                        }
                         crate::support::set_supporter(false);
                         if self.user.take().is_some() || !self.token.is_empty() {
                             self.token.clear();

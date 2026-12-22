@@ -331,7 +331,31 @@ pub fn cameras_cached(ctx: &eframe::egui::Context, refresh: bool) -> Vec<String>
     list
 }
 
+/// Stream addresses a live layer may open.
+const STREAMS: [&str; 10] = ["rtsp", "rtsps", "rtmp", "rtmps", "srt", "udp", "rtp", "tcp", "http", "https"];
+
+/// A bench may open FFmpeg's test pictures ("lavfi|testsrc2=…").
+static TEST_PICTURES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn allow_test_pictures() {
+    TEST_PICTURES.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// May a project open this? Projects come from other people, and FFmpeg's other input kinds do far more than show a
+/// picture: a "lavfi" one can write any text into any file. Cameras by name, and network streams, nothing else.
+fn allowed(format: &str, url: &str) -> bool {
+    match format {
+        "avfoundation" => true,
+        "" => url.split_once("://").is_some_and(|(s, _)| STREAMS.iter().any(|k| s.eq_ignore_ascii_case(k))),
+        "lavfi" => TEST_PICTURES.load(std::sync::atomic::Ordering::Relaxed),
+        _ => false,
+    }
+}
+
 pub fn open(name: &str, format: &str, url: &str) -> Result<VideoPlayer, String> {
+    if !allowed(format, url) {
+        return Err(if format.is_empty() { format!("{name}: not a stream address (rtsp://, srt://, https://…)") } else { format!("{name}: this kind of live source isn't allowed") });
+    }
     // A camera on Windows: DirectShow by its name (a big buffer, so a 4K capture card doesn't drop frames while the
     // first ones decode); the card's own frame rate, else 30.
     #[cfg(windows)]
@@ -391,6 +415,20 @@ pub fn open(name: &str, format: &str, url: &str) -> Result<VideoPlayer, String> 
 
 #[cfg(test)]
 mod tests {
+    /// A project from somebody else can't write a file through FFmpeg's own little language.
+    #[test]
+    fn a_project_only_opens_cameras_and_streams() {
+        let target = std::env::temp_dir().join(format!("phosphor-lavfi-{}", std::process::id()));
+        let _ = std::fs::remove_file(&target);
+        let url = format!("color=black:s=16x16,metadata=mode=add:key=X:value=hello,metadata=mode=print:file={}", target.display());
+        assert!(super::open("x", "lavfi", &url).is_err());
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!target.exists());
+        for (format, url, ok) in [("", "rtsp://cam/1", true), ("", "HTTPS://x/y.m3u8", true), ("", "file:///etc/passwd", false), ("", "/etc/passwd", false), ("", "concat:a|b", false), ("", "subfile,,start,0,end,9,,:/x", false), ("avfoundation", "FaceTime HD Camera", true), ("x11grab", ":0", false), ("dshow", "video=x", false)] {
+            assert_eq!(super::allowed(format, url), ok, "{format}|{url}");
+        }
+    }
+
     #[test]
     fn capture_cards_on_windows_are_read_from_ffmpegs_device_list() {
         // FFmpeg 5 and later: one line a device, with its kind.

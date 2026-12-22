@@ -113,7 +113,7 @@ pub struct Drawing {
 /// Every closed shape (polygon, rect, closed path) and open line (polyline, line, open path) in an SVG; curves follow
 /// their end points. In 0..1 of the drawing's size (its viewBox, else width × height).
 pub fn import(text: &str) -> Result<Drawing, String> {
-    let doc = roxmltree::Document::parse(text).map_err(|e| e.to_string())?;
+    let doc = crate::deep::parse_xml(text).map_err(|e| e.to_string())?;
     let root = doc.root_element();
     let nums = |s: &str| s.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()).filter_map(|t| t.parse::<f32>().ok()).collect::<Vec<_>>();
     let size = root

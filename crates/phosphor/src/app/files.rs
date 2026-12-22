@@ -172,7 +172,13 @@ impl PhosphorApp {
                 }
                 Purpose::SaveProject => {
                     if let Some(p) = paths.first() {
-                        st.set_project_path(&p.to_string_lossy());
+                        let path = p.to_string_lossy();
+                        // Another file: the account copy of the first one stays that one's (its next Save put this
+                        // variant over the original there).
+                        if st.project_path.as_deref().is_some_and(|old| old != path) {
+                            st.link_from_file(&path);
+                        }
+                        st.set_project_path(&path);
                         st.save_project();
                         st.save_project_picture();
                     }

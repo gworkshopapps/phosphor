@@ -63,7 +63,7 @@ pub fn read(path: &std::path::Path) -> Result<ScreenSetup, String> {
 }
 
 pub fn parse(text: &str) -> Result<ScreenSetup, String> {
-    let doc = roxmltree::Document::parse(text).map_err(|e| format!("not a Resolume screen setup ({e})"))?;
+    let doc = crate::deep::parse_xml(text).map_err(|e| format!("not a Resolume screen setup ({e})"))?;
     let setup = doc.descendants().find(|n| n.has_tag_name("ScreenSetup")).ok_or("not a Resolume screen setup")?;
     let name = doc.root_element().attribute("name").unwrap_or("Advanced Output").to_string();
     let size = |n: Option<roxmltree::Node>, w: &str, h: &str| n.and_then(|n| Some((n.attribute(w)?.parse::<f32>().ok()?, n.attribute(h)?.parse::<f32>().ok()?)));
@@ -110,7 +110,7 @@ pub fn current() -> Option<std::path::PathBuf> {
     for app in ["Resolume Arena", "Resolume Avenue"] {
         let dir = home.join("Documents").join(app);
         let Ok(prefs) = std::fs::read_to_string(dir.join("Preferences/AdvancedOutput.xml")) else { continue };
-        let Ok(doc) = roxmltree::Document::parse(&prefs) else { continue };
+        let Ok(doc) = crate::deep::parse_xml(&prefs) else { continue };
         let Some(name) = doc.descendants().find_map(|n| n.attribute("presetFile")) else { continue };
         let path = dir.join("Presets/Advanced Output").join(format!("{name}.xml"));
         if path.exists() {

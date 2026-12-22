@@ -152,7 +152,6 @@ impl Default for SurfaceWidget {
 }
 
 impl SurfaceWidget {
-    /// A value a guest sent, kept inside their range (-1 = a toggle's flip, left alone).
     /// Back inside `cols` columns and above the top, at least a cell big (after x / y / w / h were typed).
     pub fn keep_inside(&mut self, cols: f32) {
         let cols = cols.max(1.0);
@@ -162,8 +161,9 @@ impl SurfaceWidget {
         self.y = self.y.max(0.0);
     }
 
+    /// A value a guest sent, kept inside their range (-1 = a toggle's flip, left alone; any other widget's stays in).
     pub fn guest_value(&self, v: f32) -> f32 {
-        if v < 0.0 {
+        if v < 0.0 && self.kind == WidgetKind::Toggle {
             return v;
         }
         let [lo, hi] = self.guest_range;
@@ -544,6 +544,15 @@ impl ControlSurface {
         }
         (0.0, 0.0)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_guest_stays_inside_the_range_the_show_allows() {
+    let mut w = SurfaceWidget { kind: WidgetKind::Slider, guest_range: [0.3, 0.7], ..Default::default() };
+    assert_eq!((w.guest_value(-1.0), w.guest_value(0.5), w.guest_value(2.0)), (0.3, 0.5, 0.7));
+    w.kind = WidgetKind::Toggle;
+    assert_eq!(w.guest_value(-1.0), -1.0, "a toggle's flip");
 }
 
 #[cfg(test)]

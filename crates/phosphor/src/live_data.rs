@@ -118,7 +118,7 @@ pub fn read_offset(body: &[u8]) -> Result<i32, String> {
 
 /// A news feed's headlines (RSS `item` or Atom `entry` titles), newest first as the feed lists them.
 pub fn read_headlines(xml: &str) -> Result<Vec<String>, String> {
-    let doc = roxmltree::Document::parse(xml).map_err(|_| "that address isn't a news feed (RSS or Atom)".to_string())?;
+    let doc = crate::deep::parse_xml(xml).map_err(|_| "that address isn't a news feed (RSS or Atom)".to_string())?;
     let titles: Vec<String> = doc
         .descendants()
         .filter(|n| matches!(n.tag_name().name(), "item" | "entry"))

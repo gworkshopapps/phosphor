@@ -52,6 +52,9 @@ pub fn render_svg_sized(data: &[u8], longest: f32) -> Result<image::RgbaImage, S
     use resvg::{tiny_skia, usvg};
     let mut opt = usvg::Options::default();
     opt.fontdb_mut().load_system_fonts();
+    if !crate::deep::xml(&String::from_utf8_lossy(data)) {
+        return Err("its parts are nested too deeply".into());
+    }
     let tree = usvg::Tree::from_data(data, &opt).map_err(|e| e.to_string())?;
     let size = tree.size();
     let scale = longest.max(1.0) / size.width().max(size.height()).max(1.0);

@@ -15,6 +15,9 @@ use super::video::VideoPlayer;
 /// Movies kept ready at most (each holds a decoder and a few frames).
 pub const CAP: usize = 6;
 
+/// A movie that wouldn't open is tried again after this long (its drive may be back).
+const RETRY: std::time::Duration = std::time::Duration::from_secs(10);
+
 enum Opened {
     Warm(String, Result<VideoPlayer, String>),
     Layer(u64, SourceSpec, Result<VideoPlayer, String>),
@@ -29,6 +32,8 @@ pub struct Preloader {
     warm: Vec<Warm>,
     /// Paths opening for the warm set.
     opening: HashSet<String>,
+    /// Movies that wouldn't open, and when.
+    failed: std::collections::HashMap<String, std::time::Instant>,
     tx: mpsc::Sender<Opened>,
     rx: mpsc::Receiver<Opened>,
     /// Layer movies that came back (layer, source, player or error), for `MediaManager` to put in place.
@@ -38,7 +43,7 @@ pub struct Preloader {
 impl Default for Preloader {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
-        Preloader { warm: Vec::new(), opening: HashSet::new(), tx, rx, ready: Vec::new() }
+        Preloader { warm: Vec::new(), opening: HashSet::new(), failed: Default::default(), tx, rx, ready: Vec::new() }
     }
 }
 
@@ -59,7 +64,11 @@ impl Preloader {
     pub fn want(&mut self, paths: &[String]) {
         let wanted: Vec<&String> = paths.iter().take(CAP).collect();
         self.warm.retain(|w| wanted.contains(&&w.path));
+        self.failed.retain(|_, at| at.elapsed() < RETRY);
         for p in wanted {
+            if self.failed.contains_key(p) {
+                continue;
+            }
             if !self.opening.contains(p) && !self.warm.iter().any(|w| &w.path == p) {
                 self.opening.insert(p.clone());
                 self.spawn(p.clone(), Opened::Warm);
@@ -90,9 +99,16 @@ impl Preloader {
                 Opened::Warm(path, result) => {
                     self.opening.remove(&path);
                     // Paused on its first frame until it's triggered; a file that won't open just isn't kept.
-                    if let Ok(mut player) = result {
-                        player.set_playing(false);
-                        self.warm.push(Warm { path, player });
+                    match result {
+                        Ok(mut player) => {
+                            player.set_playing(false);
+                            self.warm.push(Warm { path, player });
+                        }
+                        // (Tried again in a while: asked for every frame, a missing file was opened 60 times a second
+                        // and filled the session log.)
+                        Err(_) => {
+                            self.failed.insert(path, std::time::Instant::now());
+                        }
                     }
                 }
                 Opened::Layer(layer, source, result) => self.ready.push((layer, source, result)),
@@ -146,6 +162,22 @@ pub fn candidates(comp: &Composition, page: usize, per_page: usize) -> Vec<Strin
     }
     out.truncate(CAP);
     out
+}
+
+#[cfg(test)]
+#[test]
+fn a_movie_that_wont_open_isnt_asked_for_every_frame() {
+    let mut p = Preloader::default();
+    let missing = vec!["/nowhere/missing-movie.mov".to_string()];
+    let mut tries = 0;
+    for _ in 0..60 {
+        let was = p.opening.len();
+        p.want(&missing);
+        tries += p.opening.len().saturating_sub(was);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let _ = p.opened();
+    }
+    assert_eq!(tries, 1);
 }
 
 #[cfg(test)]

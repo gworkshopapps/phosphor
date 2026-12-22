@@ -34,3 +34,7 @@ case "$VER" in
 esac
 echo
 echo "After that, Phosphor updates itself (Help › Check for Updates…)."
+# For the app, not shown on the page: a Phosphor older than this has a fault that can lose work, hurt or let somebody in.
+# Every release repeats it; raise it only for a release that fixes such a fault.
+echo
+echo "<!-- urgent-since: 0.5.78 -->"

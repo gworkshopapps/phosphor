@@ -272,9 +272,11 @@ fn params_for(shader: &phosphor_isf::IsfShader) -> Vec<Param> {
             K::Event => put(&mut slots, o, name, 0.0, 1.0, 0.0, &["Off", "Fire"]),
             K::Long { values, labels, default } => {
                 let lo = values.iter().copied().min().unwrap_or(0);
-                let hi = values.iter().copied().max().unwrap_or(1).max(lo + 1);
+                let hi = values.iter().copied().max().unwrap_or(1).max(lo.saturating_add(1));
                 // A menu: one name per whole number from the lowest value (gaps keep their number).
-                let names: Vec<&'static str> = (lo..=hi)
+                // (Not for a range no menu has: a file asking for four billion names took all the memory, at every start.)
+                let labels: &[String] = if (hi as i64) - (lo as i64) < 1024 { labels } else { &[] };
+                let names: Vec<&'static str> = (lo..=if labels.is_empty() { lo } else { hi })
                     .map(|v| values.iter().position(|x| *x == v).and_then(|k| labels.get(k)).map_or_else(|| intern(v.to_string()), |l| intern(l.clone())))
                     .collect();
                 let names: &'static [&'static str] = if labels.is_empty() { &[] } else { Box::leak(names.into_boxed_slice()) };

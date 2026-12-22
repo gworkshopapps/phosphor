@@ -33,6 +33,30 @@ pub struct Snapshot {
     /// (layer, seconds) for each playing video, so it resumes where it was.
     #[serde(default)]
     pub video_positions: Vec<(u64, f64)>,
+    /// What the project in here belongs to (None: written by 0.5.77 or older, which left it to the settings). Those are
+    /// written every few minutes, this every two seconds: after a crash the show just opened came back under the name
+    /// of the one before it, and Save wrote it over that one's file.
+    pub of: Option<ProjectOf>,
+}
+
+/// The file and account copy a project was opened from or saved to, and whether it has changes not saved there.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectOf {
+    pub path: Option<String>,
+    /// The account's id and name of it.
+    pub cloud: Option<(String, String)>,
+    pub edited: bool,
+}
+
+/// A snapshot from its text. The project goes through `Composition::from_json`, like one from a file (older ones are
+/// brought up to date, lost numbers put right).
+fn read_snapshot(text: &str) -> Option<Snapshot> {
+    let mut tree: serde_json::Value = serde_json::from_str(text).ok()?;
+    let comp = tree.get_mut("comp").map(serde_json::Value::take).filter(|c| !c.is_null());
+    let mut snap: Snapshot = serde_json::from_value(tree).ok()?;
+    snap.comp = comp.and_then(|c| phosphor_engine::Composition::from_json(&c.to_string()).ok()).map(std::sync::Arc::new);
+    Some(snap)
 }
 
 fn dir() -> Option<PathBuf> {
@@ -325,8 +349,7 @@ pub fn begin_session() -> Option<Snapshot> {
     if !unclean {
         return None;
     }
-    let json = std::fs::read_to_string(snapshot_path()?).ok()?;
-    serde_json::from_str(&json).ok()
+    read_snapshot(&std::fs::read_to_string(snapshot_path()?).ok()?)
 }
 
 /// The project in the snapshot the last run left (whatever way it ended): the app's settings leave it out while the
@@ -348,7 +371,7 @@ fn project_in(snapshot: &str) -> Option<phosphor_engine::Composition> {
 
 /// The snapshot left by the last run, whatever way it ended (a normal quit writes one too): to reopen as it was.
 pub fn last_snapshot() -> Option<Snapshot> {
-    serde_json::from_str(&std::fs::read_to_string(snapshot_path()?).ok()?).ok()
+    read_snapshot(&std::fs::read_to_string(snapshot_path()?).ok()?)
 }
 
 /// A normal quit: the watchdog won't relaunch and the next start won't restore.
@@ -974,6 +997,23 @@ fn relaunch() {
 mod tests {
     use super::stale_locks;
     use super::{ended_line, logged_since};
+
+    /// The project brought back after a crash knows its own file, account copy and that it wasn't saved.
+    #[test]
+    fn a_snapshot_says_which_file_its_project_is() {
+        use super::{ProjectOf, Snapshot, read_snapshot};
+        let comp = phosphor_engine::Composition { width: 640, ..Default::default() };
+        let of = ProjectOf { path: Some("/shows/B.phosphor".into()), cloud: Some(("7".into(), "B".into())), edited: true };
+        let text = serde_json::to_string(&Snapshot { comp: Some(std::sync::Arc::new(comp)), of: Some(of.clone()), session: true, ..Default::default() }).unwrap();
+        let back = read_snapshot(&text).unwrap();
+        assert_eq!((back.of, back.comp.unwrap().width, back.session), (Some(of), 640, true));
+        // One from 0.5.77 or older says nothing about it.
+        assert!(read_snapshot(r#"{"comp":null,"session":true}"#).unwrap().of.is_none());
+        // A number that was lost in the project doesn't lose the show.
+        let hurt = text.replacen("\"width\":640", "\"width\":640,\"master_fade\":null", 1);
+        assert!(read_snapshot(&hurt).unwrap().comp.is_some());
+        assert!(read_snapshot("").is_none());
+    }
 
     #[test]
     fn an_end_with_nothing_logged_gets_a_line_of_its_own() {

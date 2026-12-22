@@ -4,6 +4,21 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.78 (2026-12-22)
+- Security fixes. Please update soon.
+- After a crash, Phosphor brings your project back under its own file name. It could come back under the project you had
+  open before, and Save then wrote over that one.
+- Two Points effects on one layer, or a Hap movie wider than 8192 pixels, no longer freeze every output.
+- A slice pulled into a triangle no longer makes a project that can't be opened again. Projects saved that way open now.
+- "Relaunch now" with unsaved changes or an output open: Phosphor asks first, and the new version opens once the old one
+  has closed.
+- You stay signed in when the account server has trouble for a moment. Phosphor asks again a minute later.
+- Changed: loading a saved look keeps your project's file safe. Save asks where to put the new one, and no longer writes
+  the look over your project.
+- Changed: when you remove the password of a Session that's open to the internet, it closes to the internet by itself.
+- Opening a file by double-click after a crash asks before it replaces the project that was brought back.
+- Dragging a slice's input for a long time no longer fills the memory, and Motion Flow works in deep color.
+
 ## 0.5.77 (2026-12-21)
 - Windows, Intel HD and UHD graphics: Phosphor no longer switches to Intel's Vulkan driver after a graphics card reset.
   That driver could crash Phosphor again and again; it now goes to OpenGL instead.

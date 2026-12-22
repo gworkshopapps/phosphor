@@ -353,6 +353,9 @@ impl Engine {
         if !res.rutt.is_empty() {
             res.rutt.retain(|id, _| in_chain(*id));
         }
+        if !res.pts.is_empty() {
+            res.pts.retain(|id, _| in_chain(*id));
+        }
         if !res.multipass.is_empty() {
             res.multipass.retain(|key, _| *key == GENERATOR_KEY || *key == GENERATOR_OUT_KEY || in_chain(*key));
         }
@@ -511,10 +514,11 @@ impl Engine {
                             }
                         }
                         let res = self.layers.entry(res_id).or_default();
-                        Target::ensure_format(&mut res.pts, &self.gpu.device, "points", canvas.0, canvas.1, self.mix_format);
+                        let slot = res.pts.entry(fx_id).or_default();
+                        Target::ensure_format(slot, &self.gpu.device, "points", canvas.0, canvas.1, self.mix_format);
                         u.resolution = [canvas.0.max(1) as f32, canvas.1.max(1) as f32];
                         out = canvas;
-                        res.pts.as_ref().unwrap().view.clone()
+                        slot.as_ref().unwrap().view.clone()
                     } else if entry == "fs_rutt" || entry == "fs_rutt_points" {
                         let scale = params.get(6).copied().unwrap_or(2.0).max(1.0);
                         let (rw, rh) = ((w as f32 / scale) as u32, (h as f32 / scale) as u32);
@@ -542,7 +546,9 @@ impl Engine {
                         let res = self.layers.entry(res_id).or_default();
                         let slots = res.history.entry(fx_id).or_default();
                         for slot in slots.iter_mut() {
-                            Target::ensure(slot, &self.gpu.device, "history", w, h);
+                            // (The chain's own format, as `fx_flow_keep` makes them: 8-bit here and 16-bit there, with
+                            // deep color, made both again twice a frame and there was never a previous picture.)
+                            Target::ensure_format(slot, &self.gpu.device, "history", w, h, format);
                         }
                         tex1 = Some(slots[1 - parity].as_ref().unwrap().view.clone());
                         let i = (0..3).find(|i| Some(*i) != input_idx && Some(*i) != dry_idx).unwrap_or(0);
