@@ -67,11 +67,21 @@ sleep 4
 held=0
 for _ in 1 2 3 4; do
     press 'keystroke "o" using command down' && held=1
-    sleep 4
+    # (4 seconds to answer, as always; how long it took goes in the log.)
+    t=0
+    while [ "$t" -lt 20 ] && [ "$(opens)" -lt 2 ]; do sleep 0.2; t=$((t + 1)); done
+    [ "$(opens)" -ge 2 ] && echo "FREEZE_TIMES Cmd+O answered within about $((t * 2)) tenths of a second (load $(sysctl -n vm.loadavg))"
     [ "$held" = "1" ] && break
     [ "$(opens)" -ge 2 ] && break
 done
 if [ "$(opens)" -lt 2 ]; then
+    # A slow answer or none at all? Still a failure either way, but the log says which.
+    if [ "$held" = "1" ]; then
+        t=4
+        while [ "$t" -lt 24 ] && [ "$(opens)" -lt 2 ]; do sleep 1; t=$((t + 1)); done
+        if [ "$(opens)" -ge 2 ]; then echo "FREEZE_TIMES Cmd+O answered late, after about $t s"; else echo "FREEZE_TIMES no answer to Cmd+O in $t s"; fi
+        echo "FREEZE_TIMES load $(sysctl -n vm.loadavg)"
+    fi
     [ "$held" = "1" ] && fail "no answer to Cmd+O after the file window closed (frozen: draws, takes no keys)"
     echo "FREEZE_CHECK not run: another app kept taking the front (the Mac is in use)"; finish; exit 2
 fi
