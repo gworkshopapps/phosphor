@@ -33,9 +33,11 @@ Run the installer (`Phosphor-…-Windows-setup.exe`), or unzip `Phosphor-windows
 Windows may warn the first time because the app isn't code-signed: **More info**, **Run anyway**. Spout, NDI and Export
 Show work there too.
 
-### Linux on ARM (preview)
+### Linux (preview)
 
-`Phosphor-linux-arm64.tar.gz`, for the Raspberry Pi 5 and other 64-bit ARM boards: unpack it and run `Phosphor.sh`.
+Intel and AMD: install `Phosphor-linux-x86_64.deb` (Ubuntu, Debian and similar), or unpack
+`Phosphor-linux-x86_64.tar.gz` and run `Phosphor.sh`. The Raspberry Pi 5 and other 64-bit ARM boards: the same with
+`Phosphor-linux-arm64`.
 Often used as a player that follows a Phosphor on another computer; its README lists what isn't there on Linux.
 
 What changed in each version: [CHANGELOG.md](CHANGELOG.md).

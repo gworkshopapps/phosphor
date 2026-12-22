@@ -4,6 +4,20 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.80 (2026-12-22)
+- New: Phosphor for Linux on Intel and AMD, as a preview, for Ubuntu, Debian and others. Not there yet on Linux:
+  capturing a screen or window, NDI, video tracking and Remove Background. Syphon is only on the Mac.
+- Cameras, capture cards and streams that drop out come back by themselves.
+- Windows: a movie whose drive disconnects for a moment waits, then plays on where it was.
+- One damaged frame in a Hap movie no longer sends the movie back to its start.
+- If a show makes Phosphor close again and again, Phosphor keeps a copy of it, opens without it and asks what to do.
+- Windows: an output keeps filling its screen when a projector changes its resolution.
+- A MIDI controller whose cable slips out for a moment works again.
+- After graphics driver trouble, Phosphor goes back to the usual driver once it is updated. A graphics card you picked
+  by hand stays.
+- Linux: Phosphor no longer hangs at the start on a Wayland desktop, and outputs keep running when the control window is
+  covered.
+
 ## 0.5.79 (2026-12-22)
 - With MAP mode on, the buttons in questions like "Save changes before quitting?" work again. A click linked them to a
   knob or key instead of pressing them.
