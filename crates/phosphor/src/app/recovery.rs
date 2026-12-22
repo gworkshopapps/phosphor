@@ -165,11 +165,8 @@ impl PhosphorApp {
         if crate::recovery::recent_device_losses(600) > 0
             && let Some(rs) = &self.state.render_state
         {
-            let now = rs.adapter.get_info();
-            let cards: Vec<(String, eframe::wgpu::Backend)> = rs.available_adapters.iter().map(|a| { let i = a.get_info(); (i.name, i.backend) }).collect();
-            if let Some(next) = crate::gpu_pick::next_way_in((&now.name, now.backend), &cards, crate::gpu_pick::wanted().as_deref()) {
+            if let Some(next) = crate::gpu_pick::lost_again(&rs.adapter.get_info(), &rs.available_adapters) {
                 log::error!("the graphics card was lost twice in 10 minutes: starting next time through {next}");
-                let _ = crate::gpu_pick::set(Some(&next));
             }
         }
         crate::recovery::note_restart(why);
