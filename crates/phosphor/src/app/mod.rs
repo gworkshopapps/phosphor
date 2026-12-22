@@ -1296,6 +1296,24 @@ impl State {
         self.output.lock().unwrap().values().any(|o| o.open)
     }
 
+    /// The show leaves this computer some other way than an output window: streaming, recording, lights or lasers, or
+    /// another app taking its picture (Spout can't say whether one does).
+    pub fn on_air(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.comp.dmx.enabled || self.comp.lasers.armed || self.recorders.iter().any(|r| r.running()) {
+            return true;
+        }
+        #[cfg(any(target_os = "macos", windows))]
+        if self.comp.ndi.enabled && self.ndi.connections() > 0 {
+            return true;
+        }
+        #[cfg(target_os = "macos")]
+        if self.comp.share_out() && self.core.lock().syphon.clients() > 0 {
+            return true;
+        }
+        self.stream.running()
+    }
+
     pub fn output_window_open(&self, id: u64) -> bool {
         self.output.lock().unwrap().get(&id).is_some_and(|o| o.open)
     }

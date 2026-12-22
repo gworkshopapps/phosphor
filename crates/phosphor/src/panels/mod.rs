@@ -73,7 +73,7 @@ mod collections;
 mod comps;
 mod media;
 mod media_browser;
-mod media_sources;
+pub(crate) mod media_sources;
 pub(crate) use media_sources::MediaSource;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use stack::layers_from_folder;

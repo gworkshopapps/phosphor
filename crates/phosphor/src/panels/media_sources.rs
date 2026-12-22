@@ -310,8 +310,9 @@ fn problem_key() -> egui::Id {
     egui::Id::new("follow_problem_window")
 }
 
-/// Following stopped on something to fix (sign-in, Full Disk Access): a window in the middle until OK.
-fn follow_problem_window(ctx: &egui::Context) {
+/// Following stopped on something to fix (sign-in, Full Disk Access): a window in the middle until OK (drawn by the app
+/// each frame, so it stays when you look at another source meanwhile).
+pub(crate) fn follow_problem_window(ctx: &egui::Context) {
     let Some((title, text, blocked)) = ctx.data(|d| d.get_temp::<(String, String, bool)>(problem_key())) else { return };
     let mut close = false;
     crate::ui::dialog(ctx, crate::ui::label(icon::WARNING, title.as_str())).id(problem_key()).resizable(false).default_width(420.0).show(ctx, |ui| {
@@ -336,6 +337,12 @@ fn follow_problem_window(ctx: &egui::Context) {
     if close {
         ctx.data_mut(|d| d.remove_temp::<(String, String, bool)>(problem_key()));
     }
+}
+
+/// Bench picture: that window (with the Media panel open).
+pub(crate) fn bench_follow_problem(ctx: &egui::Context) {
+    let text = "Phosphor needs Full Disk Access to read your sign-in from Safari.";
+    ctx.data_mut(|d| d.insert_temp(problem_key(), ("Following stopped".to_string(), text.to_string(), true)));
 }
 
 /// What a source-list row asked for.
@@ -776,7 +783,6 @@ pub(crate) fn account_header(ui: &mut egui::Ui, view: &mut MediaView, account_di
             // (Progress, "looking…" / "3 new", shows on the account's row in the list on the left: words coming and going
             // here pushed the clips around.)
         }
-        follow_problem_window(ui.ctx());
     });
     refresh
 }

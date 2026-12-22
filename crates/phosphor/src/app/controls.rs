@@ -158,7 +158,7 @@ impl PhosphorApp {
                     crate::ui::toolbar(ui, |ui| {
                         ui.label(egui::RichText::new(format!("{} MAP MODE", icon::PLUG)).strong().color(theme::accent()));
                         ui.label("Click any highlighted control, then move a knob, send OSC, or press a key.");
-                        if crate::ui::small_command(ui, "Done (Esc)").clicked() {
+                        if crate::ui::without_map_mode(ctx, || crate::ui::small_command(ui, "Done (Esc)")).clicked() {
                             self.state.map_mode = false;
                         }
                     });
@@ -173,7 +173,7 @@ impl PhosphorApp {
                 crate::ui::toolbar(ui, |ui| {
                     ui.label(egui::RichText::new(format!("{} Learning: {name}", icon::BROADCAST)).color(crate::theme::MAPPED));
                     crate::ui::hint(ui, "move a knob, send OSC, or press a key");
-                    if crate::ui::small_command(ui, "Cancel (Esc)").clicked() {
+                    if crate::ui::without_map_mode(ctx, || crate::ui::small_command(ui, "Cancel (Esc)")).clicked() {
                         self.state.control.learning = None;
                     }
                 });

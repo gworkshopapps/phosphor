@@ -38,6 +38,8 @@ impl PhosphorApp {
         self.state.thumbs.poll(&ctx);
         self.account_events(&ctx);
         self.state.updater.in_show = self.state.output.lock().is_ok_and(|m| m.values().any(|o| o.open));
+        // (Asked only while its window is owed; until it has been asked, the window stays shut.)
+        self.state.updater.on_air = !self.state.updater.window_owed() || self.state.on_air();
         self.state.updater.tick(&ctx, now);
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(engine) = self.state.core.lock().engine.as_mut() {
@@ -93,6 +95,8 @@ impl PhosphorApp {
         }
         #[cfg(not(target_arch = "wasm32"))]
         crate::panels::link_window(&ctx, &mut self.state);
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::panels::media_sources::follow_problem_window(&ctx);
         #[cfg(not(target_arch = "wasm32"))]
         crate::panels::packs_window(&ctx, &mut self.state);
         crate::panels::modulator_windows(&ctx, &mut self.state);

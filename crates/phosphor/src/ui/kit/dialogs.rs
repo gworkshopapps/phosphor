@@ -170,6 +170,12 @@ pub(crate) struct Answers<'a> {
     pub note: Option<&'a str>,
 }
 
+/// Tests: where a button of the row was drawn.
+#[cfg(test)]
+fn answer_place(kind: Answer) -> egui::Id {
+    egui::Id::new(("answer_place", kind as u8))
+}
+
 /// One button of the row.
 fn answer_button(ui: &mut egui::Ui, kind: Answer, text: &str, width: f32, enabled: bool) -> egui::Response {
     let rest = ui.visuals().widgets.inactive;
@@ -178,9 +184,10 @@ fn answer_button(ui: &mut egui::Ui, kind: Answer, text: &str, width: f32, enable
         Answer::Danger => (crate::theme::danger_fill(0.16), crate::theme::danger_fill(0.32), crate::theme::DANGER),
         _ => (rest.weak_bg_fill, ui.visuals().widgets.hovered.weak_bg_fill, rest.fg_stroke.color),
     };
-    let mut r = ui
+    let r = ui
         .add_enabled_ui(enabled, |ui| {
             // (Its own fill and no outline in every state; egui's hover outline is the accent color, green around red.)
+            ui.spacing_mut().button_padding.x = 4.0;
             let w = &mut ui.visuals_mut().widgets;
             for (state, fill) in [(&mut w.inactive, fill), (&mut w.hovered, over), (&mut w.active, over)] {
                 state.weak_bg_fill = fill;
@@ -195,7 +202,9 @@ fn answer_button(ui: &mut egui::Ui, kind: Answer, text: &str, width: f32, enable
             ui.add_sized(egui::vec2(width, ANSWER_H), egui::Button::new(words).corner_radius(6.0).wrap_mode(egui::TextWrapMode::Truncate))
         })
         .inner;
-    crate::ui::press::mappable(ui, &mut r, text);
+    // (Not mappable: these answer a question. In Map mode they're pressed, not linked.)
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(answer_place(kind), r.rect));
     if enabled && (r.has_focus() || (kind == Answer::Main && r.hovered())) {
         ui.painter().rect_stroke(r.rect, 6.0, Stroke::new(1.5, Color32::WHITE.gamma_multiply(0.7)), StrokeKind::Inside);
     }
@@ -206,11 +215,15 @@ fn answer_button(ui: &mut egui::Ui, kind: Answer, text: &str, width: f32, enable
 /// small window): one under the other, the main one first and what loses work last, by itself.
 pub(crate) fn answers(ui: &mut egui::Ui, a: &Answers) -> Option<Answer> {
     let font = egui::TextStyle::Button.resolve(ui.style());
-    let width = |ui: &egui::Ui, text: &str| {
-        let words = ui.painter().layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE).size().x;
-        // (+4: the main button's bold words are a little wider.)
-        (words + 28.0 + 4.0).max(ANSWER_MIN_W).ceil()
-    };
+    // (+4: the main button's bold words are a little wider.)
+    let wide = |ui: &egui::Ui, text: &str, air: f32| (ui.painter().layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE).size().x + air + 4.0).max(ANSWER_MIN_W).ceil();
+    // Long words (Japanese, German…): the buttons give up some of the air beside their words before they go one under
+    // the other.
+    let texts = [a.danger, a.other, a.cancel, a.main];
+    let count = texts.iter().flatten().count() as f32;
+    let row = texts.iter().flatten().map(|t| wide(ui, t, 28.0)).sum::<f32>() + ANSWER_GAP * (count - 1.0).max(0.0) + if a.danger.is_some() { DANGER_GAP } else { 0.0 } + if a.note.is_some() { 32.0 } else { 0.0 };
+    let air = if row > ui.available_width() { 12.0 } else { 28.0 };
+    let width = |ui: &egui::Ui, text: &str| wide(ui, text, air);
     let icon_note = a.note.filter(|_| crate::ui::widgets::help_icons());
     if let Some(text) = a.note.filter(|_| icon_note.is_none()) {
         crate::ui::help(ui, text);
@@ -288,7 +301,8 @@ pub(crate) fn question(ctx: &egui::Context, id: &str, title: &str, a: &Answers, 
     let pad = QUESTION_PAD as f32 * 2.0;
     let width = (screen.width() - pad - 24.0).clamp(160.0, 460.0);
     let frame = egui::Frame::window(&ctx.global_style()).inner_margin(QUESTION_PAD);
-    let modal = egui::Modal::new(egui::Id::new(id)).frame(frame).show(ctx, |ui| {
+    let ask = egui::Modal::new(egui::Id::new(id)).frame(frame);
+    let modal = crate::ui::without_map_mode(ctx, || ask.show(ctx, |ui| {
         ui.set_width(width);
         let mut answer = None;
         let closable = a.cancel.is_some();
@@ -312,7 +326,7 @@ pub(crate) fn question(ctx: &egui::Context, id: &str, title: &str, a: &Answers, 
             body(ui);
         });
         answers(ui, a).or(answer)
-    });
+    }));
     // (Enter alone: a shortcut pressed again, Cmd+Return, isn't a yes. With a button picked by Tab, Enter presses that.)
     let enter = a.main.is_some() && !a.main_off && ctx.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.command);
     match modal.inner {
@@ -362,5 +376,45 @@ mod tests {
         assert_eq!(after(&remove, egui::Key::Escape), Some(Answer::Cancel));
         let must = Answers { main: Some("Keep"), danger: Some("Open"), ..Default::default() };
         assert_eq!(after(&must, egui::Key::Escape), None);
+    }
+
+    /// Clicks the button whose words sit at `find` in the question, with Map mode on.
+    fn clicked_in_map_mode(a: &Answers, find: Answer) -> Option<Answer> {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0));
+        let mut got = None;
+        let mut at = egui::Pos2::ZERO;
+        for frame in 0..8 {
+            let mut input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            if frame >= 4 {
+                input.events.push(egui::Event::PointerMoved(at));
+            }
+            if frame == 5 || frame == 6 {
+                input.events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: frame == 5, modifiers: Default::default() });
+            }
+            let mut out = ctx.run_ui(input, |ui| {
+                let ctx = ui.ctx().clone();
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new(crate::ui::learn::MAP_MODE), true));
+                got = got.or(question(&ctx, "test_map", "Save changes before quitting?", a, |ui| {
+                    ui.label("This project has never been saved.");
+                }));
+                assert!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(crate::ui::learn::MAP_MODE))).unwrap(), "Map mode is still on afterwards");
+            });
+            out.textures_delta.clear();
+            if frame == 3 {
+                at = ctx.data(|d| d.get_temp::<egui::Rect>(answer_place(find))).expect("drawn").center();
+            }
+        }
+        got
+    }
+
+    /// Report #450: with Map mode on, a click on "Save…", "Quit without saving" or Cancel linked the button instead of
+    /// pressing it, and Phosphor couldn't be left.
+    #[test]
+    fn every_button_works_in_map_mode() {
+        let save = Answers { main: Some("Save…"), danger: Some("Quit without saving"), other: Some("Another"), cancel: Some("Cancel"), ..Default::default() };
+        for k in [Answer::Main, Answer::Danger, Answer::Other, Answer::Cancel] {
+            assert_eq!(clicked_in_map_mode(&save, k), Some(k));
+        }
     }
 }

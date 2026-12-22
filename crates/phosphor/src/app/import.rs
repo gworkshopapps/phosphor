@@ -331,7 +331,6 @@ impl PhosphorApp {
             if fixtures > 0 {
                 left.push(if fixtures == 1 { "1 LED fixture".to_string() } else { format!("{fixtures} LED fixtures") });
             }
-            crate::ui::help(ui, "Slices keep their corners, shapes, groups and the part of the picture they show. MadMapper's own generators are drawn by the nearest built-in one; its effects don't come across.");
             if !left.is_empty() {
                 crate::ui::hint(ui, format!("Not brought in: {}.", left.join(", ")));
             }
@@ -340,7 +339,7 @@ impl PhosphorApp {
                 crate::ui::hint(ui, "Looking at the pictures (their sizes, whether they're on this computer)…");
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
             }
-            let words = crate::ui::Answers { main: Some("Open as a new project"), other: Some("Add to this project"), other_tip: Some("Adds the outputs (with their slices) and the layers to the project that's open"), cancel: Some("Cancel"), main_off: found.is_none(), tip: Some("A new project: the outputs, their slices and a layer for each picture"), ..Default::default() };
+            let words = crate::ui::Answers { main: Some("Open as a new project"), other: Some("Add to this project"), other_tip: Some("Adds the outputs (with their slices) and the layers to the project that's open"), cancel: Some("Cancel"), main_off: found.is_none(), note: Some("Slices keep their corners, shapes, groups and the part of the picture they show. MadMapper's own generators are drawn by the nearest built-in one; its effects don't come across."), tip: Some("A new project: the outputs, their slices and a layer for each picture"), ..Default::default() };
             let answer = crate::ui::answers(ui, &words);
             new = answer == Some(crate::ui::Answer::Main);
             add = answer == Some(crate::ui::Answer::Other) && found.is_some();

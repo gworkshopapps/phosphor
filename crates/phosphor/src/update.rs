@@ -81,6 +81,8 @@ pub struct Release {
     pub zip: Option<String>,
     /// Its size in bytes, when GitHub says (for "12 of 40 MB" while it downloads).
     pub size: Option<u64>,
+    /// This copy has a fault that can lose work, hurt or let somebody in, and this release fixes it (`is_urgent`).
+    pub urgent: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -118,8 +120,15 @@ pub struct Updater {
     /// A show is on (an output window is open): nothing installs by itself and no window pops up over the controls
     /// until it's over (review 2026-11-15: an update could arrive a minute into a set). Set each frame by the app.
     pub in_show: bool,
+    /// Something else carries the show out of here (a stream, a recording, Syphon / Spout / NDI being watched): the
+    /// window doesn't open by itself then either. Set each frame by the app.
+    pub on_air: bool,
+    /// The update found is urgent (`Release::urgent`; kept past `Status::Ready`, which has no release).
+    urgent: bool,
     /// The update window is owed once the show is over.
     window_later: bool,
+    /// It has opened by itself once since Phosphor started: never again until the next start.
+    popped: bool,
     /// The first check after opening hasn't answered yet / it found the update now waiting to install. That one
     /// installs even with outputs open: outputs that come back by themselves when Phosphor opens (after a crash, or
     /// the way it was left) would otherwise hold every update off for good (report 2026-11-22: an Intel Mac stuck on
@@ -132,7 +141,7 @@ pub struct Updater {
 
 impl Default for Updater {
     fn default() -> Self {
-        Self { status: Status::Idle, window: false, detached: false, skipped: String::new(), next_check: 2.0, check_rx: None, install_rx: None, progress: Default::default(), test: false, auto: true, in_show: false, window_later: false, first_check: true, at_launch: false, show: Default::default() }
+        Self { status: Status::Idle, window: false, detached: false, skipped: String::new(), next_check: 2.0, check_rx: None, install_rx: None, progress: Default::default(), test: false, auto: true, in_show: false, on_air: false, urgent: false, window_later: false, popped: false, first_check: true, at_launch: false, show: Default::default() }
     }
 }
 
@@ -174,6 +183,18 @@ fn words_only(notes: &str) -> String {
     out + rest
 }
 
+/// Is a copy of version `mine` one the newest release's text calls faulty? Its line `<!-- urgent-since: 0.5.78 -->`
+/// (`scripts/release-notes.sh`): every version older than that number has a fault that can lose work, hurt or let
+/// somebody in. No such line, or one that isn't a plain version number: not urgent.
+fn is_urgent(notes: &str, mine: &str) -> bool {
+    let numbers = |v: &str| {
+        let parts: Vec<u32> = v.split('.').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+        <[u32; 3]>::try_from(parts).ok()
+    };
+    let since = notes.split("<!--").skip(1).find_map(|mark| mark.split_once("-->")?.0.trim().strip_prefix("urgent-since:"));
+    matches!((since.and_then(|v| numbers(v.trim())), numbers(mine)), (Some(since), Some(mine)) if mine < since)
+}
+
 fn parse_release(text: &str) -> Result<Option<Release>, String> {
     let v: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let Some(tag) = v.get("tag_name").and_then(|t| t.as_str()) else {
@@ -185,9 +206,11 @@ fn parse_release(text: &str) -> Result<Option<Release>, String> {
     });
     let zip = asset.and_then(|x| x.get("browser_download_url").and_then(|u| u.as_str()).map(str::to_string));
     let size = asset.and_then(|x| x.get("size").and_then(|s| s.as_u64()));
+    let body = v.get("body").and_then(|b| b.as_str()).unwrap_or("");
     Ok(Some(Release {
         version: tag.trim_start_matches(['v', 'V']).to_string(),
-        notes: words_only(v.get("body").and_then(|b| b.as_str()).unwrap_or("")),
+        notes: words_only(body),
+        urgent: is_urgent(body, env!("CARGO_PKG_VERSION")),
         page: v.get("html_url").and_then(|b| b.as_str()).unwrap_or(RELEASES_PAGE).to_string(),
         zip,
         size,
@@ -230,7 +253,7 @@ impl Updater {
                 ehttp::fetch(req, move |res| {
                     let fallback = match res {
                         Ok(r) if r.ok => match version_from_url(&r.url) {
-                            Some(v) => Ok(Some(Release { zip: Some(zip_url(&v)), page: r.url.clone(), notes: String::new(), version: v, size: None })),
+                            Some(v) => Ok(Some(Release { zip: Some(zip_url(&v)), page: r.url.clone(), notes: String::new(), version: v, size: None, urgent: false })),
                             None => out,
                         },
                         _ => out,
@@ -250,12 +273,22 @@ impl Updater {
         !in_show || at_launch
     }
 
-    /// Opens the update window, or after the show when one is on.
+    /// The window opens by itself only for an urgent update, once per start, and never over a show: it waits until the
+    /// outputs are closed and nothing is on the air. Any other update waits behind the top bar's button (owner,
+    /// 2026-12-22: "Popup is fine if it is urgent but also have the chip that shows it is available").
     fn pop_window(&mut self) {
-        if self.in_show {
-            self.window_later = true;
-        } else {
-            self.window = true;
+        self.window_later = self.urgent && !self.popped;
+    }
+
+    /// The window is waiting to open by itself.
+    pub fn window_owed(&self) -> bool {
+        self.window_later
+    }
+
+    /// Opens the window that's owed, when nothing is showing.
+    fn pop_when_free(&mut self) {
+        if self.window_later && !self.in_show && !self.on_air {
+            (self.window, self.window_later, self.popped) = (true, false, true);
         }
     }
 
@@ -285,9 +318,17 @@ impl Updater {
                 Err(e) => Status::Failed(e),
             };
             self.at_launch = std::mem::take(&mut self.first_check) && matches!(self.status, Status::Available(_));
+            self.urgent = matches!(&self.status, Status::Available(r) if r.urgent);
+            // (Installing by itself: the window comes once it's in place, and asks for the relaunch.)
+            if let Status::Available(r) = &self.status
+                && r.version != self.skipped
+                && !self.installs_by_itself()
+            {
+                self.pop_window();
+            }
             // In the session log, so a report says whether an update was found and what became of it.
             match &self.status {
-                Status::Available(r) => log::info!("update: {} is out{}", r.version, if self.in_show && !self.at_launch { " (waits for the outputs to close)" } else { "" }),
+                Status::Available(r) => log::info!("update: {} is out{}{}", r.version, if r.urgent { " (urgent)" } else { "" }, if self.in_show && !self.at_launch { " (waits for the outputs to close)" } else { "" }),
                 Status::Failed(e) => log::info!("update: check failed: {e}"),
                 _ => {}
             }
@@ -298,9 +339,6 @@ impl Updater {
             && (self.test || (self.installs_by_itself() && r.version != self.skipped && Self::may_install(self.in_show, self.at_launch)))
         {
             self.install();
-        }
-        if self.window_later && !self.in_show {
-            (self.window, self.window_later) = (true, false);
         }
         if let Some(rx) = &self.install_rx
             && let Ok(res) = rx.try_recv()
@@ -341,6 +379,7 @@ impl Updater {
             }
             ctx.request_repaint();
         }
+        self.pop_when_free();
     }
 
     /// The update is worth a button in the top bar (not skipped, not dismissed as up to date).
@@ -384,7 +423,7 @@ impl Updater {
     pub fn install(&mut self) {}
 }
 
-/// Where an update starting is counted (G Workshop's download numbers: "downloads N, of which updates M"; GitHub
+/// Where an update starting is counted (GWorkshop's download numbers: "downloads N, of which updates M"; GitHub
 /// can't tell an update from a new user fetching the same file).
 const UPDATE_COUNT_URL: &str = "https://gcarve.app/api/app/update-click";
 
@@ -420,6 +459,7 @@ impl Updater {
     pub fn top_bar_button(&mut self, ui: &mut egui::Ui) {
         let text = match &self.status {
             Status::Ready(_) => Some(format!("{} Relaunch to update", icon::ARROW_CLOCKWISE)),
+            Status::Downloaded(_) => Some(format!("{} Update", icon::ARROW_CIRCLE_UP)),
             _ => self.pending().map(|r| format!("{} Update {}", icon::ARROW_CIRCLE_UP, r.version)),
         };
         let text = match &self.status {
@@ -960,6 +1000,13 @@ const MANUAL_STEPS: &[&str] = if cfg!(windows) {
 };
 
 /// The Update window (Help › Check for Updates, or the top bar button).
+/// Why this one opened by itself.
+fn urgent_line(ui: &mut egui::Ui, urgent: bool) {
+    if urgent {
+        ui.colored_label(crate::theme::WARN, "Please install this one soon: your version has a serious fault that it fixes.");
+    }
+}
+
 pub fn update_window(ctx: &egui::Context, up: &mut Updater) {
     let (mut open, mut detached) = (up.window, up.detached);
     crate::ui::tool_window_placed(ctx, &format!("{} Update Phosphor", icon::ARROW_CIRCLE_UP), &mut open, &mut detached, 560.0, true, |ui| {
@@ -989,6 +1036,7 @@ pub fn update_window(ctx: &egui::Context, up: &mut Updater) {
             }
             Status::Available(r) => {
                 ui.colored_label(crate::theme::accent(), format!("Phosphor {} is out.", r.version));
+                urgent_line(ui, r.urgent);
                 if !r.notes.trim().is_empty() {
                     crate::ui::column_scroll(ui).max_height(220.0).show(ui, |ui| {
                         ui.add(egui::Label::new(egui::RichText::new(r.notes.trim()).small()).wrap());
@@ -1022,6 +1070,7 @@ pub fn update_window(ctx: &egui::Context, up: &mut Updater) {
                     crate::ui::state_badge(ui, format!("{} READY", icon::CHECK_CIRCLE), crate::theme::accent());
                     ui.label(egui::RichText::new("The new Phosphor is installed.").strong());
                 });
+                urgent_line(ui, up.urgent);
                 crate::ui::hint(ui, "Or keep playing; the new version opens next time.");
                 let words = crate::ui::Answers { main: Some("Relaunch now"), cancel: Some("Later"), tip: Some("Closes Phosphor and opens the new version (the show stops for a few seconds)"), ..Default::default() };
                 match crate::ui::answers(ui, &words) {
@@ -1044,6 +1093,7 @@ pub fn update_window(ctx: &egui::Context, up: &mut Updater) {
             }
             Status::InstallFailed(r, e) => {
                 ui.colored_label(crate::theme::accent(), format!("Phosphor {} is out, but it couldn't install itself here.", r.version));
+                urgent_line(ui, r.urgent);
                 crate::ui::hint(ui, e);
                 ui.add_space(4.0);
                 ui.label("Download it and install it by hand, it takes a minute:");
@@ -1368,6 +1418,40 @@ mod tests {
         assert_eq!(version_from_url("https://github.com/gworkshopapps/phosphor/releases/tag/v0.2.42").as_deref(), Some("0.2.42"));
         assert_eq!(version_from_url("https://github.com/gworkshopapps/phosphor/releases"), None);
         assert_eq!(zip_url("0.2.42"), format!("https://github.com/gworkshopapps/phosphor/releases/download/v0.2.42/{ASSET_NAME}"));
+    }
+
+    #[test]
+    fn urgent_only_for_versions_older_than_the_line_says() {
+        let notes = |line: &str| format!("## What's new\n- a thing\n\n{line}\n");
+        let line = notes("<!-- urgent-since: 0.5.78 -->");
+        assert!(super::is_urgent(&line, "0.5.77") && super::is_urgent(&line, "0.4.99"));
+        assert!(!super::is_urgent(&line, "0.5.78") && !super::is_urgent(&line, "0.5.100") && !super::is_urgent(&line, "0.6.0"));
+        for broken in ["", "urgent-since: 9.9.9", "<!-- urgent-since: -->", "<!-- urgent-since: soon -->", "<!-- urgent-since: 9.9 -->", "<!-- urgent-since: 9.9.9", "<!-- something else -->"] {
+            assert!(!super::is_urgent(&notes(broken), "0.5.77"), "{broken}");
+        }
+        assert!(super::is_urgent(&notes("<!-- other --><!--urgent-since:0.5.78-->"), "0.5.77"));
+    }
+
+    #[test]
+    fn the_window_opens_by_itself_once_and_never_over_a_show() {
+        let mut up = Updater::default();
+        up.pop_window();
+        up.pop_when_free();
+        assert!(!up.window, "an update that isn't urgent only has its button");
+        (up.urgent, up.in_show) = (true, true);
+        up.pop_window();
+        up.pop_when_free();
+        assert!(!up.window, "an output is open");
+        (up.in_show, up.on_air) = (false, true);
+        up.pop_when_free();
+        assert!(!up.window, "a stream or a recording is running");
+        up.on_air = false;
+        up.pop_when_free();
+        assert!(up.window);
+        up.window = false;
+        up.pop_window();
+        up.pop_when_free();
+        assert!(!up.window, "once per start");
     }
 
     #[test]

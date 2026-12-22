@@ -311,6 +311,20 @@ fn mapped_look(ui: &egui::Ui, resp: &egui::Response, target: &ControlTarget, cor
 
 pub const MAP_MODE: &str = "phosphor_map_mode";
 
+/// Draws `add` as if Map mode were off: a question's buttons and Map mode's own Done must be pressed, never linked
+/// (report #450: "Quit without saving" got linked, and Phosphor couldn't be left).
+pub(crate) fn without_map_mode<R>(ctx: &egui::Context, add: impl FnOnce() -> R) -> R {
+    let id = egui::Id::new(MAP_MODE);
+    let was = ctx.data_mut(|d| {
+        let was = d.get_temp::<bool>(id).unwrap_or(false);
+        d.insert_temp(id, false);
+        was
+    });
+    let out = add();
+    ctx.data_mut(|d| d.insert_temp(id, was));
+    out
+}
+
 pub const LEARNING: &str = "phosphor_learning";
 
 /// Map mode: a clickable layer over each mappable control. Click it, then move a knob, send OSC

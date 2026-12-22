@@ -4,7 +4,7 @@
 //! project content, no file names), as JSON `{"version", "os", "arch", "kind", "report"}` to `ENDPOINT`, which keeps it
 //! privately (nothing public). `PHOSPHOR_CRASH_URL` points it anywhere (tests).
 //!
-//! Each report also leaves one line on the G Workshop account server (`POST /api/error`: "Phosphor: crash: panicked at
+//! Each report also leaves one line on the GWorkshop account server (`POST /api/error`: "Phosphor: crash: panicked at
 //! …", the version, and the account when signed in: the admin dashboard's Problems list), with file and folder names
 //! taken out (`summary_line`). Only while "Send problem reports" is on.
 

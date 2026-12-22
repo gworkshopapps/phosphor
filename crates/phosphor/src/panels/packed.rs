@@ -115,7 +115,7 @@ fn job_row(ui: &mut egui::Ui, p: &job::Progress) -> bool {
 }
 
 /// How a finished job ended: what it made (with a Finder button), or why it didn't. True = closed.
-fn job_end(ui: &mut egui::Ui, p: &job::Progress, done: &str) -> bool {
+fn job_end(ui: &mut egui::Ui, p: &job::Progress, done: &str, note: Option<&str>) -> bool {
     let canceled = p.error.as_deref() == Some(job::CANCELED);
     if let Some(out) = p.output.as_ref().filter(|_| !canceled) {
         ui.label(egui::RichText::new(format!("{} {done}: {}", icon::CHECK_CIRCLE, out.file_name().unwrap_or_default().to_string_lossy())).strong().color(accent()));
@@ -124,7 +124,7 @@ fn job_end(ui: &mut egui::Ui, p: &job::Progress, done: &str) -> bool {
         ui.colored_label(WARN, e);
     }
     let show = if cfg!(windows) { "Show in Explorer" } else { "Show in Finder" };
-    let answer = crate::ui::answers(ui, &crate::ui::Answers { main: Some("Close"), other: p.output.is_some().then_some(show), ..Default::default() });
+    let answer = crate::ui::answers(ui, &crate::ui::Answers { main: Some("Close"), other: p.output.is_some().then_some(show), note, ..Default::default() });
     if answer == Some(crate::ui::Answer::Other)
         && let Some(out) = &p.output
     {
@@ -132,6 +132,30 @@ fn job_end(ui: &mut egui::Ui, p: &job::Progress, done: &str) -> bool {
     }
     let close = canceled || answer == Some(crate::ui::Answer::Main);
     close
+}
+
+/// Bench pictures: each of these windows as it is mid-way (no job runs).
+pub(crate) fn bench_pack(st: &mut State, name: &str) {
+    let going = |step: &str| job::Progress { step: step.into(), bytes: 1_400_000_000, total: 2_300_000_000, ..Default::default() };
+    let shared = |p: job::Progress| -> Shared { std::sync::Arc::new(std::sync::Mutex::new(p)) };
+    let inbox = st.net.shows.inbox.clone();
+    let offer = || {
+        let body = serde_json::json!({ "from": "Phosphor on Stage Mac", "name": "Club Night", "bytes": 2_300_000_000u64, "port": 8777, "token": crate::net::new_token(), "locked": true });
+        let mut inbox = inbox.lock().unwrap();
+        let _ = inbox.offered("192.168.1.20", body.to_string().as_bytes(), std::time::Instant::now());
+        inbox.waiting()
+    };
+    match name {
+        "pack_saving" => st.packs.saving = Some(shared(going("Packing the media"))),
+        "pack_saved" => st.packs.saving = Some(shared(job::Progress { done: true, output: Some("/Shows/Club Night.phosphorpack".into()), ..Default::default() })),
+        "pack_failed" => st.packs.saving = Some(shared(job::Progress { done: true, error: Some("The disk is full".into()), ..Default::default() })),
+        "pack_opening" => st.packs.opening = Some(Opening { file: "/Shows/Club Night.phosphorpack".into(), into: "/Shows/Club Night".into(), size: 2_300_000_000, job: None }),
+        "pack_sending" => st.packs.sending = Some(("Stage Mac".into(), shared(going("Packing the media")))),
+        "pack_receiving" => st.packs.receiving = offer().map(|o| (o, shared(going("Downloading")))),
+        // (The question itself needs the Session on: with --net.)
+        "pack_offer" => drop(offer()),
+        _ => println!("WINDOW_ERROR no window called {name}"),
+    }
 }
 
 /// Every window this needs, and the jobs it finishes (a project opens when its unpacking is done). Call every frame.
@@ -144,8 +168,7 @@ pub(crate) fn packs_window(ctx: &egui::Context, st: &mut State) {
             open_pack(st, PathBuf::from(file));
         }
         if std::env::var_os("PHOSPHOR_SHOW_OFFER").is_some() {
-            let body = serde_json::json!({ "from": "Phosphor on Stage Mac", "name": "Club Night", "bytes": 2_300_000_000u64, "port": 8777, "token": crate::net::new_token(), "locked": true });
-            let _ = st.net.shows.inbox.lock().unwrap().offered("192.168.1.20", body.to_string().as_bytes(), std::time::Instant::now());
+            bench_pack(st, "pack_offer");
         }
     });
     let busy = [st.packs.saving.as_ref(), st.packs.opening.as_ref().and_then(|o| o.job.as_ref()), st.packs.sending.as_ref().map(|s| &s.1), st.packs.receiving.as_ref().map(|r| &r.1)]
@@ -167,17 +190,15 @@ fn saving_window(ctx: &egui::Context, st: &mut State) {
     let mut close = false;
     crate::ui::dialog(ctx, format!("{} Save Packed Show", icon::PACKAGE)).id(egui::Id::new("pack_saving")).resizable(false).default_width(420.0).show(ctx, |ui| {
         if !p.done {
+            crate::ui::hint(ui, "The show keeps running while this works.");
             if job_row(ui, &p)
                 && let Some(p) = &st.packs.saving
             {
                 job::cancel(p);
             }
-            crate::ui::hint(ui, "The show keeps running while this works.");
         } else {
-            if p.output.is_some() {
-                crate::ui::help(ui, "Copy this one file to the other computer and open it there with File › Open (or drop it on Phosphor): it unpacks into a folder and the show opens with its media.");
-            }
-            close = job_end(ui, &p, "Saved");
+            let note = "Copy this one file to the other computer and open it there with File › Open (or drop it on Phosphor): it unpacks into a folder and the show opens with its media.";
+            close = job_end(ui, &p, "Saved", p.output.is_some().then_some(note));
         }
     });
     if close {
@@ -229,7 +250,7 @@ fn opening_window(ctx: &egui::Context, st: &mut State) {
                     job::cancel(j);
                 }
             }
-            Some(p) => close = job_end(ui, p, if trace { "Made" } else { "Unpacked" }),
+            Some(p) => close = job_end(ui, p, if trace { "Made" } else { "Unpacked" }, None),
         }
     });
     if change {
@@ -276,7 +297,7 @@ fn sending_window(ctx: &egui::Context, st: &mut State) {
             }
             // (The pack was a temporary file: nothing to show in the Finder.)
             let ended = job::Progress { output: None, ..p.clone() };
-            close = job_end(ui, &ended, "Sent");
+            close = job_end(ui, &ended, "Sent", None);
         }
     });
     if close {
@@ -309,7 +330,7 @@ fn receiving_window(ctx: &egui::Context, st: &mut State) {
                 job::cancel(j);
             }
         } else {
-            close = job_end(ui, &p, "Received");
+            close = job_end(ui, &p, "Received", None);
         }
     });
     if close {

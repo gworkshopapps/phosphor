@@ -533,7 +533,7 @@ What changed in each Phosphor release, newest first. Downloads are on the
 
 - **Send problem reports** (on by default; switch it off in the brightness menu or in Help › Report a Bug): after a
   crash or a freeze Phosphor sends the diagnostics to the team by itself (no project content, no file, layer or
-  device names). If you're signed in to your G Workshop account, the report is linked to it so we can follow up.
+  device names). If you're signed in to your GWorkshop account, the report is linked to it so we can follow up.
   Report addresses (IP) are no longer kept.
 - **Cameras and capture cards on Windows and Linux**: they now show in Inputs and the layer camera menu (they
   only worked on the Mac before). A project made on a Mac opens the same-named camera on the other computer.
@@ -547,7 +547,7 @@ What changed in each Phosphor release, newest first. Downloads are on the
   each drawing layer becomes a Phosphor layer with its picture placed as in Trace, its name, opacity and
   hidden layers kept, in a new folder beside the drawing. (Pen strokes come across as pictures, not lines.)
 - When an update starts downloading, Phosphor sends one anonymous count (just "phosphor", the version you have and
-  the new one; no account, no address, nothing about you) so the G Workshop download numbers can tell updates from
+  the new one; no account, no address, nothing about you) so the GWorkshop download numbers can tell updates from
   new people. The update never waits for it.
 - **Online downloads** with no stated size that run past the limit are now refused (a smaller copy is tried)
   instead of being kept cut off as if they were whole.
