@@ -72,13 +72,15 @@ mod tests {
     /// docs/DESIGN.md, section 7: the patterns no panel may use (each has a kit component instead).
     #[test]
     fn design_rules_hold() {
-        let banned: [(&str, &str, &[&str]); 9] = [
+        let banned: [(&str, &str, &[&str]); 11] = [
             ("egui::Slider", "ui::Level (square bar)", &["ui/"]),
             ("ui.weak(", "ui::hint", &["ui/"]),
             (".radio_value(", "ui::choice_buttons / segmented", &["ui/"]),
             (".toggle_value(", "ui::toggle", &["ui/"]),
             ("ComboBox::from_label(", "ui::dropdown", &["ui/kit/fields.rs", "ui/budget.rs"]),
             ("ComboBox::from_id_salt(", "ui::dropdown (it makes room, and is a submenu inside a menu)", &["ui/kit/fields.rs", "ui/budget.rs"]),
+            ("egui::Window::new(", "ui::dialog / ui::floating (one frame, title and air for every window)", &["ui/kit/dialogs.rs", "ui/budget.rs"]),
+            ("egui::Modal::new(", "ui::question (one question box: title, text, the row of answers)", &["ui/kit/dialogs.rs", "ui/budget.rs"]),
             ("Command::new(\"open\")", "os::open / os::reveal", &["os.rs"]),
             (".dnd_release_payload", "ui::drop_payload", &["ui/widgets.rs"]),
             // (bin/phosphor-console.rs is the terminal's Phosphor.com: its child shares its console on purpose.)

@@ -631,6 +631,8 @@ impl Window<'_> {
 
         // We get or create the Frame for the title and content
         let window_frame = frame.unwrap_or_else(|| Frame::window(&style));
+        // PHOSPHOR PATCH: a title frame of its own keeps its own color and has its title on the left (`title_ui`).
+        let own_title = title_frame.is_some();
         let window_title_frame = title_frame.unwrap_or(window_frame);
 
         // We apply the window margin by using the `ScrollArea::content_margin`.
@@ -727,6 +729,7 @@ impl Window<'_> {
                             ui,
                             title,
                             window_title_frame,
+                            own_title,
                             &mut collapsing,
                             collapsible,
                             on_top,
@@ -1295,6 +1298,7 @@ fn title_ui(
     ui: &mut Ui,
     mut title: Atoms<'_>,
     frame: Frame,
+    own_title: bool,
     collapsing: &mut CollapsingState,
     collapsible: bool,
     active: bool,
@@ -1326,7 +1330,10 @@ fn title_ui(
         atoms.push_right(Atom::custom(collapse_atom_id, button_allocation_size));
     }
 
-    atoms.push_right(Atom::grow());
+    // (PHOSPHOR PATCH: `own_title` = no room in front of the title, so it's on the left.)
+    if !own_title {
+        atoms.push_right(Atom::grow());
+    }
 
     if !auto_sized
         && !title.any_shrink()
@@ -1426,7 +1433,7 @@ fn title_ui(
 
     {
         let mut header_frame = frame.shadow(Shadow::NONE);
-        if active {
+        if active && !own_title {
             header_frame = header_frame.fill(ui.visuals().widgets.open.weak_bg_fill);
         }
         if expanded {

@@ -13,7 +13,7 @@ impl PhosphorApp {
         crate::ui::dialog(ctx, "New from a template").resizable(false).open(&mut open).show(ctx, |ui| {
             ui.set_width(420.0);
             for (k, (name, about, _)) in phosphor_engine::TEMPLATES.iter().enumerate() {
-                crate::ui::toolbar(ui, |ui| {
+                ui.horizontal(|ui| {
                     if crate::ui::wide_button(ui, *name, 130.0).clicked() {
                         pick = Some(k);
                     }
@@ -53,18 +53,8 @@ impl PhosphorApp {
                 ui.add_space(4.0);
                 ui.label(egui::RichText::new("3. Map it, and hand out the controls").strong());
                 ui.label("Output › send to your projector, drag the corners in Mapping. The Session panel's QR code makes a phone the remote, and a second one lets the crowd play.");
-                ui.add_space(10.0);
-                // The two ways to start (Go): your own media, or a set made for you. Then the panels for later.
-                crate::ui::toolbar(ui, |ui| {
-                    if crate::ui::action_button(ui, crate::ui::Act::Go, crate::ui::label(icon::FILE_PLUS, "Import media…")).on_hover_text("Movies, pictures or a track: they become clips").clicked() {
-                        go = Some(crate::menu::Action::Import);
-                        close = true;
-                    }
-                    if crate::ui::action_button(ui, crate::ui::Act::Go, crate::ui::label(icon::LIGHTNING, "Instant set")).on_hover_text("Layers and clips made for you, ready to play to the music").clicked() {
-                        go = Some(crate::menu::Action::Quick(super::Quick::InstantSet));
-                        close = true;
-                    }
-                });
+                // The panels for later, then the two ways to start: your own media, or a set made for you.
+                ui.add_space(8.0);
                 crate::ui::toolbar(ui, |ui| {
                     if crate::ui::command(ui, "Open the Session panel").clicked() {
                         action = Some(super::Tab::Network);
@@ -74,11 +64,16 @@ impl PhosphorApp {
                         action = Some(super::Tab::Mapping);
                         close = true;
                     }
-                    if crate::ui::command(ui, "Close").clicked() {
-                        close = true;
-                    }
                     crate::ui::help(ui, "Help › What's New has everything else. This card shows once.");
                 });
+                let words = crate::ui::Answers { main: Some("Import media…"), other: Some("Instant set"), other_tip: Some("Layers and clips made for you, ready to play to the music"), cancel: Some("Close"), tip: Some("Movies, pictures or a track: they become clips"), ..Default::default() };
+                match crate::ui::answers(ui, &words) {
+                    Some(crate::ui::Answer::Main) => go = Some(crate::menu::Action::Import),
+                    Some(crate::ui::Answer::Other) => go = Some(crate::menu::Action::Quick(super::Quick::InstantSet)),
+                    Some(_) => close = true,
+                    None => {}
+                }
+                close |= go.is_some();
             });
         if let Some(a) = go {
             self.state.menu_requests.push(a);

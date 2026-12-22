@@ -316,16 +316,22 @@ fn follow_problem_window(ctx: &egui::Context) {
     let mut close = false;
     crate::ui::dialog(ctx, crate::ui::label(icon::WARNING, title.as_str())).id(problem_key()).resizable(false).default_width(420.0).show(ctx, |ui| {
         ui.label(text.as_str());
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if blocked && cfg!(target_os = "macos") && crate::ui::action_button(ui, crate::ui::Act::Go, crate::ui::label(icon::SHIELD_CHECK, "Open Full Disk Access")).on_hover_text("Opens System Settings: turn Phosphor on in the list (or remove it with − and add it again), then quit and reopen Phosphor").clicked() {
+        let words = if blocked && cfg!(target_os = "macos") {
+            crate::ui::Answers {
+                main: Some("Open Full Disk Access"),
+                cancel: Some("OK"),
+                tip: Some("Opens System Settings: turn Phosphor on in the list (or remove it with − and add it again), then quit and reopen Phosphor"),
+                ..Default::default()
+            }
+        } else {
+            crate::ui::Answers { main: Some("OK"), ..Default::default() }
+        };
+        if let Some(answer) = crate::ui::answers(ui, &words) {
+            if words.cancel.is_some() && answer == crate::ui::Answer::Main {
                 crate::os::open("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles");
-                close = true;
             }
-            if crate::ui::command(ui, "OK").clicked() {
-                close = true;
-            }
-        });
+            close = true;
+        }
     });
     if close {
         ctx.data_mut(|d| d.remove_temp::<(String, String, bool)>(problem_key()));

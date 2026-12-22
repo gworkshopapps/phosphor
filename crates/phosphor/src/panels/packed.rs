@@ -111,7 +111,7 @@ fn job_row(ui: &mut egui::Ui, p: &job::Progress) -> bool {
             ui.spinner();
         }
     }
-    crate::ui::command(ui, "Cancel").clicked()
+    crate::ui::answers(ui, &crate::ui::Answers { cancel: Some("Cancel"), ..Default::default() }).is_some()
 }
 
 /// How a finished job ended: what it made (with a Finder button), or why it didn't. True = closed.
@@ -123,15 +123,14 @@ fn job_end(ui: &mut egui::Ui, p: &job::Progress, done: &str) -> bool {
     if let Some(e) = p.error.as_ref().filter(|_| !canceled) {
         ui.colored_label(WARN, e);
     }
-    let mut close = canceled;
-    crate::ui::toolbar(ui, |ui| {
-        if let Some(out) = &p.output
-            && crate::ui::command(ui, label(icon::FOLDER_OPEN, if cfg!(windows) { "Show in Explorer" } else { "Show in Finder" })).clicked()
-        {
-            crate::os::reveal(out);
-        }
-        close |= crate::ui::command(ui, "Close").clicked();
-    });
+    let show = if cfg!(windows) { "Show in Explorer" } else { "Show in Finder" };
+    let answer = crate::ui::answers(ui, &crate::ui::Answers { main: Some("Close"), other: p.output.is_some().then_some(show), ..Default::default() });
+    if answer == Some(crate::ui::Answer::Other)
+        && let Some(out) = &p.output
+    {
+        crate::os::reveal(out);
+    }
+    let close = canceled || answer == Some(crate::ui::Answer::Main);
     close
 }
 
@@ -217,11 +216,11 @@ fn opening_window(ctx: &egui::Context, st: &mut State) {
                         },
                     );
                 });
-                crate::ui::toolbar(ui, |ui| {
-                    start = crate::ui::action_button(ui, crate::ui::Act::Go, label(icon::FOLDER_OPEN, if trace { "Make and open" } else { "Unpack and open" })).clicked();
-                    change = crate::ui::command(ui, "Another folder…").clicked();
-                    close = crate::ui::command(ui, "Cancel").clicked();
-                });
+                let words = crate::ui::Answers { main: Some(if trace { "Make and open" } else { "Unpack and open" }), other: Some("Another folder…"), cancel: Some("Cancel"), ..Default::default() };
+                let answer = crate::ui::answers(ui, &words);
+                start = answer == Some(crate::ui::Answer::Main);
+                change = answer == Some(crate::ui::Answer::Other);
+                close = answer == Some(crate::ui::Answer::Cancel);
             }
             Some(p) if !p.done => {
                 if job_row(ui, p)
@@ -341,10 +340,9 @@ fn offer_prompt(ctx: &egui::Context, st: &mut State) {
                 crate::ui::password_field(ui, &mut st.packs.password, "the sender's Session password", 200.0);
             });
         }
-        crate::ui::toolbar(ui, |ui| {
-            accept = crate::ui::action_button(ui, crate::ui::Act::Go, label(icon::DOWNLOAD_SIMPLE, "Accept")).clicked();
-            decline = crate::ui::command(ui, if retry.is_some() { "Cancel" } else { "Decline" }).clicked();
-        });
+        let answer = crate::ui::answers(ui, &crate::ui::Answers { main: Some("Accept"), cancel: Some(if retry.is_some() { "Cancel" } else { "Decline" }), ..Default::default() });
+        accept = answer == Some(crate::ui::Answer::Main);
+        decline = answer == Some(crate::ui::Answer::Cancel);
     });
     let inbox = st.net.shows.inbox.clone();
     if decline {

@@ -45,12 +45,11 @@ pub(crate) fn scan_window(ctx: &egui::Context, st: &mut State) {
     let mut camera: u64 = ctx.data(|d| d.get_temp(camera_key)).filter(|c| cameras.iter().any(|(id, _)| id == c)).unwrap_or(cameras[0].0);
     let mut open = true;
     let busy = st.scanner.scan.is_some() || st.scanner.status == Status::Decoding;
-    crate::ui::dialog(ctx, label(icon::SCAN, &format!("Scan the stage: {name}"))).open(&mut open).default_width(420.0).show(ctx, |ui| {
-        help(ui, "The projector shows black, white and striped pictures while a camera watches the stage. Phosphor works out which projector pixel lit each point the camera sees and draws the stage as the projector sees it: that becomes this output's stage photo, to line slices up with. Darken the room; keep the camera still.");
+    crate::ui::dialog(ctx, label(icon::SCAN, &format!("Scan the stage: {name}"))).open(&mut open).default_width(420.0).help("The projector shows black, white and striped pictures while a camera watches the stage. Phosphor works out which projector pixel lit each point the camera sees and draws the stage as the projector sees it: that becomes this output's stage photo, to line slices up with. Darken the room; keep the camera still.").show(ctx, |ui| {
         ui.add_enabled_ui(!busy, |ui| {
             camera_combo(ui, "scan_camera", &cameras, &mut camera);
             if cameras.len() == 1 {
-                help(ui, "Add a layer showing your camera first (Live input), aimed at the stage. It can stay hidden.");
+                hint(ui, "Add a layer showing your camera first (Live input), aimed at the stage. It can stay hidden.");
             }
             ui.horizontal(|ui| {
                 let mut ms = (st.scanner.settle * 1000.0) as f32;
@@ -60,14 +59,6 @@ pub(crate) fn scan_window(ctx: &egui::Context, st: &mut State) {
             });
         });
         ui.horizontal(|ui| {
-            if busy {
-                if danger_button(ui, label(icon::STOP, "Stop")).clicked() {
-                    st.scanner.cancel();
-                }
-            } else if action_button(ui, Act::Go, label(icon::SCAN, "Scan")).clicked() {
-                let aspect = if camera == oid { size.0 as f32 / size.1.max(1) as f32 } else { st.comp.width as f32 / st.comp.height.max(1) as f32 };
-                st.scanner.start(oid, size, camera, aspect);
-            }
             match &st.scanner.status {
                 Status::Idle => hint(ui, format!("{}×{} projector", size.0, size.1)),
                 Status::Scanning { step, of } => ui.add(crate::ui::meter(*step as f32 / (*of).max(1) as f32).text(format!("picture {} of {of}", step + 1))),
@@ -77,6 +68,15 @@ pub(crate) fn scan_window(ctx: &egui::Context, st: &mut State) {
                 Status::Failed(e) => ui.colored_label(WARN, e),
             };
         });
+        let words = if busy { crate::ui::Answers { danger: Some("Stop"), ..Default::default() } } else { crate::ui::Answers { main: Some("Scan"), main_off: false, ..Default::default() } };
+        match crate::ui::answers(ui, &words) {
+            Some(crate::ui::Answer::Main) => {
+                let aspect = if camera == oid { size.0 as f32 / size.1.max(1) as f32 } else { st.comp.width as f32 / st.comp.height.max(1) as f32 };
+                st.scanner.start(oid, size, camera, aspect);
+            }
+            Some(_) => st.scanner.cancel(),
+            None => {}
+        }
     });
     ctx.data_mut(|d| d.insert_temp(camera_key, camera));
     if !open {

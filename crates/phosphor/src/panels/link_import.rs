@@ -71,8 +71,7 @@ pub(crate) fn link_window(ctx: &egui::Context, st: &mut State) {
     }
     let mut open = true;
     let have_tool = crate::web_media::find_ytdlp().is_some();
-    crate::ui::dialog(ctx, label(icon::LINK, "From a link")).open(&mut open).default_width(460.0).show(ctx, |ui| {
-        help(ui, "Paste the link to a post on X, Instagram, TikTok, YouTube, Vimeo… Its video or GIF comes into Phosphor. Only use clips you have the right to show.");
+    crate::ui::dialog(ctx, label(icon::LINK, "From a link")).open(&mut open).default_width(460.0).help("Paste the link to a post on X, Instagram, TikTok, YouTube, Vimeo… Its video or GIF comes into Phosphor. Only use clips you have the right to show.").show(ctx, |ui| {
         crate::ui::text_field(ui, &mut li.url, "https://x.com/…/status/…", None);
         crate::ui::toolbar(ui, |ui| {
             let current = li.browser.map_or("No sign-in".to_string(), |i| format!("Sign-in from {}", BROWSERS[i]));
@@ -88,20 +87,9 @@ pub(crate) fn link_window(ctx: &egui::Context, st: &mut State) {
         });
         let busy = li.job.as_ref().is_some_and(|j| matches!(j.status, Status::Working(_)));
         let ready = have_tool && !busy && li.url.trim().starts_with("http");
-        crate::ui::toolbar(ui, |ui| {
-            let browser = li.browser.map(|i| BROWSERS[i]);
-            if crate::ui::command_if(ui, ready, label(icon::DOWNLOAD_SIMPLE, "Download")).on_hover_text("Into Phosphor's downloads folder and the media bin: a clip that loops and works offline").clicked() {
-                li.job = Some(Job::download(&li.url, browser));
-                li.live = false;
-            }
-            if crate::ui::command_if(ui, ready, label(icon::BROADCAST, "Play from the link")).on_hover_text("Plays it live on the selected layer without saving it (the site's link stops working after a while)").clicked() {
-                li.job = Some(Job::stream(&li.url, browser));
-                li.live = true;
-            }
-            if busy {
-                ui.spinner();
-            }
-        });
+        if busy {
+            ui.spinner();
+        }
         match li.job.as_ref().map(|j| &j.status) {
             Some(Status::Working(s)) => hint(ui, s.as_str()),
             Some(Status::Downloaded(f)) => ui.colored_label(accent(), format!("{} Downloaded: {}", icon::CHECK, f.iter().filter_map(|p| std::path::Path::new(p).file_name()).map(|n| n.to_string_lossy().to_string()).collect::<Vec<_>>().join(", "))),
@@ -117,6 +105,16 @@ pub(crate) fn link_window(ctx: &egui::Context, st: &mut State) {
         {
             let _ = std::fs::create_dir_all(&d);
             crate::os::open(&d);
+        }
+        let words = crate::ui::Answers { main: Some("Download"), other: Some("Play from the link"), other_tip: Some("Plays it live on the selected layer without saving it (the site's link stops working after a while)"), main_off: !ready, tip: Some("Into Phosphor's downloads folder and the media bin: a clip that loops and works offline"), ..Default::default() };
+        let answer = crate::ui::answers(ui, &words).filter(|_| ready);
+        let browser = li.browser.map(|i| BROWSERS[i]);
+        if answer == Some(crate::ui::Answer::Main) {
+            li.job = Some(Job::download(&li.url, browser));
+            li.live = false;
+        } else if answer == Some(crate::ui::Answer::Other) {
+            li.job = Some(Job::stream(&li.url, browser));
+            li.live = true;
         }
     });
     if !open {

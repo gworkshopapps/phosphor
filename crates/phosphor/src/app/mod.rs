@@ -41,6 +41,8 @@ mod step_fires;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod beat_match;
 mod bench_run;
+#[cfg(not(target_arch = "wasm32"))]
+mod bench_windows;
 mod click_probe;
 mod window_fit;
 mod cues;

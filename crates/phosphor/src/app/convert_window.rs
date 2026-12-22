@@ -51,7 +51,7 @@ impl PhosphorApp {
         let mut open = true;
         let mut done_output: Option<String> = None;
         let mut pick_dest = false;
-        crate::ui::dialog(ctx, format!("{} Convert", icon::FILM_STRIP)).open(&mut open).collapsible(false).resizable(false).default_width(WIDTH).show(ctx, |ui| {
+        crate::ui::dialog(ctx, format!("{} Convert", icon::FILM_STRIP)).open(&mut open).resizable(false).default_width(WIDTH).show(ctx, |ui| {
             // One width, and every row keeps its place whatever is picked: the window changed size with each format
             // (descriptions of different lengths, rows coming and going: owner, 2026-11-14).
             ui.set_width(WIDTH);
@@ -121,12 +121,11 @@ impl PhosphorApp {
             ui.add_space(6.0);
             match progress {
                 None => {
-                    if crate::ui::command(ui, RichText::new(format!("{} Convert", icon::FILM_STRIP)).strong()).clicked() {
+                    if crate::ui::answers(ui, &crate::ui::Answers { main: Some("Convert"), note: Some("The original stays as it is."), ..Default::default() }).is_some() {
                         c.progress = Some(crate::convert::start(crate::convert::Job { src: c.src.clone(), dir: c.dest.clone(), format: c.format, quality: c.quality, size: c.size, probe: probe.clone() }));
                         c.swapped = false;
                         c.done_size = None;
                     }
-                    crate::ui::help(ui, "The original stays as it is.");
                 }
                 Some(p) if !p.finished => {
                     ui.add(crate::ui::meter(p.done).show_percentage());
@@ -135,7 +134,7 @@ impl PhosphorApp {
                 Some(p) => match &p.error {
                     Some(e) => {
                         ui.colored_label(theme::WARN, e);
-                        if crate::ui::command(ui, "Try again").clicked() {
+                        if crate::ui::answers(ui, &crate::ui::Answers { main: Some("Try again"), ..Default::default() }).is_some() {
                             c.progress = None;
                         }
                     }
@@ -147,14 +146,11 @@ impl PhosphorApp {
                             c.swapped = true;
                             done_output = Some(p.output.clone());
                         }
-                        crate::ui::toolbar(ui, |ui| {
-                            if crate::ui::command(ui, crate::ui::label(icon::FOLDER_OPEN, "Show the file")).clicked() {
-                                crate::os::reveal(&p.output);
-                            }
-                            if crate::ui::command(ui, "Convert another way").clicked() {
-                                c.progress = None;
-                            }
-                        });
+                        match crate::ui::answers(ui, &crate::ui::Answers { main: Some("Show the file"), other: Some("Convert another way"), ..Default::default() }) {
+                            Some(crate::ui::Answer::Main) => crate::os::reveal(&p.output),
+                            Some(_) => c.progress = None,
+                            None => {}
+                        }
                     }
                 },
             }

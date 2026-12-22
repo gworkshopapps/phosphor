@@ -69,7 +69,8 @@ impl PhosphorApp {
             w.pressed(row, mods, key);
         }
         let mut open = true;
-        crate::ui::dialog(ctx, format!("{} Keyboard Shortcuts", icon::KEYBOARD)).open(&mut open).default_width(460.0).default_height(560.0).resizable(true).collapsible(false).show(ctx, |ui| {
+        let how = format!("Click a command's key, then press the new one with {} held (Shift too if you like). Escape cancels. Keys for sliders and buttons are mapped in Map mode instead.", crate::menu::command_key());
+        crate::ui::dialog(ctx, format!("{} Keyboard Shortcuts", icon::KEYBOARD)).open(&mut open).default_width(460.0).default_height(560.0).resizable(true).help(&how).tight().show(ctx, |ui| {
             let query = crate::ui::toolbar(ui, |ui| {
                 let (query, _) = crate::ui::search_field(ui, "shortcut_keys", "Search commands", 220.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -81,7 +82,6 @@ impl PhosphorApp {
                 });
                 query.to_lowercase()
             });
-            crate::ui::help(ui, &format!("Click a command's key, then press the new one with {} held (Shift too if you like). Escape cancels. Keys for sliders and buttons are mapped in Map mode instead.", crate::menu::command_key()));
             if let Some((row, sc, other)) = w.taken {
                 crate::ui::toolbar(ui, |ui| {
                     ui.label(format!("{} is used by {}.", shortcut_text(Some(sc)), full_name(other)));

@@ -212,6 +212,7 @@ impl PhosphorApp {
         #[cfg(not(target_arch = "wasm32"))]
         if self.bench.is_some() {
             let _ = crate::ui::renamed(&ctx, "bench_rename");
+            let _ = crate::ui::confirmed(&ctx, "bench_remove");
         }
         // A custom panel renamed from its tab's menu (the pop-up is drawn here: an unfocused tab draws nothing).
         for (n, name) in self.state.comp.surface.pages.iter_mut().enumerate() {

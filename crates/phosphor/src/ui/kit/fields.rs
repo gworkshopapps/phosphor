@@ -289,11 +289,11 @@ pub(crate) fn renamed(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::
         ctx.data_mut(|d| d.remove::<RenameAsk>(slot));
         return None;
     }
-    let (mut done, mut cancel) = (false, false);
-    let modal = egui::Modal::new(egui::Id::new("phosphor_rename_modal")).show(ctx, |ui| {
-        ui.set_width(300.0);
-        heading(ui, "Rename");
-        let field = text_field(ui, &mut ask.text, "", Some(300.0));
+    let ready = !ask.text.trim().is_empty();
+    let words = Answers { main: Some("Rename"), cancel: Some("Cancel"), main_off: !ready, ..Default::default() };
+    let answer = question(ctx, "phosphor_rename_modal", "Rename", &words, |ui| {
+        let width = ui.available_width();
+        let field = text_field(ui, &mut ask.text, "", Some(width));
         if ask.fresh {
             field.request_focus();
             // The whole name selected: typing replaces it.
@@ -304,16 +304,10 @@ pub(crate) fn renamed(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::
                 ask.fresh = false;
             }
         }
-        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-        ui.horizontal(|ui| {
-            let ok = ui.add_enabled(!ask.text.trim().is_empty(), egui::Button::new("Rename")).clicked();
-            done = (ok || enter) && !ask.text.trim().is_empty();
-            cancel = ui.button("Cancel").clicked();
-        });
     });
-    if done || cancel || modal.should_close() {
+    if let Some(answer) = answer {
         ctx.data_mut(|d| d.remove::<RenameAsk>(slot));
-        return done.then(|| ask.text.trim().to_string());
+        return (answer == Answer::Main && !ask.text.trim().is_empty()).then(|| ask.text.trim().to_string());
     }
     ask.seen = now;
     ctx.data_mut(|d| d.insert_temp(slot, ask));

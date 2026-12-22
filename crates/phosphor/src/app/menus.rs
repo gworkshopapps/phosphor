@@ -732,26 +732,25 @@ impl PhosphorApp {
         let st = &mut self.state;
         if st.account_window {
             let mut open = true;
-            crate::ui::dialog(ctx, format!("{} Account", icon::USER_CIRCLE)).open(&mut open).collapsible(false).resizable(true).default_width(440.0).default_height(420.0).show(ctx, |ui| {
+            crate::ui::dialog(ctx, format!("{} Account", icon::USER_CIRCLE)).open(&mut open).resizable(true).default_width(440.0).default_height(420.0).show(ctx, |ui| {
                 crate::panels::account(ui, st);
             });
             st.account_window = open;
         }
         if st.account_hello && st.account.checked && st.account.user.is_none() && !st.account_window {
             let mut close = false;
-            egui::Window::new("Welcome to Phosphor").collapsible(false).resizable(false).anchor(egui::Align2::RIGHT_TOP, [-12.0, 44.0]).show(ctx, |ui| {
+            crate::ui::floating(ctx, "Welcome to Phosphor").resizable(false).with(|w| w.anchor(egui::Align2::RIGHT_TOP, [-12.0, 44.0])).show(ctx, |ui| {
                 ui.set_max_width(320.0);
                 ui.label("Phosphor is free. A free account keeps your projects and layouts on every computer you use. It's optional: sign in any time from File › Account & Sign In… or Sign in at the top right.");
-                crate::ui::toolbar(ui, |ui| {
-                    if crate::ui::command(ui, format!("{} Sign in or create one", icon::USER_CIRCLE)).clicked() {
+                crate::ui::toggle(ui, &mut st.account_hello_never, "Don't show this again");
+                match crate::ui::answers(ui, &crate::ui::Answers { main: Some("Sign in or create one"), cancel: Some("Not now"), ..Default::default() }) {
+                    Some(crate::ui::Answer::Main) => {
                         st.account_window = true;
                         close = true;
                     }
-                    if crate::ui::command(ui, "Not now").clicked() {
-                        close = true;
-                    }
-                });
-                crate::ui::toggle(ui, &mut st.account_hello_never, "Don't show this again");
+                    Some(_) => close = true,
+                    None => {}
+                }
             });
             if close {
                 st.account_hello = false;

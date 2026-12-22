@@ -72,8 +72,9 @@ impl PhosphorApp {
         let mut open = true;
         let locked = self.lock.active;
         let title = if locked { format!("{} Unlock", icon::LOCK_OPEN) } else { format!("{} Lock the controls", icon::LOCK) };
+        let mut cancel = false;
         let mut action: Option<bool> = None; // Some(true) = lock, Some(false) = unlock
-        crate::ui::dialog(ctx, title).open(&mut open).collapsible(false).resizable(false).default_width(360.0).show(ctx, |ui| {
+        crate::ui::dialog(ctx, title).open(&mut open).resizable(false).default_width(360.0).help("Leave it empty if anyone may unlock. Export Show can open the show locked too.").show(ctx, |ui| {
             if locked {
                 if self.lock.password.is_empty() {
                     ui.label("The controls are locked. Unlock to edit the show again.");
@@ -87,8 +88,10 @@ impl PhosphorApp {
                         ui.colored_label(crate::theme::WARN, "That's not it.");
                     }
                 }
-                if crate::ui::command(ui, format!("{} Unlock", icon::LOCK_OPEN)).clicked() {
-                    action = Some(false);
+                match crate::ui::answers(ui, &crate::ui::Answers { main: Some("Unlock"), cancel: Some("Cancel"), ..Default::default() }) {
+                    Some(crate::ui::Answer::Main) => action = Some(false),
+                    Some(_) => cancel = true,
+                    None => {}
                 }
             } else {
                 ui.label("Locked, Phosphor only plays: the preview, the clip grid, keys and controllers, the outputs. Menus, panels and editing come back when you unlock.");
@@ -96,9 +99,10 @@ impl PhosphorApp {
                     ui.label("Password (optional)");
                     crate::ui::password_field(ui, &mut self.lock.draft, "", 180.0);
                 });
-                crate::ui::help(ui, "Leave it empty if anyone may unlock. Export Show can open the show locked too.");
-                if crate::ui::command(ui, format!("{} Lock now", icon::LOCK)).clicked() {
-                    action = Some(true);
+                match crate::ui::answers(ui, &crate::ui::Answers { main: Some("Lock now"), cancel: Some("Cancel"), ..Default::default() }) {
+                    Some(crate::ui::Answer::Main) => action = Some(true),
+                    Some(_) => cancel = true,
+                    None => {}
                 }
             }
         });
@@ -117,7 +121,7 @@ impl PhosphorApp {
             }
             None => {}
         }
-        if !open {
+        if cancel || !open {
             self.lock.window = false;
             self.lock.wrong = false;
         }

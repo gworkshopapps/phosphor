@@ -11,11 +11,13 @@
 //!   on. `eye_toggle`: show / hide (an eye, crossed out in orange when hidden).
 
 mod buttons;
+mod dialogs;
 mod fields;
 mod layout;
 mod words;
 
 pub(crate) use buttons::*;
+pub(crate) use dialogs::*;
 pub(crate) use fields::*;
 pub(crate) use layout::*;
 pub(crate) use words::*;

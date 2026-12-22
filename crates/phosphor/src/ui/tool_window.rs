@@ -56,16 +56,15 @@ pub(crate) fn tool_window_placed(ctx: &egui::Context, title: &str, open: &mut bo
         return;
     }
     let mut still_open = true;
-    let mut window = crate::ui::dialog(ctx, title).open(&mut still_open).collapsible(false).resizable(true).default_width(width);
+    let mut window = crate::ui::dialog(ctx, title).open(&mut still_open).resizable(true).default_width(width);
     if middle {
         window = window.current_pos(ctx.content_rect().center());
     }
     let shown = window.show(ctx, |ui| {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-            if crate::ui::small_command(ui, icon::ARROW_SQUARE_OUT).on_hover_text("Open in its own window (drag it to another screen)").clicked() {
-                *detached = true;
-            }
-        });
+        let out = crate::ui::title_tool(ui, true, 0, |ui| crate::ui::row_icon(ui, icon::ARROW_SQUARE_OUT, crate::ui::CONTROL_H));
+        if out.on_hover_text("Open in its own window (drag it to another screen)").clicked() {
+            *detached = true;
+        }
         if let Some(body) = body.take() {
             body(ui);
         }

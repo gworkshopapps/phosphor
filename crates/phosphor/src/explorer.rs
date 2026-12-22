@@ -840,8 +840,7 @@ fn shadertoy_window(ctx: &egui::Context, st: &mut State) {
     let Some(imp) = st.editor.shadertoy.as_mut() else { return };
     let mut open = true;
     let mut done: Option<String> = None;
-    crate::ui::dialog(ctx, label(icon::DOWNLOAD_SIMPLE, "Import from Shadertoy")).open(&mut open).default_width(560.0).show(ctx, |ui| {
-        crate::ui::help(ui, "Open a shader on shadertoy.com, copy all the code in its Image tab and paste it here. Shaders that read iChannel0 become effects on a layer's picture; the rest are sources. Check its license before you share a show with it.");
+    crate::ui::dialog(ctx, label(icon::DOWNLOAD_SIMPLE, "Import from Shadertoy")).open(&mut open).default_width(560.0).help("Open a shader on shadertoy.com, copy all the code in its Image tab and paste it here. Shaders that read iChannel0 become effects on a layer's picture; the rest are sources. Check its license before you share a show with it.").show(ctx, |ui| {
         ui.horizontal(|ui| {
             ui.label("Name");
             ui.add(egui::TextEdit::singleline(&mut imp.name).hint_text("e.g. Star Nest").desired_width(180.0));
@@ -855,7 +854,7 @@ fn shadertoy_window(ctx: &egui::Context, st: &mut State) {
             ui.colored_label(WARN, e);
         }
         let ready = !imp.name.trim().is_empty() && !imp.code.trim().is_empty();
-        if crate::ui::command_if(ui, ready, label(icon::CHECK, "Import")).clicked() {
+        if crate::ui::answers(ui, &crate::ui::Answers { main: Some("Import"), main_off: !ready, ..Default::default() }).is_some() {
             let credit = if imp.credit.trim().is_empty() { "Shadertoy".to_string() } else { format!("{} (Shadertoy)", imp.credit.trim()) };
             let result = phosphor_isf::shadertoy::to_isf(&imp.code, &credit).and_then(|isf| {
                 // Check it converts before saving (same converter the library uses).
@@ -1602,12 +1601,12 @@ pub fn fx_browser_window(ctx: &egui::Context, st: &mut State) {
     let list: Vec<&'static shaders::ShaderDesc> = if b.sources { shaders::all_generators() } else { shaders::all_effects() };
     let mut open = true;
     let mut picked: Option<(&'static str, bool)> = None;
-    let mut window = egui::Window::new(title)
+    let mut window = crate::ui::floating(ctx, title)
         .id(egui::Id::new("fx_browser"))
         .open(&mut open)
-        .collapsible(false)
+        
         .resizable(true)
-        .default_size([600.0, 480.0]);
+        .default_size([600.0, 480.0]).tight();
     if let Some(p) = b.pos.take() {
         window = window.default_pos(p - egui::vec2(300.0, 0.0)).current_pos(p - egui::vec2(300.0, 0.0));
     }

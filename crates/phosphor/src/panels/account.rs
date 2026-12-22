@@ -151,15 +151,6 @@ fn sign_in_form(ui: &mut egui::Ui, ctx: &egui::Context, a: &mut Account, f: &mut
         crate::ui::field(ui, "Code", |ui| crate::ui::text_field(ui, &mut f.code, "from your authenticator", Some(220.0)));
     }
     let enter = pw.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-    crate::ui::field(ui, "", |ui| {
-        if (crate::ui::command(ui, "Sign in").clicked() || enter) && !f.email.trim().is_empty() && !f.password.is_empty() {
-            a.sign_in(ctx, &f.email, &f.password, &f.code);
-            f.password.clear();
-        }
-        if crate::ui::command(ui, "Sign in with your browser").on_hover_text("For a passkey, or an account made by an email link (no password)").clicked() {
-            a.sign_in_with_browser(ctx);
-        }
-    });
     crate::ui::toolbar(ui, |ui| {
         if ui.link("Create a free account").clicked() {
             a.open_web(ctx, "/signin/?signup");
@@ -168,4 +159,13 @@ fn sign_in_form(ui: &mut egui::Ui, ctx: &egui::Context, a: &mut Account, f: &mut
             a.open_web(ctx, "/signin/?forgot");
         }
     });
+    let words = crate::ui::Answers { main: Some("Sign in"), other: Some("Sign in with your browser"), other_tip: Some("For a passkey, or an account made by an email link (no password)"), ..Default::default() };
+    let answer = crate::ui::answers(ui, &words);
+    if (answer == Some(crate::ui::Answer::Main) || enter) && !f.email.trim().is_empty() && !f.password.is_empty() {
+        a.sign_in(ctx, &f.email, &f.password, &f.code);
+        f.password.clear();
+    }
+    if answer == Some(crate::ui::Answer::Other) {
+        a.sign_in_with_browser(ctx);
+    }
 }

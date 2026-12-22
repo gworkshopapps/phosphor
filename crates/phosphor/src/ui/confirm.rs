@@ -70,23 +70,16 @@ pub(crate) fn confirmed(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt
     // (Asked for every frame while it's up: an app that only draws when something happens would otherwise let
     // the half second above run out while you read, and close the question on the next mouse move.)
     ctx.request_repaint();
-    let (mut yes, mut no) = (false, false);
-    let modal = egui::Modal::new(egui::Id::new("phosphor_confirm_modal")).show(ctx, |ui| {
-        ui.set_width(340.0);
-        heading(ui, ask.title.as_str());
+    let words = Answers { danger: Some(ask.yes.as_str()), cancel: Some("Cancel"), ..Default::default() };
+    let answer = question(ctx, "phosphor_confirm_modal", &ask.title, &words, |ui| {
         ui.label(ask.body.as_str());
-        ui.add_space(4.0);
         if !ask.always {
             toggle(ui, &mut ask.dont_ask, "Don't ask again").on_hover_text("Removes happen straight away from now on. Switch asking back on in the brightness menu at the top: Ask before removing");
         }
-        ui.horizontal(|ui| {
-            // (Enter alone: a shortcut pressed again, Cmd+Return, isn't a yes.)
-            yes = danger_button(ui, ask.yes.as_str()).clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.command);
-            no = ui.button("Cancel").clicked();
-        });
     });
-    if yes || no || modal.should_close() {
+    if let Some(answer) = answer {
         ctx.data_mut(|d| d.remove::<Ask>(slot));
+        let yes = answer == Answer::Danger;
         if yes && ask.dont_ask && !ask.always {
             set_confirm_removes(false);
         }

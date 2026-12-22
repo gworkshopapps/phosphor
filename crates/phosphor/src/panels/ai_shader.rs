@@ -69,8 +69,7 @@ pub(crate) fn ai_shader_window(ctx: &egui::Context, st: &mut State) {
     }
     let key = a.key.get_or_insert_with(crate::ai_shader::load_key).clone();
     let mut open = true;
-    crate::ui::dialog(ctx, label(icon::MAGIC_WAND, "Describe a shader")).open(&mut open).default_width(480.0).show(ctx, |ui| {
-        help(ui, "Say what it should look like and the AI writes it: a new effect or source, or a change to the shader you have open. It opens in the Shader Editor, every slider ready to map.");
+    crate::ui::dialog(ctx, label(icon::MAGIC_WAND, "Describe a shader")).open(&mut open).default_width(480.0).help("Say what it should look like and the AI writes it: a new effect or source, or a change to the shader you have open. It opens in the Shader Editor, every slider ready to map.").show(ctx, |ui| {
         let mut options = vec![(Make::Effect, "New effect".to_string()), (Make::Generator, "New source".to_string())];
         if open_shader.is_some() {
             options.push((Make::Change, "Change the open shader".to_string()));
@@ -85,20 +84,9 @@ pub(crate) fn ai_shader_window(ctx: &egui::Context, st: &mut State) {
         };
         ui.add(egui::TextEdit::multiline(&mut a.description).hint_text(example).desired_rows(3).desired_width(f32::INFINITY));
         let busy = a.job.as_ref().is_some_and(|j| matches!(j.status, Status::Working(_)));
-        crate::ui::toolbar(ui, |ui| {
-            let ready = key.is_some() && !busy && !a.description.trim().is_empty();
-            if ui.add_enabled_ui(ready, |ui| action_button(ui, Act::Go, format!("{} Write it", icon::MAGIC_WAND))).inner.clicked()
-                && let Some(k) = key.clone()
-            {
-                let change = (make == Make::Change).then(|| open_shader.clone()).flatten();
-                a.changing = change.as_ref().map(|(slug, _)| slug.clone());
-                a.note.clear();
-                a.job = Some(Job::start(k, a.description.trim().to_string(), make == Make::Generator, change.map(|(_, src)| src), Some(ui.ctx().clone())));
-            }
-            if busy {
-                ui.spinner();
-            }
-        });
+        if busy {
+            ui.spinner();
+        }
         match a.job.as_ref().map(|j| &j.status) {
             Some(Status::Working(s)) => {
                 hint(ui, s.as_str());
@@ -123,14 +111,6 @@ pub(crate) fn ai_shader_window(ctx: &egui::Context, st: &mut State) {
                 });
             }
             None => {
-                help(
-                    ui,
-                    if cfg!(target_os = "macos") {
-                        "Needs your own Anthropic API key (console.anthropic.com › API keys). Each shader costs a few cents on your account. The key stays on this Mac, in the Keychain."
-                    } else {
-                        "Needs your own Anthropic API key (console.anthropic.com › API keys). Each shader costs a few cents on your account. The key stays on this computer, in Phosphor's settings folder."
-                    },
-                );
                 ui.horizontal(|ui| {
                     crate::ui::password_field(ui, &mut a.new_key, "sk-ant-…", 300.0);
                     if crate::ui::command_if(ui, !a.new_key.trim().is_empty(), "Save key").clicked() {
@@ -143,11 +123,28 @@ pub(crate) fn ai_shader_window(ctx: &egui::Context, st: &mut State) {
                             Err(e) => a.key_error = Some(e),
                         }
                     }
+                    help(
+                        ui,
+                        if cfg!(target_os = "macos") {
+                            "Needs your own Anthropic API key (console.anthropic.com › API keys). Each shader costs a few cents on your account. The key stays on this Mac, in the Keychain."
+                        } else {
+                            "Needs your own Anthropic API key (console.anthropic.com › API keys). Each shader costs a few cents on your account. The key stays on this computer, in Phosphor's settings folder."
+                        },
+                    );
                 });
             }
         }
         if let Some(e) = &a.key_error {
             ui.colored_label(WARN, e.as_str());
+        }
+        let ready = key.is_some() && !busy && !a.description.trim().is_empty();
+        if crate::ui::answers(ui, &crate::ui::Answers { main: Some("Write it"), main_off: !ready, ..Default::default() }).is_some()
+            && let Some(k) = key.clone()
+        {
+            let change = (make == Make::Change).then(|| open_shader.clone()).flatten();
+            a.changing = change.as_ref().map(|(slug, _)| slug.clone());
+            a.note.clear();
+            a.job = Some(Job::start(k, a.description.trim().to_string(), make == Make::Generator, change.map(|(_, src)| src), Some(ui.ctx().clone())));
         }
     });
     if !open {

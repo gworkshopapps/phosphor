@@ -24,11 +24,10 @@ pub(crate) fn led_scan_window(ctx: &egui::Context, st: &mut State) {
     let mut only: Option<u64> = ctx.data(|d| d.get_temp(only_key)).flatten().filter(|id| st.comp.dmx.fixtures.iter().any(|f| f.id == *id));
     let busy = st.led_scan.busy();
     let mut open = true;
-    crate::ui::dialog(ctx, label(icon::SCAN, "Find LEDs with a camera")).open(&mut open).default_width(420.0).show(ctx, |ui| {
-        help(ui, "The lights blink in coded patterns while a camera watches them; each light is placed where the camera saw it. Then the picture lands on the lights the way the camera sees them, however they're hung. Aim the camera at all the lights, keep it still and darken the room.");
+    crate::ui::dialog(ctx, label(icon::SCAN, "Find LEDs with a camera")).open(&mut open).default_width(420.0).help("The lights blink in coded patterns while a camera watches them; each light is placed where the camera saw it. Then the picture lands on the lights the way the camera sees them, however they're hung. Aim the camera at all the lights, keep it still and darken the room.").show(ctx, |ui| {
         ui.add_enabled_ui(!busy, |ui| {
             if cameras.is_empty() {
-                help(ui, "Add a layer showing your camera first (Live input), aimed at the lights. It can stay hidden.");
+                hint(ui, "Add a layer showing your camera first (Live input), aimed at the lights. It can stay hidden.");
             } else {
                 camera_combo(ui, "led_scan_camera", &cameras, &mut camera);
             }
@@ -52,18 +51,6 @@ pub(crate) fn led_scan_window(ctx: &egui::Context, st: &mut State) {
             });
         });
         ui.horizontal(|ui| {
-            if busy {
-                if danger_button(ui, label(icon::STOP, "Stop")).clicked() {
-                    st.led_scan.cancel();
-                }
-            } else if ui.add_enabled_ui(!cameras.is_empty(), |ui| action_button(ui, Act::Go, label(icon::SCAN, "Find"))).inner.clicked() {
-                let aspect = st.comp.width as f32 / st.comp.height.max(1) as f32;
-                match st.led_scan.start(&st.comp.dmx, only, camera, aspect) {
-                    // The lights have to be driven to blink.
-                    Ok(()) => st.comp.dmx.enabled = true,
-                    Err(e) => st.led_scan.status = Status::Failed(e),
-                }
-            }
             match &st.led_scan.status {
                 Status::Idle => hint(ui, "The fixtures you pick become \"Found by camera\" (wiring kept)."),
                 Status::Scanning { step, of } => ui.add(crate::ui::meter(*step as f32 / (*of).max(1) as f32).text(format!("picture {} of {of}", step + 1))),
@@ -78,6 +65,19 @@ pub(crate) fn led_scan_window(ctx: &egui::Context, st: &mut State) {
                 Status::Failed(e) => ui.colored_label(WARN, e),
             };
         });
+        let words = if busy { crate::ui::Answers { danger: Some("Stop"), ..Default::default() } } else { crate::ui::Answers { main: Some("Find"), main_off: cameras.is_empty(), ..Default::default() } };
+        match crate::ui::answers(ui, &words) {
+            Some(crate::ui::Answer::Main) => {
+                let aspect = st.comp.width as f32 / st.comp.height.max(1) as f32;
+                match st.led_scan.start(&st.comp.dmx, only, camera, aspect) {
+                    // The lights have to be driven to blink.
+                    Ok(()) => st.comp.dmx.enabled = true,
+                    Err(e) => st.led_scan.status = Status::Failed(e),
+                }
+            }
+            Some(_) => st.led_scan.cancel(),
+            None => {}
+        }
     });
     ctx.data_mut(|d| {
         d.insert_temp(camera_key, camera);

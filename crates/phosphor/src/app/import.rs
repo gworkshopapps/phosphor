@@ -241,7 +241,7 @@ impl PhosphorApp {
         self.mad_window(ctx);
         let Some(imp) = &mut self.state.avc_import else { return };
         let mut open = true;
-        let mut go = false;
+        let (mut go, mut cancel) = (false, false);
         let app = if imp.vdmx { "VDMX" } else { "Resolume" };
         crate::ui::dialog(ctx, format!("{} Import from {app}", icon::DOWNLOAD_SIMPLE)).open(&mut open).resizable(true).default_width(460.0).show(ctx, |ui| {
             ui.label(egui::RichText::new(&imp.file.name).strong());
@@ -275,12 +275,13 @@ impl PhosphorApp {
                 let text = format!("Advanced Output too: {} ({} screens, {slices} slices)", setup.name, setup.screens.len());
                 crate::ui::toggle(ui, &mut imp.with_screens, text).on_hover_text("The screen setup Resolume used last: each screen becomes an output with its slices and masks");
             }
-            ui.add_space(6.0);
-            go = crate::ui::command_if(ui, imp.chosen.iter().any(|c| *c), crate::ui::label(icon::CHECK, "Open as a new project")).clicked();
+            let answer = crate::ui::answers(ui, &crate::ui::Answers { main: Some("Open as a new project"), cancel: Some("Cancel"), main_off: !imp.chosen.iter().any(|c| *c), ..Default::default() });
+            go = answer == Some(crate::ui::Answer::Main);
+            cancel = answer == Some(crate::ui::Answer::Cancel);
         });
         if go {
             self.state.finish_avc_import();
-        } else if !open {
+        } else if cancel || !open {
             self.state.avc_import = None;
         }
     }
@@ -290,7 +291,7 @@ impl PhosphorApp {
         let Some(file) = &self.state.mad_import else { return };
         let found = self.state.mad_probe.ready().cloned();
         let mut open = true;
-        let (mut new, mut add) = (false, false);
+        let (mut new, mut add, mut cancel) = (false, false, false);
         crate::ui::dialog(ctx, format!("{} Import from MadMapper", icon::DOWNLOAD_SIMPLE)).open(&mut open).resizable(true).default_width(460.0).show(ctx, |ui| {
             ui.label(egui::RichText::new(&file.name).strong());
             let [slices, groups, masks, lines, fixtures, _] = file.counts();
@@ -339,14 +340,15 @@ impl PhosphorApp {
                 crate::ui::hint(ui, "Looking at the pictures (their sizes, whether they're on this computer)…");
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
             }
-            ui.add_enabled_ui(found.is_some(), |ui| crate::ui::toolbar(ui, |ui| {
-                new = crate::ui::command(ui, crate::ui::label(icon::CHECK, "Open as a new project")).on_hover_text("A new project: the outputs, their slices and a layer for each picture").clicked();
-                add = crate::ui::command(ui, crate::ui::label(icon::PLUS, "Add to this project")).on_hover_text("Adds the outputs (with their slices) and the layers to the project that's open").clicked();
-            }));
+            let words = crate::ui::Answers { main: Some("Open as a new project"), other: Some("Add to this project"), other_tip: Some("Adds the outputs (with their slices) and the layers to the project that's open"), cancel: Some("Cancel"), main_off: found.is_none(), tip: Some("A new project: the outputs, their slices and a layer for each picture"), ..Default::default() };
+            let answer = crate::ui::answers(ui, &words);
+            new = answer == Some(crate::ui::Answer::Main);
+            add = answer == Some(crate::ui::Answer::Other) && found.is_some();
+            cancel = answer == Some(crate::ui::Answer::Cancel);
         });
         if new || add {
             self.state.finish_mad_import(new);
-        } else if !open {
+        } else if cancel || !open {
             self.state.mad_import = None;
         }
     }

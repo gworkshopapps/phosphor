@@ -386,13 +386,12 @@ pub fn privacy_notice(ctx: &egui::Context, st: &mut State, bench: bool) {
         return;
     }
     let (mut keep, mut off) = (false, false);
-    crate::ui::dialog(ctx, crate::ui::label(icon::SHIELD_CHECK, "Problem reports")).id(egui::Id::new("privacy_notice")).resizable(false).collapsible(false).default_width(460.0).show(ctx, |ui| {
+    crate::ui::dialog(ctx, crate::ui::label(icon::SHIELD_CHECK, "Problem reports")).id(egui::Id::new("privacy_notice")).resizable(false).default_width(460.0).show(ctx, |ui| {
         ui.add(egui::Label::new(SHARING_HELP).wrap());
         crate::ui::hint(ui, "Change it any time, or delete your reports: the brightness (sun) button at the top › Privacy.");
-        crate::ui::toolbar(ui, |ui| {
-            keep = crate::ui::action_button(ui, crate::ui::Act::Go, "Keep sharing").clicked();
-            off = crate::ui::command(ui, "Turn off").clicked();
-        });
+        let answer = crate::ui::answers(ui, &crate::ui::Answers { main: Some("Keep sharing"), cancel: Some("Turn off"), ..Default::default() });
+        keep = answer == Some(crate::ui::Answer::Main);
+        off = answer == Some(crate::ui::Answer::Cancel);
     });
     if keep || off {
         st.bug.send_problems = keep;
@@ -697,23 +696,6 @@ pub fn bug_window(ctx: &egui::Context, st: &mut State) {
             }
         }
         crate::ui::toolbar(ui, |ui| {
-            let can_send = crate::crash_report::endpoint().is_some() && !st.bug.sending && !st.bug.text.trim().is_empty();
-            if crate::ui::command_if(ui, can_send, format!("{} Send to the Phosphor team", icon::PAPER_PLANE_TILT))
-                .on_hover_text("Sends this report privately (no account needed). It's the one-click way.")
-                .on_disabled_hover_text(if crate::crash_report::endpoint().is_none() { "Sending isn't set up in this build: copy the report or file it on GitHub" } else { "Write what happened first" })
-                .clicked()
-            {
-                let text = report_text(st);
-                st.bug.sending = true;
-                let out = st.bug.bug_sent.clone();
-                let to = st.bug.send_problems.then(|| st.account.reporter());
-                crate::crash_report::send_bug(text, to, move |r| {
-                    *out.lock().unwrap() = Some(r);
-                });
-            }
-            if st.bug.sending {
-                ui.spinner();
-            }
             if crate::ui::command(ui, format!("{} File it on GitHub", icon::GITHUB_LOGO)).on_hover_text("Opens a prefilled issue on github.com/gworkshopapps/phosphor (needs a GitHub account; the report is public)").clicked() {
                 let title = st.bug.text.lines().next().unwrap_or("").chars().take(80).collect::<String>();
                 let title = if title.trim().is_empty() { "Bug report".to_string() } else { title };
@@ -741,7 +723,26 @@ pub fn bug_window(ctx: &egui::Context, st: &mut State) {
                 crate::os::reveal(&p);
             }
         });
-        crate::ui::help(ui, "Everything stays on this computer until you file or paste it.");
+        let can_send = crate::crash_report::endpoint().is_some() && !st.bug.sending && !st.bug.text.trim().is_empty();
+        let tip = if crate::crash_report::endpoint().is_none() {
+            "Sending isn't set up in this build: copy the report or file it on GitHub"
+        } else if st.bug.text.trim().is_empty() {
+            "Write what happened first"
+        } else {
+            "Sends this report privately (no account needed). It's the one-click way."
+        };
+        if st.bug.sending {
+            ui.spinner();
+        }
+        if crate::ui::answers(ui, &crate::ui::Answers { main: Some("Send to the Phosphor team"), main_off: !can_send, tip: Some(tip), note: Some("Everything stays on this computer until you file or paste it."), ..Default::default() }).is_some() {
+            let text = report_text(st);
+            st.bug.sending = true;
+            let out = st.bug.bug_sent.clone();
+            let to = st.bug.send_problems.then(|| st.account.reporter());
+            crate::crash_report::send_bug(text, to, move |r| {
+                *out.lock().unwrap() = Some(r);
+            });
+        }
     });
     st.bug.open = open;
     st.bug.detached = detached;

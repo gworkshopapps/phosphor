@@ -245,12 +245,11 @@ impl PhosphorApp {
         let thumbs = &mut st.thumbs;
         let window = crate::ui::dialog(ctx, "Projects");
         crate::ui::centred_on_open(ctx, window, egui::Id::new("projects_window"))
-            .collapsible(false)
             .resizable(true)
             .default_size([880.0, 560.0])
-            .min_size([560.0, 360.0])
+            .with(|w| w.min_size([560.0, 360.0]))
             .open(&mut open)
-            .show(ctx, |ui| {
+            .tight().show(ctx, |ui| {
                 egui::Panel::left("projects_sources").resizable(false).exact_size(190.0).show(ui, |ui| {
                     ui.add_space(4.0);
                     if crate::ui::action_button_sized(ui, crate::ui::Act::Go, format!("{} New project", icon::PLUS), egui::vec2(178.0, crate::ui::CONTROL_H + 6.0)).clicked() {

@@ -373,6 +373,10 @@ impl PhosphorApp {
         use super::Quick as Q;
         for name in names.split(',').filter(|n| !n.is_empty()) {
             #[cfg(not(target_arch = "wasm32"))]
+            if self.bench_window(ctx, name) {
+                continue;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             if name == "updateready" {
                 // The Update window and the top bar's button as they are once the new version is installed.
                 self.state.updater.show_ready();

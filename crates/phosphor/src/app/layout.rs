@@ -51,11 +51,10 @@ impl PhosphorApp {
     pub(crate) fn save_layout_window(&mut self, ctx: &egui::Context) {
         let Some(draft) = self.layout_draft.as_mut() else { return };
         let mut open = true;
-        let mut save = false;
-        crate::ui::dialog(ctx, format!("{} Save Layout", icon::LAYOUT)).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+        let (mut save, mut cancel) = (false, false);
+        crate::ui::dialog(ctx, format!("{} Save Layout", icon::LAYOUT)).open(&mut open).resizable(false).show(ctx, |ui| {
             ui.label("Saves where every panel is, including floating windows.");
-            crate::ui::toolbar(ui, |ui| {
-                ui.label("Name");
+            crate::ui::field(ui, "Name", |ui| {
                 let r = ui.text_edit_singleline(&mut draft.0);
                 // (Asked before the focus is taken back: Enter lets go of the field, and it never read as let go.)
                 save = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !draft.0.trim().is_empty();
@@ -65,7 +64,11 @@ impl PhosphorApp {
             if self.layouts.saved.iter().any(|l| l.name == draft.0.trim()) {
                 crate::ui::hint(ui, "Replaces the saved layout with this name.");
             }
-            save |= crate::ui::command_if(ui, !draft.0.trim().is_empty(), "Save").clicked();
+            match crate::ui::answers(ui, &crate::ui::Answers { main: Some("Save"), cancel: Some("Cancel"), main_off: draft.0.trim().is_empty(), ..Default::default() }) {
+                Some(crate::ui::Answer::Main) => save = true,
+                Some(_) => cancel = true,
+                None => {}
+            }
         });
         if save && let Some((name, startup)) = self.layout_draft.take() {
             let name = name.trim().to_string();
@@ -75,7 +78,7 @@ impl PhosphorApp {
             }
             self.state.notice = Some(format!("Saved layout \"{name}\""));
             self.install_native_menu();
-        } else if !open {
+        } else if cancel || !open {
             self.layout_draft = None;
         }
     }

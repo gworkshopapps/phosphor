@@ -210,16 +210,10 @@ pub(crate) fn make_room(ui: &mut egui::Ui, need: f32) {
     }
 }
 
-/// A dialog window: it opens in the middle of the app and can't fold up (egui puts a new window at the top left,
-/// over the menu bar). Chain `.open()`, `.default_width()`… and `.show()` as with any window.
-pub(crate) fn dialog<'a>(ctx: &egui::Context, title: impl Into<egui::WidgetText>) -> egui::Window<'a> {
-    egui::Window::new(title).collapsible(false).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center())
-}
-
 /// A dialog that comes back to the middle of the app every time it opens, not where it was last (the Projects window
 /// at start; owner 2026-12-09). Give the window this `id` too. While it stays where it was put, it also follows the
 /// app window's middle when that changes size (the app window is still growing on the first frames at start).
-pub(crate) fn centred_on_open<'a>(ctx: &egui::Context, window: egui::Window<'a>, id: egui::Id) -> egui::Window<'a> {
+pub(crate) fn centred_on_open<'a>(ctx: &egui::Context, window: Dialog<'a>, id: egui::Id) -> Dialog<'a> {
     let here = ctx.content_rect();
     let layer = egui::LayerId::new(egui::Order::Middle, id);
     let key = id.with("centred_for");

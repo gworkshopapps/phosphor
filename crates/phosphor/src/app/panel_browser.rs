@@ -45,7 +45,7 @@ impl PhosphorApp {
             .chain((0..pages.min(255)).map(|p| Tab::MyPanel(p as u8)))
             .filter(|t| !here.iter().any(|(h, ..)| h == t) && !detached.contains(t))
             .collect();
-        egui::Window::new(RichText::new(format!("{} Panels", icon::SQUARES_FOUR)).strong()).open(&mut open).default_pos(egui::pos2(40.0, 70.0)).default_width(320.0).resizable(true).collapsible(false).show(ctx, |ui| {
+        crate::ui::floating(ctx, format!("{} Panels", icon::SQUARES_FOUR)).open(&mut open).default_pos(egui::pos2(40.0, 70.0)).default_width(320.0).resizable(true).tight().show(ctx, |ui| {
             crate::ui::toolbar(ui, |ui| {
                 if crate::ui::command(ui, crate::ui::label(icon::ARROWS_IN, "Gather floating")).on_hover_text("Bring every floating panel back onto the screen").clicked() {
                     acts.push(Act::Gather);

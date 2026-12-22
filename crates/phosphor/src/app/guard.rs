@@ -6,6 +6,7 @@
 //! is the only safety there is. Nothing is asked when nothing would be lost.
 
 use super::*;
+use crate::ui::{Answer, Answers};
 
 /// An action waiting for its answer.
 pub(crate) enum Guarded {
@@ -43,7 +44,8 @@ fn question(g: &Guarded, showing: usize, edited: bool) -> (String, String, &'sta
         if showing > 0 {
             body.push(crate::ui::plural(showing, "Its output is showing: it changes at once.", "Its {0} outputs are showing: they change at once."));
         }
-        (title, body.join(" "), yes)
+        // (One a line: each is translated by itself.)
+        (title, body.join("\n"), yes)
     };
     match g {
         Guarded::Quit => (
@@ -81,6 +83,15 @@ impl PhosphorApp {
             self.perform(ctx, g);
             return;
         }
+        self.ask_first(ctx, g, showing, edited);
+    }
+
+    /// The question for `g` as it's asked with one output showing and edits not saved (bench pictures).
+    pub(crate) fn bench_question(&mut self, ctx: &egui::Context, g: Guarded) {
+        self.ask_first(ctx, g, 1, true);
+    }
+
+    fn ask_first(&mut self, ctx: &egui::Context, g: Guarded, showing: usize, edited: bool) {
         // Quitting with changes not saved: Save / Quit without saving / Cancel (owner, 2026-12-05).
         if matches!(g, Guarded::Quit) && edited {
             log::info!(target: "phosphor::action", "asking first: save changes before quitting?");
@@ -134,29 +145,23 @@ impl PhosphorApp {
     fn save_before_quit(&mut self, ctx: &egui::Context) {
         let Some(showing) = ctx.data(|d| d.get_temp::<usize>(egui::Id::new(SAVE_ASK))) else { return };
         let name = self.state.project_path.as_deref().and_then(|p| std::path::Path::new(p).file_stem()).map(|n| n.to_string_lossy().into_owned());
-        let (mut save, mut discard, mut cancel) = (false, false, false);
-        let modal = egui::Modal::new(egui::Id::new("phosphor_save_before_quit")).show(ctx, |ui| {
-            ui.set_width(380.0);
-            crate::ui::heading(ui, "Save changes before quitting?");
-            let mut body = match &name {
-                Some(n) => format!("\"{n}\" has changes that aren't saved."),
-                None => "This project has never been saved.".to_string(),
-            };
-            if showing > 0 {
-                body.push_str(&crate::ui::plural(showing, " Its output is on screen and goes dark.", " Its {0} outputs are on screen and go dark."));
-            }
+        let mut body = match &name {
+            Some(n) => format!("\"{n}\" has changes that aren't saved."),
+            None => "This project has never been saved.".to_string(),
+        };
+        if showing > 0 {
+            // (A line of its own: each is translated by itself.)
+            body.push('\n');
+            body.push_str(&crate::ui::plural(showing, "Its output is on screen and goes dark.", "Its {0} outputs are on screen and go dark."));
+        }
+        let words = Answers { main: Some(if name.is_some() { "Save and quit" } else { "Save…" }), danger: Some("Quit without saving"), cancel: Some("Cancel"), ..Default::default() };
+        let Some(answer) = crate::ui::question(ctx, "phosphor_save_before_quit", "Save changes before quitting?", &words, |ui| {
             ui.label(body);
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                save = crate::ui::action_button(ui, crate::ui::Act::Go, if name.is_some() { "Save and quit" } else { "Save…" }).clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.command);
-                discard = crate::ui::danger_button(ui, "Quit without saving").clicked();
-                cancel = crate::ui::command(ui, "Cancel").clicked();
-            });
-        });
-        if !(save || discard || cancel || modal.should_close()) {
+        }) else {
             ctx.request_repaint();
             return;
-        }
+        };
+        let (save, discard) = (answer == Answer::Main, answer == Answer::Danger);
         ctx.data_mut(|d| d.remove::<usize>(egui::Id::new(SAVE_ASK)));
         if save {
             if name.is_some() {
@@ -183,17 +188,11 @@ impl PhosphorApp {
     fn unsaved_from_last_time(&mut self, ctx: &egui::Context) {
         let Some(path) = self.unsaved_at_start.clone() else { return };
         let name = std::path::Path::new(&path).file_stem().map_or(path.clone(), |n| n.to_string_lossy().into_owned());
-        let (mut keep, mut saved) = (false, false);
-        egui::Modal::new(egui::Id::new("phosphor_unsaved_last_time")).show(ctx, |ui| {
-            ui.set_width(400.0);
-            crate::ui::heading(ui, "Changes from last time weren't saved");
+        let words = Answers { main: Some("Keep the changes"), danger: Some("Open the saved file"), ..Default::default() };
+        let answer = crate::ui::question(ctx, "phosphor_unsaved_last_time", "Changes from last time weren't saved", &words, |ui| {
             ui.label(format!("Phosphor closed with changes to \"{name}\" that aren't in its file. Go on with them, or open the file as it was saved?"));
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                keep = crate::ui::action_button(ui, crate::ui::Act::Go, "Keep the changes").clicked();
-                saved = crate::ui::command(ui, "Open the saved file").clicked();
-            });
         });
+        let (keep, saved) = (answer == Some(Answer::Main), answer == Some(Answer::Danger));
         if keep {
             self.state.mark_unsaved();
             self.unsaved_at_start = None;

@@ -52,7 +52,7 @@ mod online;
 #[cfg(not(target_arch = "wasm32"))]
 mod live_data;
 #[cfg(not(target_arch = "wasm32"))]
-mod light_library;
+pub(crate) mod light_library;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use light_library::*;
 #[cfg(not(target_arch = "wasm32"))]
@@ -91,9 +91,9 @@ mod stage;
 mod scopes;
 mod setlist;
 #[cfg(not(target_arch = "wasm32"))]
-mod scanner;
+pub(crate) mod scanner;
 #[cfg(not(target_arch = "wasm32"))]
-mod led_scan;
+pub(crate) mod led_scan;
 mod slice_tree;
 mod inspect;
 mod guides;

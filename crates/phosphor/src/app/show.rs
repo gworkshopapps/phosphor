@@ -39,7 +39,7 @@ impl PhosphorApp {
             return;
         }
         let mut open = true;
-        crate::ui::dialog(ctx, format!("{} Export Show", icon::PACKAGE)).open(&mut open).collapsible(false).resizable(false).default_width(420.0).show(ctx, |ui| {
+        crate::ui::dialog(ctx, format!("{} Export Show", icon::PACKAGE)).open(&mut open).resizable(false).default_width(420.0).show(ctx, |ui| {
             #[cfg(target_arch = "wasm32")]
             ui.label("Export Show is available in the desktop app.");
             #[cfg(not(target_arch = "wasm32"))]
@@ -105,8 +105,8 @@ impl PhosphorApp {
                         if missing > 0 {
                             ui.colored_label(crate::theme::WARN, crate::ui::plural(missing as usize, "{0} file can't be found and will be left out", "{0} files can't be found and will be left out"));
                         }
-                        ui.add_space(4.0);
-                        if crate::ui::command_if(ui, !st.export.name.trim().is_empty(), label_text(icon::PACKAGE, "Choose folder and export…")).clicked() {
+                        let words = crate::ui::Answers { main: Some("Choose folder and export…"), main_off: st.export.name.trim().is_empty(), ..Default::default() };
+                        if crate::ui::answers(ui, &words).is_some() {
                             st.dialogs.pick_folder(crate::dialogs::Purpose::ExportShow);
                         }
                     }

@@ -962,7 +962,7 @@ const MANUAL_STEPS: &[&str] = if cfg!(windows) {
 /// The Update window (Help › Check for Updates, or the top bar button).
 pub fn update_window(ctx: &egui::Context, up: &mut Updater) {
     let (mut open, mut detached) = (up.window, up.detached);
-    crate::ui::tool_window_placed(ctx, &format!("{} Update Phosphor", icon::ARROW_CIRCLE_UP), &mut open, &mut detached, 440.0, true, |ui| {
+    crate::ui::tool_window_placed(ctx, &format!("{} Update Phosphor", icon::ARROW_CIRCLE_UP), &mut open, &mut detached, 560.0, true, |ui| {
         ui.label(format!("You have Phosphor {}.", env!("CARGO_PKG_VERSION")));
         crate::ui::toggle(ui, &mut up.auto, "Install updates by themselves").on_hover_text("Phosphor checks when it opens and every hour; a new version downloads and installs in the background, and opens when you relaunch");
         #[cfg(not(target_arch = "wasm32"))]
@@ -971,7 +971,7 @@ pub fn update_window(ctx: &egui::Context, up: &mut Updater) {
         }
         match up.status.clone() {
             Status::Idle => {
-                if crate::ui::command(ui, "Check now").clicked() {
+                if crate::ui::answers(ui, &crate::ui::Answers { main: Some("Check now"), ..Default::default() }).is_some() {
                     up.check(ctx);
                 }
             }
@@ -983,7 +983,7 @@ pub fn update_window(ctx: &egui::Context, up: &mut Updater) {
             }
             Status::UpToDate => {
                 ui.colored_label(crate::theme::accent(), "You're up to date.");
-                if crate::ui::command(ui, "Check again").clicked() {
+                if crate::ui::answers(ui, &crate::ui::Answers { other: Some("Check again"), ..Default::default() }).is_some() {
                     up.check(ctx);
                 }
             }
@@ -994,23 +994,21 @@ pub fn update_window(ctx: &egui::Context, up: &mut Updater) {
                         ui.add(egui::Label::new(egui::RichText::new(r.notes.trim()).small()).wrap());
                     });
                 }
-                crate::ui::toolbar(ui, |ui| {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if r.zip.is_some() && crate::ui::command(ui, format!("{} Download and install", icon::DOWNLOAD_SIMPLE)).clicked() {
-                        up.install();
-                    }
-                    if crate::ui::command(ui, "Release page").clicked() {
-                        ctx.open_url(egui::OpenUrl::new_tab(r.page.clone()));
-                    }
-                    if crate::ui::command(ui, "Skip this version").clicked() {
-                        up.skipped = r.version.clone();
-                        up.window = false;
-                    }
-                });
                 if r.zip.is_none() {
                     crate::ui::hint(ui, "This release has no download for this computer: see its page.");
                 }
-                crate::ui::help(ui, "Your projects, layouts and settings stay as they are.");
+                let here = r.zip.is_some() && cfg!(not(target_arch = "wasm32"));
+                let words = crate::ui::Answers { main: Some(if here { "Download and install" } else { "Release page" }), other: here.then_some("Release page"), cancel: Some("Skip this version"), note: Some("Your projects, layouts and settings stay as they are."), ..Default::default() };
+                match crate::ui::answers(ui, &words) {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Some(crate::ui::Answer::Main) if here => up.install(),
+                    Some(crate::ui::Answer::Cancel) => {
+                        up.skipped = r.version.clone();
+                        up.window = false;
+                    }
+                    Some(_) => ctx.open_url(egui::OpenUrl::new_tab(r.page.clone())),
+                    None => {}
+                }
             }
             Status::Downloading(r) => {
                 crate::ui::toolbar(ui, |ui| {
@@ -1024,18 +1022,21 @@ pub fn update_window(ctx: &egui::Context, up: &mut Updater) {
                     crate::ui::state_badge(ui, format!("{} READY", icon::CHECK_CIRCLE), crate::theme::accent());
                     ui.label(egui::RichText::new("The new Phosphor is installed.").strong());
                 });
-                #[cfg(not(target_arch = "wasm32"))]
-                if crate::ui::big_action_button(ui, crate::ui::Act::Go, format!("{} Relaunch now", icon::ARROW_CLOCKWISE)).on_hover_text("Closes Phosphor and opens the new version (the show stops for a few seconds)").clicked() {
-                    relaunch(ctx, &path);
+                crate::ui::hint(ui, "Or keep playing; the new version opens next time.");
+                let words = crate::ui::Answers { main: Some("Relaunch now"), cancel: Some("Later"), tip: Some("Closes Phosphor and opens the new version (the show stops for a few seconds)"), ..Default::default() };
+                match crate::ui::answers(ui, &words) {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Some(crate::ui::Answer::Main) => relaunch(ctx, &path),
+                    Some(_) => up.window = false,
+                    None => {}
                 }
                 #[cfg(target_arch = "wasm32")]
                 let _ = path;
-                crate::ui::hint(ui, "Or keep playing; the new version opens next time.");
             }
             Status::Downloaded(path) => {
                 ui.label("Downloaded. Phosphor isn't running from an app bundle, so drag the new app to Applications yourself.");
                 #[cfg(not(target_arch = "wasm32"))]
-                if crate::ui::command(ui, "Show in Finder").clicked() {
+                if crate::ui::answers(ui, &crate::ui::Answers { main: Some("Show in Finder"), ..Default::default() }).is_some() {
                     crate::os::reveal(&path);
                 }
                 #[cfg(target_arch = "wasm32")]
@@ -1049,36 +1050,33 @@ pub fn update_window(ctx: &egui::Context, up: &mut Updater) {
                 for step in MANUAL_STEPS {
                     ui.label(*step);
                 }
-                crate::ui::toolbar(ui, |ui| {
-                    let url = r.zip.clone().unwrap_or_else(|| r.page.clone());
-                    if crate::ui::command(ui, egui::RichText::new(format!("{} Download Phosphor {}", icon::DOWNLOAD_SIMPLE, r.version)).color(crate::theme::accent())).clicked() {
-                        ctx.open_url(egui::OpenUrl::new_tab(url));
+                let get = format!("Download Phosphor {}", r.version);
+                let words = crate::ui::Answers { main: Some(&get), other: Some("Release page"), cancel: Some("Try again"), note: Some("Your projects, layouts and settings stay as they are."), ..Default::default() };
+                match crate::ui::answers(ui, &words) {
+                    Some(crate::ui::Answer::Main) => ctx.open_url(egui::OpenUrl::new_tab(r.zip.clone().unwrap_or_else(|| r.page.clone()))),
+                    Some(crate::ui::Answer::Other) => ctx.open_url(egui::OpenUrl::new_tab(r.page.clone())),
+                    Some(_) => {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            up.status = Status::Available(r.clone());
+                            up.install();
+                        }
                     }
-                    if crate::ui::command(ui, "Release page").clicked() {
-                        ctx.open_url(egui::OpenUrl::new_tab(r.page.clone()));
-                    }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if crate::ui::command(ui, "Try again").clicked() {
-                        up.status = Status::Available(r.clone());
-                        up.install();
-                    }
-                });
-                crate::ui::help(ui, "Your projects, layouts and settings stay as they are.");
+                    None => {}
+                }
             }
             Status::Failed(e) => {
                 ui.colored_label(crate::theme::WARN, e);
-                crate::ui::toolbar(ui, |ui| {
-                    if crate::ui::command(ui, "Try again").clicked() {
-                        up.check(ctx);
-                    }
-                    if crate::ui::command(ui, "Release page").clicked() {
-                        ctx.open_url(egui::OpenUrl::new_tab(RELEASES_PAGE));
-                    }
-                });
+                match crate::ui::answers(ui, &crate::ui::Answers { main: Some("Try again"), other: Some("Release page"), ..Default::default() }) {
+                    Some(crate::ui::Answer::Main) => up.check(ctx),
+                    Some(_) => ctx.open_url(egui::OpenUrl::new_tab(RELEASES_PAGE)),
+                    None => {}
+                }
             }
         }
     });
-    up.window = open;
+    // (Also shut from inside: Skip this version, Later.)
+    up.window &= open;
     up.detached = detached;
 }
 
