@@ -30,8 +30,6 @@ jobs:
           - { arch: arm64, runner: ubuntu-22.04-arm, ffmpeg: linuxarm64, cache: linux-arm-2204 }
           - { arch: x86_64, runner: ubuntu-22.04, ffmpeg: linux64, cache: linux-x64-2204 }
     runs-on: ${{ matrix.runner }}
-    # New (2026-12): until the PC build has proven itself, it failing never fails the run a release waits for.
-    continue-on-error: ${{ matrix.arch == 'x86_64' }}
     env:
       CARGO_TERM_COLOR: never
     steps:

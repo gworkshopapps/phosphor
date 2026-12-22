@@ -125,19 +125,26 @@ if [ -n "$WIN_RUN" ]; then
     echo "Adding the Windows build from run $WIN_RUN"
   fi
 fi
-# The Linux packages (ARM for the Raspberry Pi, x86_64 for PCs), when their build of this code succeeded (optional).
+# The Linux packages (ARM for the Raspberry Pi, x86_64 for PCs), each as .tar.gz and .deb. All four, always: a copy
+# installed one way finds its next version only under that name.
 LINUX_RUN=$(bash scripts/ci-run.sh linux.yml --success || true)
 rm -rf dist/linux
-# (The PC one goes out only with LINUX_X64=1, until its first release is agreed.)
-for arch in arm64 ${LINUX_X64:+x86_64}; do
-  if [ -n "$LINUX_RUN" ] && gh run download "$LINUX_RUN" -R gworkshopapps/phosphor -n "Phosphor-linux-$arch" -D dist/linux 2>/dev/null; then
-    ASSETS="$ASSETS dist/linux/Phosphor-linux-$arch.tar.gz"
-    echo "Adding the Linux $arch build from run $LINUX_RUN"
-  fi
-  # Its .deb goes out from the same release on (LINUX_X64=1) as the PC build.
-  if [ -n "${LINUX_X64:-}" ] && gh run download "$LINUX_RUN" -R gworkshopapps/phosphor -n "Phosphor-linux-$arch-deb" -D dist/linux 2>/dev/null; then
-    ASSETS="$ASSETS dist/linux/Phosphor-linux-$arch.deb"
-  fi
+for arch in arm64 x86_64; do
+  for kind in "" -deb; do
+    name="Phosphor-linux-$arch$kind"
+    file="dist/linux/$arch$kind/Phosphor-linux-$arch$([ -n "$kind" ] && echo .deb || echo .tar.gz)"
+    for try in 1 2 3; do
+      rm -rf "dist/linux/$arch$kind"
+      gh run download "$LINUX_RUN" -R gworkshopapps/phosphor -n "$name" -D "dist/linux/$arch$kind" && break
+      sleep 10
+    done
+    if [ ! -f "$file" ]; then
+      echo "No $(basename "$file") from the Linux build (run ${LINUX_RUN:-none}): nothing published." >&2
+      exit 1
+    fi
+    ASSETS="$ASSETS $file"
+  done
+  echo "Adding the Linux $arch build from run $LINUX_RUN"
 done
 # The build for older Intel Macs (macOS 10.15+), when its build of this code succeeded (optional, like Linux).
 INTEL_RUN=$(bash scripts/ci-run.sh mac-intel.yml --success || true)

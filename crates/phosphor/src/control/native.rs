@@ -343,6 +343,13 @@ pub all: Vec<String>,
 pub open: Vec<String>,
 }
 
+/// One of Phosphor's own MIDI ports. Linux lists every program's open ports as devices, so the port that answers a
+/// controller shows up as an input: opened, Phosphor heard its own answers (2026-12-22). (Linux names a port
+/// "program:port client:number".)
+pub fn is_own_port(name: &str) -> bool {
+    cfg!(target_os = "linux") && ["Phosphor:phosphor-", "Phosphor clock:phosphor-", "Phosphor timecode:phosphor-"].iter().any(|p| name.starts_with(p))
+}
+
 /// Opens every MIDI input except the disabled ones (or just those in `only`), and the outputs of the same devices (feedback).
 pub fn connect_midi(
     tx: mpsc::Sender<Incoming>,
@@ -357,6 +364,9 @@ pub fn connect_midi(
     let Ok(probe) = midir::MidiInput::new("Phosphor") else { return MidiSet { inputs, outputs, all, open } };
     for port in probe.ports() {
         let name = probe.port_name(&port).unwrap_or_else(|_| "MIDI".into());
+        if is_own_port(&name) {
+            continue;
+        }
         all.push(name.clone());
         if disabled.contains(&name) || only.is_some_and(|o| !o.contains(&name)) {
             continue;

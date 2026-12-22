@@ -78,5 +78,5 @@ impl Drop for ClockOut {
 
 /// Every MIDI output on the system, by name.
 pub fn outputs() -> Vec<String> {
-    midir::MidiOutput::new("Phosphor").map(|o| o.ports().iter().filter_map(|p| o.port_name(p).ok()).collect()).unwrap_or_default()
+    midir::MidiOutput::new("Phosphor").map(|o| o.ports().iter().filter_map(|p| o.port_name(p).ok()).filter(|n| !super::native::is_own_port(n)).collect()).unwrap_or_default()
 }

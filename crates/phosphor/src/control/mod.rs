@@ -652,7 +652,7 @@ impl ControlHub {
                 let Ok(probe) = midir::MidiInput::new("Phosphor devices") else { return };
                 let mut last: Option<Vec<(String, String)>> = None;
                 loop {
-                    let mut ports: Vec<_> = probe.ports().iter().filter_map(|p| Some((probe.port_name(p).ok()?, p.id()))).collect();
+                    let mut ports: Vec<_> = probe.ports().iter().filter_map(|p| Some((probe.port_name(p).ok()?, p.id()))).filter(|(n, _)| !native::is_own_port(n)).collect();
                     ports.sort();
                     if last.as_ref() != Some(&ports) {
                         let names = ports.iter().map(|(n, _)| n.clone()).collect();

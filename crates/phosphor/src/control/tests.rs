@@ -1085,6 +1085,16 @@ fn only_while_on_screen() {
 
 /// A controller dropped by a USB hub and plugged back: the watcher tells which came and which went.
 #[test]
+fn phosphors_own_midi_ports_are_no_devices() {
+    for own in ["Phosphor:phosphor-out 132:0", "Phosphor:phosphor-in 129:0", "Phosphor clock:phosphor-clock 133:0", "Phosphor timecode:phosphor-mtc 134:0"] {
+        assert_eq!(super::native::is_own_port(own), cfg!(target_os = "linux"), "{own}");
+    }
+    for device in ["nanoKONTROL2:nanoKONTROL2 _ SLIDER/KNOB 24:0", "Midi Through:Midi Through Port-0 14:0", "Phosphor Test Knobs"] {
+        assert!(!super::native::is_own_port(device), "{device}");
+    }
+}
+
+#[test]
 fn midi_devices_coming_and_going_are_told_apart() {
     let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
     let (came, went) = super::device_changes(&s(&["IAC Bus", "nanoKONTROL2"]), &s(&["IAC Bus"]));
