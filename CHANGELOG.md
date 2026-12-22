@@ -4,6 +4,18 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.81 (2026-12-22)
+- With two copies of Phosphor open, each one keeps its own show. If one closes by itself, it comes back with that show.
+- Changed: a second copy opened without a file now starts with a new project (Phosphor's opening picture), not with the
+  first copy's show.
+- Following another Phosphor no longer saves the other one's show into your own project file.
+- Importing from Resolume, VDMX or MadMapper asks first when you have unsaved changes or an output open.
+- A project on an external drive: when the file on the drive is newer than the copy on this computer, the file on the
+  drive opens. The other one stays in Open Recent.
+- A project saved by a newer Phosphor: Phosphor says so, and Autosave leaves the file alone until you save it yourself.
+- On a computer without a graphics driver, the hint about the driver no longer hides a message about your project.
+- Mac: a clearer arrow in the install window.
+
 ## 0.5.80 (2026-12-22)
 - New: Phosphor for Linux on Intel and AMD, as a preview, for Ubuntu, Debian and others. Not there yet on Linux:
   capturing a screen or window, NDI, video tracking and Remove Background. Syphon is only on the Mac.

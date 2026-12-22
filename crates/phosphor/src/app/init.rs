@@ -677,7 +677,10 @@ impl PhosphorApp {
         if app.state.render_state.as_ref().is_some_and(|rs| rs.adapter.get_info().device_type == eframe::wgpu::DeviceType::Cpu) {
             let n = "No graphics card driver was found, so the picture is drawn by the processor and will be very slow. Install the driver for this computer's graphics card, then restart Phosphor.";
             log::warn!(target: "phosphor::gpu", "{n}");
-            app.state.notice = Some(n.into());
+            // (What was just said about the project stays: this hint comes again at the next start.)
+            if app.state.notice.is_none() {
+                app.state.notice = Some(n.into());
+            }
             app.heartbeat.slow = true;
         }
         // (PHOSPHOR_NOTICE = a message to show in the bar, for pictures of it.)
