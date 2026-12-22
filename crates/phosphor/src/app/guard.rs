@@ -18,6 +18,8 @@ pub(crate) enum Guarded {
     Template(usize),
     /// A project opened from the account: (id, name, the project).
     FromAccount(String, String, Box<Composition>),
+    /// The Resolume, VDMX or MadMapper project waiting in its import window, as a new project.
+    Import,
     /// A project file (File › Open, Open Recent, the Projects window, the Finder); `true` = from the Projects
     /// window, which comes back when the file couldn't be opened (so another can be picked).
     OpenFile(String, bool),
@@ -59,6 +61,7 @@ fn question(g: &Guarded, showing: usize, edited: bool) -> (String, String, &'sta
             "Close outputs",
         ),
         Guarded::NewProject => replaced("Start a new project?".into(), "New project"),
+        Guarded::Import => replaced("Open the import as a new project?".into(), "Open"),
         Guarded::Template(k) => replaced(format!("New project from \"{}\"?", phosphor_engine::TEMPLATES.get(*k).map_or("", |t| t.0)), "New project"),
         Guarded::FromAccount(_, name, _) => replaced(format!("Open \"{name}\" from your account?"), "Open"),
         Guarded::OpenFile(path, _) => replaced(format!("Open \"{}\"?", std::path::Path::new(path).file_stem().map_or(path.as_str().into(), |n| n.to_string_lossy())), "Open"),
@@ -70,7 +73,7 @@ fn needs_asking(g: &Guarded, showing: usize, edited: bool) -> bool {
     match g {
         Guarded::Quit => showing > 0 || edited,
         Guarded::OutputsOff => showing > 0,
-        Guarded::NewProject | Guarded::Template(_) | Guarded::FromAccount(..) | Guarded::OpenFile(..) => showing > 0 || edited,
+        Guarded::NewProject | Guarded::Import | Guarded::Template(_) | Guarded::FromAccount(..) | Guarded::OpenFile(..) => showing > 0 || edited,
     }
 }
 
@@ -222,6 +225,13 @@ impl PhosphorApp {
                 st.cloud_project = None;
                 st.notice = Some("New project".into());
             }
+            Guarded::Import => {
+                if st.mad_import.is_some() {
+                    st.finish_mad_import(true);
+                } else {
+                    st.finish_avc_import();
+                }
+            }
             Guarded::Template(k) => {
                 let Some((name, _, make)) = phosphor_engine::TEMPLATES.get(k).copied() else { return };
                 st.load_composition(make());
@@ -230,10 +240,11 @@ impl PhosphorApp {
                 st.notice = Some(format!("New project from \"{name}\""));
             }
             Guarded::FromAccount(id, name, comp) => {
+                let newer = comp.made_by_newer();
                 st.load_composition(*comp);
                 st.project_path = None;
                 st.account_ui.name = name.clone();
-                st.notice = Some(format!("Opened {name} from your account"));
+                st.notice = Some(if newer { crate::ui::notice::problem(NEWER) } else { format!("Opened {name} from your account") });
                 st.cloud_project = Some((id, name));
             }
             Guarded::OpenFile(path, from_projects) => {
@@ -257,7 +268,7 @@ mod tests {
         assert!(needs_asking(&Guarded::Quit, 1, false));
         assert!(needs_asking(&Guarded::Quit, 0, true), "quitting with unsaved changes asks to save (owner, 2026-12-05)");
         assert!(!needs_asking(&Guarded::Quit, 0, false));
-        for g in [Guarded::NewProject, Guarded::Template(0), Guarded::OpenFile("/shows/Club.phosphor".into(), false)] {
+        for g in [Guarded::NewProject, Guarded::Import, Guarded::Template(0), Guarded::OpenFile("/shows/Club.phosphor".into(), false)] {
             assert!(!needs_asking(&g, 0, false), "a saved project with no output open is replaced at once");
             assert!(needs_asking(&g, 0, true), "unsaved edits");
             assert!(needs_asking(&g, 2, false), "on the outputs");

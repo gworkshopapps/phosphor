@@ -25,7 +25,7 @@ impl SafeStart {
 /// While this file is there the question hasn't been answered (it holds the copy's path): Phosphor closed before that
 /// asks again on the next start.
 fn asking() -> Option<PathBuf> {
-    dir().map(|d| d.join("safe-start"))
+    dir().map(|d| super::copies::named(&d, "safe-start", super::copies::number(), ""))
 }
 
 /// The question is answered.
@@ -62,23 +62,22 @@ fn in_a_loop(crashes: &[u64], started: u64) -> bool {
     crashes.len() >= LOOP && crashes.last().is_some_and(|last| *last >= started)
 }
 
+/// What the show in a snapshot is called: its file's name, its name in the account, or "My show".
+pub(super) fn name_in(snap: &serde_json::Value) -> String {
+    let of = snap.get("of");
+    let path = of.and_then(|o| o.get("path")).and_then(|p| p.as_str()).and_then(|p| Path::new(p).file_stem()).map(|n| n.to_string_lossy().into_owned());
+    let account = || of.and_then(|o| o.get("cloud")).and_then(|c| c.get(1)).and_then(|n| n.as_str()).map(str::to_string);
+    path.or_else(account).unwrap_or_else(|| "My show".into())
+}
+
 /// The show in a snapshot's text as a project file in `folder` (or the `kept` one, from the last time it was asked).
 fn keep(text: &str, folder: &Path, now: u64, kept: Option<PathBuf>) -> Option<SafeStart> {
     let snap: serde_json::Value = serde_json::from_str(text).ok()?;
     let comp = snap.get("comp").filter(|c| !c.is_null())?;
-    let of = snap.get("of");
-    let path = of.and_then(|o| o.get("path")).and_then(|p| p.as_str()).and_then(|p| Path::new(p).file_stem()).map(|n| n.to_string_lossy().into_owned());
-    let account = || of.and_then(|o| o.get("cloud")).and_then(|c| c.get(1)).and_then(|n| n.as_str()).map(str::to_string);
-    let name = path.or_else(account).unwrap_or_else(|| "My show".into());
+    let name = name_in(&snap);
     let copy = match kept {
         Some(copy) => copy,
-        None => {
-            std::fs::create_dir_all(folder).ok()?;
-            let file: String = name.chars().map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { '-' } else { c }).take(80).collect();
-            let copy = folder.join(format!("{file} {}.phosphor", crate::backups::stamp(now)));
-            crate::project_files::write_whole(&copy, serde_json::to_vec(comp).ok()?).ok()?;
-            copy
-        }
+        None => super::keep_in(folder, &name, now, &serde_json::to_vec(comp).ok()?)?,
     };
     Some(SafeStart { name, copy })
 }
@@ -100,7 +99,7 @@ mod tests {
     fn the_show_left_out_is_kept_as_a_project_file() {
         let folder = std::env::temp_dir().join(format!("phosphor-safe-start-{}", std::process::id()));
         let comp = phosphor_engine::Composition { width: 654, ..Default::default() };
-        let of = super::super::ProjectOf { path: Some("/shows/Friday Night.phosphor".into()), cloud: None, edited: true };
+        let of = super::super::ProjectOf { path: Some("/shows/Friday Night.phosphor".into()), cloud: None, edited: true, led: false };
         let text = serde_json::to_string(&Snapshot { comp: Some(std::sync::Arc::new(comp)), of: Some(of), ..Default::default() }).unwrap();
         let safe = keep(&text, &folder, 1_797_956_061, None).unwrap();
         assert_eq!(safe.name, "Friday Night");

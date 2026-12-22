@@ -49,12 +49,32 @@ impl PhosphorApp {
                 }
                 let of = s.of.clone().unwrap_or_default();
                 (self.state.project_path, self.state.cloud_project) = (of.path, of.cloud);
+                self.state.set_led(of.led);
                 if let Some(dock) = dock_of(&s) {
                     (self.dock, self.detached) = (dock, s.detached.clone());
                 }
                 self.restore(s);
             }
             None => self.report_last_end(),
+        }
+    }
+
+    /// Once, a minute after the start: shows of other copies of Phosphor that ended by themselves and didn't come
+    /// back are kept as project files (`recovery::copies`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn keep_left_shows(&mut self, now: f64) {
+        let due = *self.keep_left_at.get_or_insert(now + 60.0);
+        if now < due {
+            return;
+        }
+        self.keep_left_at = Some(f64::INFINITY);
+        let kept = crate::recovery::copies::keep_left();
+        for (name, file) in &kept {
+            log::info!("kept the show of a copy that didn't come back: {name}");
+            self.state.add_recent(file);
+        }
+        if let Some((name, file)) = kept.first() {
+            self.state.notice = Some(crate::ui::notice::problem(format!("Another open Phosphor ended by itself with unsaved work in \"{name}\". It's kept in File › Open Recent ({}).", file.display())));
         }
     }
 
@@ -158,8 +178,9 @@ impl PhosphorApp {
         let snap = self.snapshot();
         self.saver.finish();
         if self.safe_start.is_none()
-            && let (Ok(json), Some(dir)) = (serde_json::to_string(&snap), crate::show::storage_dir()) {
-            let _ = crate::project_files::write_whole(&dir.join("recovery.json"), json);
+            && let Ok(json) = serde_json::to_string(&snap)
+        {
+            crate::recovery::write_now(&json);
         }
         // Lost again within 10 minutes of the last time: start next time through the card's next way in.
         if crate::recovery::recent_device_losses(600) > 0
@@ -195,7 +216,7 @@ impl PhosphorApp {
             streaming: st.stream.running(),
             selected: st.selected,
             video_positions: st.core.lock().media.positions(),
-            of: Some(crate::recovery::ProjectOf { path: st.project_path.clone(), cloud: st.cloud_project.clone(), edited: st.edited() }),
+            of: Some(crate::recovery::ProjectOf { path: st.project_path.clone(), cloud: st.cloud_project.clone(), edited: st.edited(), led: st.led() }),
         }
     }
 

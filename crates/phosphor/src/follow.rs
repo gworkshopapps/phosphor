@@ -442,13 +442,20 @@ impl crate::app::State {
     /// Once per rendered frame: a follower loads the leader's latest project, follows its beat and movies and
     /// returns the leader's show time; a leader with followers publishes. Returns the time to render at.
     pub fn follow_frame(&mut self, now: f64) -> f64 {
-        if let Some(link) = self.following.as_mut() {
-            if let Some(json) = link.poll() {
-                match Composition::from_json(&json) {
-                    Ok(c) => self.comp = merge(c, &self.comp),
-                    Err(e) => link.status = format!("the leader's project didn't load: {e}"),
+        if let Some(json) = self.following.as_mut().and_then(Link::poll) {
+            match Composition::from_json(&json) {
+                Ok(c) => {
+                    self.step_aside();
+                    self.comp = merge(c, &self.comp);
+                }
+                Err(e) => {
+                    if let Some(link) = self.following.as_mut() {
+                        link.status = format!("the leader's project didn't load: {e}");
+                    }
                 }
             }
+        }
+        if let Some(link) = self.following.as_mut() {
             let Some(show) = link.show_time() else { return now };
             if let Some((bpm, beats)) = link.beats(show) {
                 self.clock.follow_audio = false;

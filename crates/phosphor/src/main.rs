@@ -252,6 +252,7 @@ fn console_for_flags() {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
+    phosphor_engine::set_app_version(env!("CARGO_PKG_VERSION"));
     let args: Vec<String> = std::env::args().collect();
     #[cfg(windows)]
     if args.len() > 1 {
@@ -376,6 +377,7 @@ fn startup_failed(error: &str, graphics: bool, quiet: bool) {
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
+    phosphor_engine::set_app_version(env!("CARGO_PKG_VERSION"));
     use eframe::wasm_bindgen::JsCast as _;
 
     wasm_bindgen_futures::spawn_local(async {

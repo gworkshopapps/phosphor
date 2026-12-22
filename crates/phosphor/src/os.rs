@@ -30,6 +30,11 @@ pub fn open(path: impl AsRef<Path>) {
     };
 }
 
+/// Starts an app (macOS bundle) as a process of its own, whether or not it's running already.
+pub fn open_another(app: impl AsRef<Path>) {
+    let _ = Command::new("open").arg("-n").arg(app.as_ref()).spawn();
+}
+
 /// Opens a web page in one browser (`web_media::BROWSERS` names: "brave", "chrome"…), so a sign-in lands where
 /// Phosphor reads it from; the default browser when that one can't be opened.
 pub fn open_url_in(browser: &str, url: &str) {

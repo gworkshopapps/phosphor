@@ -47,6 +47,8 @@ pub struct ProjectOf {
     /// The account's id and name of it.
     pub cloud: Option<(String, String)>,
     pub edited: bool,
+    /// It's the project of the Phosphor this one follows, not one of this computer's own.
+    pub led: bool,
 }
 
 /// A snapshot from its text. The project goes through `Composition::from_json`, like one from a file (older ones are
@@ -64,7 +66,7 @@ fn dir() -> Option<PathBuf> {
 }
 
 fn snapshot_path() -> Option<PathBuf> {
-    dir().map(|d| d.join("recovery.json"))
+    dir().map(|d| copies::snapshot_of(&d, copies::number()))
 }
 
 // Each running copy has its own marker and heartbeat, named by its process id: two copies open at once (say an old one
@@ -85,7 +87,24 @@ fn busy_path(pid: u32) -> Option<PathBuf> {
 
 mod busy;
 pub use busy::busy;
+pub mod copies;
 pub mod safe_start;
+
+/// Keeps a project (its JSON) as a file of its own in the settings folder's Recovered folder: work that would be lost
+/// otherwise. None = it couldn't be written.
+pub fn keep_project(name: &str, json: &[u8]) -> Option<PathBuf> {
+    keep_in(&dir()?.join("Recovered"), name, unix_now(), json)
+}
+
+fn keep_in(folder: &std::path::Path, name: &str, now: u64, json: &[u8]) -> Option<PathBuf> {
+    std::fs::create_dir_all(folder).ok()?;
+    let file: String = name.chars().map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { '-' } else { c }).take(80).collect();
+    let stem = format!("{file} {}", crate::backups::stamp(now));
+    // (Two of one name in one second: neither replaces the other.)
+    let copy = (1..100).map(|k| folder.join(if k == 1 { format!("{stem}.phosphor") } else { format!("{stem} ({k}).phosphor") })).find(|p| !p.exists())?;
+    crate::project_files::write_whole(&copy, json).ok()?;
+    Some(copy)
+}
 
 /// What the last run left (`begin_session`).
 pub enum LastRun {
@@ -341,14 +360,16 @@ pub fn begin_session() -> LastRun {
 fn begin() -> Option<LastRun> {
     let lock = lock_path(std::process::id())?;
     let _ = std::fs::create_dir_all(lock.parent()?);
-    // Another copy that's still running isn't a crash; a marker whose run is gone is.
-    let stale = stale_locks(lock.parent()?, held);
+    // Another copy that's still running isn't a crash; a marker whose run is gone is. (One whose place another copy
+    // takes, or nobody has taken yet, is left for that: `copies`.)
+    let stale = copies::begin(lock.parent()?, &lock);
     let unclean = !stale.is_empty();
     // (A marker is written once, when its run starts.)
     let started = |p: &PathBuf| p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs());
     let started = unclean.then(|| stale.iter().filter_map(started).max().unwrap_or(0));
-    for old in stale {
-        let _ = std::fs::remove_file(old);
+    // (The same process number twice: this run's own marker, written anew below.)
+    for old in stale.iter().filter(|old| **old != lock) {
+        copies::forget(old);
     }
     // Heartbeats of runs that are gone (their watchdog normally removes them), and the old shared one.
     if let Ok(entries) = std::fs::read_dir(lock.parent()?) {
@@ -393,6 +414,12 @@ fn project_in(snapshot: &str) -> Option<phosphor_engine::Composition> {
     phosphor_engine::Composition::from_json(&comp.to_string()).ok()
 }
 
+/// Whose project that is.
+pub fn last_of() -> Option<ProjectOf> {
+    let mut snap: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(snapshot_path()?).ok()?).ok()?;
+    serde_json::from_value(snap.get_mut("of")?.take()).ok()
+}
+
 /// The snapshot left by the last run, whatever way it ended (a normal quit writes one too): to reopen as it was.
 pub fn last_snapshot() -> Option<Snapshot> {
     read_snapshot(&std::fs::read_to_string(snapshot_path()?).ok()?)
@@ -422,8 +449,18 @@ pub fn note_restart(why: &str) {
 pub fn end_session() {
     let pid = std::process::id();
     *SESSION_LOCK.lock().unwrap() = None;
-    for p in [lock_path(pid), heartbeat_path(pid), busy_path(pid)].into_iter().flatten() {
+    if let Some(marker) = lock_path(pid) {
+        copies::end(&marker);
+    }
+    for p in [heartbeat_path(pid), busy_path(pid)].into_iter().flatten() {
         let _ = std::fs::remove_file(p);
+    }
+}
+
+/// Writes this copy's snapshot now, on this thread (it ends without quitting and starts again).
+pub fn write_now(json: &str) {
+    if let Some(p) = snapshot_path() {
+        let _ = crate::project_files::write_whole(&p, json);
     }
 }
 
@@ -648,7 +685,10 @@ pub fn run_watchdog(pid: u32) {
         if recent.len() > safe_start::LOOP {
             return;
         }
-        relaunch();
+        // (Opened again by hand in the meantime: its show is already back.)
+        if lock.exists() {
+            relaunch();
+        }
         return;
     }
 }
@@ -1010,7 +1050,9 @@ fn relaunch() {
     match path.find(".app/Contents/MacOS/") {
         // Inside an app bundle: let macOS open it so it gets its Dock icon and permissions.
         Some(i) => {
-            crate::os::open(&path[..i + 4]);
+            // A new one even while another copy runs: plain `open` only brought that one forward, and the copy that
+            // ended never came back.
+            crate::os::open_another(&path[..i + 4]);
         }
         None => {
             let _ = crate::os::command(exe).spawn();
@@ -1028,7 +1070,7 @@ mod tests {
     fn a_snapshot_says_which_file_its_project_is() {
         use super::{ProjectOf, Snapshot, read_snapshot};
         let comp = phosphor_engine::Composition { width: 640, ..Default::default() };
-        let of = ProjectOf { path: Some("/shows/B.phosphor".into()), cloud: Some(("7".into(), "B".into())), edited: true };
+        let of = ProjectOf { path: Some("/shows/B.phosphor".into()), cloud: Some(("7".into(), "B".into())), edited: true, led: false };
         let text = serde_json::to_string(&Snapshot { comp: Some(std::sync::Arc::new(comp)), of: Some(of.clone()), session: true, ..Default::default() }).unwrap();
         let back = read_snapshot(&text).unwrap();
         assert_eq!((back.of, back.comp.unwrap().width, back.session), (Some(of), 640, true));

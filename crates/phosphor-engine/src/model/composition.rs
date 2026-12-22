@@ -83,6 +83,9 @@ pub fn licence_commercial(licence: &str) -> bool {
 #[serde(default)]
 pub struct Composition {
     pub version: u32,
+    /// The Phosphor that saved it ("0.5.81"; `set_app_version`). None: 0.5.80 or older, or never saved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_by: Option<String>,
     pub width: u32,
     pub height: u32,
     pub master_fade: f32,
@@ -206,9 +209,38 @@ pub struct Composition {
 /// otherwise load wrongly; new fields with defaults don't need a bump.
 pub const FORMAT: u32 = 1;
 
+/// This Phosphor's version, written into the projects it saves (the app sets it once, at its start).
+static APP_VERSION: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+pub fn set_app_version(version: &'static str) {
+    let _ = APP_VERSION.set(version);
+}
+
+/// `saved_by` is a later version than this one.
+fn newer_app(saved_by: &str) -> bool {
+    APP_VERSION.get().is_some_and(|ours| later(saved_by, ours))
+}
+
+/// Version `a` is later than `b` ("0.10.0" after "0.9.3").
+fn later(a: &str, b: &str) -> bool {
+    let parts = |v: &str| v.split('.').map_while(|p| p.parse::<u32>().ok()).collect::<Vec<_>>();
+    parts(a) > parts(b)
+}
+
+// (The version itself is set once for the whole process, so no test sets it: others compare whole projects.)
+#[cfg(test)]
+#[test]
+fn versions_are_compared_by_number() {
+    assert!(later("0.10.0", "0.9.3") && later("0.5.81", "0.5.80") && later("1.0", "0.9.9"));
+    assert!(!later("0.5.81", "0.5.81") && !later("0.5.9", "0.5.81") && !later("", "0.5.81"));
+    // A newer format says so even when the rest of the project doesn't open here.
+    assert!(Composition::saved_by_newer(&format!("{{\"version\": {}, \"layers\": 7}}", FORMAT + 1)));
+    assert!(!Composition::saved_by_newer("{\"version\": 1, \"layers\": 7}"));
+}
+
 impl Default for Composition {
     fn default() -> Self {
-        Self { version: 1, width: 1920, height: 1080, master_fade: 1.0, blackout_on: false, blackout: 0.0, blackout_clock: 0.0, blackout_secs: 1.0, layers: Vec::new(), groups: Vec::new(), comps: Vec::new(), open_comp: None, next_id: 1, mapping: Mapping::default(), outputs: Vec::new(), master_effects: Vec::new(), master_dials: Vec::new(), control_maps: Vec::new(), control_sends: Vec::new(), follows: Vec::new(), control_prefs: ControlPrefs::default(), tracking: Tracking::default(), live_data: LiveData::default(), master_fx_bypass: false, media_bin: Vec::new(), clip_columns: 8, bpm: 120.0, master_fade_mod: None, launch: LaunchSettings::default(), syphon: true, spout: false, ndi: NdiSettings::default(), surface: ControlSurface::default(), play: AudiencePlay::default(), auto_show: AutoShow::default(), modulators: Vec::new(), media_collections: Vec::new(), collection_folders: Vec::new(), deep_color: false, crossfader: 0.5, fader_curve: FaderCurve::default(), master_speed: 1.0, notes: String::new(), auto_fade_secs: 2.0, fade_ease: FadeEase::default(), outputs_on_open: false, volume: 1.0, sound_muted: false, sound_auto_level: false, sound_eq: [0.0; 3], timeline: Timeline::default(), seen_code: String::new(), seen_text: String::new(), web_control_off: false, dmx: DmxSettings::default(), cues: CueList::default(), lasers: Lasers::default(), stage: crate::StageLayout::default() }
+        Self { version: 1, saved_by: None, width: 1920, height: 1080, master_fade: 1.0, blackout_on: false, blackout: 0.0, blackout_clock: 0.0, blackout_secs: 1.0, layers: Vec::new(), groups: Vec::new(), comps: Vec::new(), open_comp: None, next_id: 1, mapping: Mapping::default(), outputs: Vec::new(), master_effects: Vec::new(), master_dials: Vec::new(), control_maps: Vec::new(), control_sends: Vec::new(), follows: Vec::new(), control_prefs: ControlPrefs::default(), tracking: Tracking::default(), live_data: LiveData::default(), master_fx_bypass: false, media_bin: Vec::new(), clip_columns: 8, bpm: 120.0, master_fade_mod: None, launch: LaunchSettings::default(), syphon: true, spout: false, ndi: NdiSettings::default(), surface: ControlSurface::default(), play: AudiencePlay::default(), auto_show: AutoShow::default(), modulators: Vec::new(), media_collections: Vec::new(), collection_folders: Vec::new(), deep_color: false, crossfader: 0.5, fader_curve: FaderCurve::default(), master_speed: 1.0, notes: String::new(), auto_fade_secs: 2.0, fade_ease: FadeEase::default(), outputs_on_open: false, volume: 1.0, sound_muted: false, sound_auto_level: false, sound_eq: [0.0; 3], timeline: Timeline::default(), seen_code: String::new(), seen_text: String::new(), web_control_off: false, dmx: DmxSettings::default(), cues: CueList::default(), lasers: Lasers::default(), stage: crate::StageLayout::default() }
     }
 }
 
@@ -823,6 +855,9 @@ impl Composition {
         if c.version != FORMAT {
             c.to_mut().version = FORMAT;
         }
+        if c.saved_by.as_deref() != APP_VERSION.get().copied() {
+            c.to_mut().saved_by = APP_VERSION.get().map(|v| v.to_string());
+        }
         c
     }
 
@@ -854,7 +889,19 @@ impl Composition {
 
     /// Made by a newer Phosphor than this one (some of its settings may not survive a save here).
     pub fn made_by_newer(&self) -> bool {
-        self.version > FORMAT
+        self.version > FORMAT || self.saved_by.as_deref().is_some_and(newer_app)
+    }
+
+    /// The same, from the text of a project that doesn't open.
+    pub fn saved_by_newer(json: &str) -> bool {
+        #[derive(Deserialize)]
+        struct Head {
+            #[serde(default)]
+            version: u32,
+            #[serde(default)]
+            saved_by: Option<String>,
+        }
+        serde_json::from_str::<Head>(json).is_ok_and(|h| h.version > FORMAT || h.saved_by.as_deref().is_some_and(newer_app))
     }
 
     /// One step per format change, oldest first. Leaves newer files as they are.

@@ -61,6 +61,10 @@ impl PhosphorApp {
         };
         #[cfg(target_arch = "wasm32")]
         let snapshot: Option<()> = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        let second = bench.is_none() && crate::recovery::copies::second();
+        #[cfg(target_arch = "wasm32")]
+        let second = false;
         // Whether the project below came from somewhere (not: the welcome one, on a first start or when nothing of the
         // last one could be read), and the file it belongs to.
         let mut found = true;
@@ -85,20 +89,30 @@ impl PhosphorApp {
                 #[cfg(target_arch = "wasm32")]
                 let last = || None;
                 // An exported show always starts from its own project (unless recovering from a crash).
-                recovered.or(show).or_else(|| stored(KEY_COMPOSITION).and_then(|json| Composition::from_json(&json).ok())).or_else(last).unwrap_or_else(|| {
+                // (Another copy is open already: an empty one. Its show here too meant two copies saving over one file.)
+                let empty = || second.then(Composition::opening);
+                recovered.or(show).or_else(empty).or_else(|| stored(KEY_COMPOSITION).and_then(|json| Composition::from_json(&json).ok())).or_else(last).unwrap_or_else(|| {
                     found = false;
                     Composition::opening()
                 })
             }
         };
         #[cfg(not(target_arch = "wasm32"))]
-        let of = snapshot.as_ref().filter(|s| s.comp.is_some()).and_then(|s| s.of.clone());
+        let of = match &snapshot {
+            Some(s) => s.of.clone().filter(|_| s.comp.is_some()),
+            // The project comes from the last snapshot: its file and name too, never those another copy left in the
+            // settings.
+            None if bench.is_none() && !second && stored(KEY_COMPOSITION).is_none() && stored(KEY_PROJECT_IN_RECOVERY).is_some() => crate::recovery::last_of(),
+            None => None,
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let led = of.as_ref().is_some_and(|o| o.led);
         #[cfg(target_arch = "wasm32")]
         let of: Option<(Option<String>, Option<(String, String)>)> = None;
         #[cfg(not(target_arch = "wasm32"))]
         let (last_path, last_cloud) = match of {
             Some(of) => (of.path, of.cloud),
-            None if safe_start.is_some() => (None, None),
+            None if safe_start.is_some() || second => (None, None),
             None => (stored(KEY_PROJECT_PATH).filter(|p| !p.is_empty()), None),
         };
         #[cfg(target_arch = "wasm32")]
@@ -368,6 +382,8 @@ impl PhosphorApp {
                 account_ui: Default::default(),
                 cloud_project: last_cloud,
                 cloud_sent: None,
+                led_at: None,
+                newer_saved: None,
                 opened: 0,
                 account_window: false,
                 account_hello: bench.is_none() && !cfg!(target_arch = "wasm32") && stored(KEY_ACCOUNT_HELLO).is_none(),
@@ -495,6 +511,8 @@ impl PhosphorApp {
             quit_confirmed: false,
             discard_on_quit: false,
             unsaved_at_start: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            keep_left_at: None,
             bench: bench.map(|cfg| BenchRun { cfg, started: None, samples: Vec::new(), rebuilt: false, shot_requested: false, tabs_shown: 0, stalled_at: 0.0, timing_outputs: false, tile_outputs: false, flipped_at: 0.0, held_at: 0.0 }),
             gather_windows: false,
             remote_published: 0.0,
@@ -513,10 +531,12 @@ impl PhosphorApp {
             detached,
         };
         #[cfg(not(target_arch = "wasm32"))]
+        app.state.set_led(led);
+        #[cfg(not(target_arch = "wasm32"))]
         match snapshot {
             Some(s) => app.restore(s),
             // A normal start (not a test, not an exported show): back where it was when it last closed.
-            None if app.bench.is_none() && crate::show::bundled().is_none() && app.safe_start.is_none() => {
+            None if app.bench.is_none() && !second && crate::show::bundled().is_none() && app.safe_start.is_none() => {
                 if let Some(s) = crate::recovery::last_snapshot() {
                     app.resume(s);
                 }
@@ -618,8 +638,11 @@ impl PhosphorApp {
         if app.bench.is_none()
             && let Some(path) = std::env::args().nth(1).filter(|a| !a.starts_with("--") && a.to_lowercase().ends_with(".phosphor"))
         {
-            // (Work brought back after a crash, not saved yet: asked first.)
-            app.guard(&cc.egui_ctx, super::guard::Guarded::OpenFile(path, false));
+            // (Just opened from its file as the last project: once is enough, and what was said about it stays.)
+            if app.state.opened == 0 || app.state.project_path.as_deref() != Some(path.as_str()) {
+                // (Work brought back after a crash, not saved yet: asked first.)
+                app.guard(&cc.egui_ctx, super::guard::Guarded::OpenFile(path, false));
+            }
         }
         // A packed show the same way: asks where to unpack it.
         #[cfg(not(target_arch = "wasm32"))]

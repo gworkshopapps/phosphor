@@ -281,11 +281,17 @@ pub fn write_whole(path: &Path, data: impl AsRef<[u8]>) -> std::io::Result<()> {
 
 fn keep_copy_at(path: &Path, json: &str, ahead: bool) -> std::io::Result<()> {
     std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
-    write_whole(path, json)?;
     let mark = ahead_mark(path);
     if ahead {
-        std::fs::write(mark, "")?;
+        // What the drive had when they were last level (the copy so far): it tells later whether the drive's file was
+        // changed as well.
+        if !mark.exists() {
+            let level = std::fs::read(path).map_or(String::new(), |old| format!("{:016x}", phosphor_engine::stable_hash(&[&old])));
+            write_whole(&mark, level)?;
+        }
+        write_whole(path, json)?;
     } else {
+        write_whole(path, json)?;
         let _ = std::fs::remove_file(mark);
     }
     Ok(())
@@ -321,6 +327,24 @@ pub fn kept_copy(project: &str) -> Option<(String, bool)> {
     kept_copy_at(&kept_copy_path(project)?)
 }
 
+/// Whether the file of `project` was changed too since this computer's copy went ahead of it (the drive was used on
+/// another computer meanwhile).
+pub fn changed_too(project: &str) -> bool {
+    kept_copy_path(project).is_some_and(|copy| changed_too_at(Path::new(project), &copy))
+}
+
+fn changed_too_at(project: &Path, copy: &Path) -> bool {
+    let level = std::fs::read_to_string(ahead_mark(copy)).unwrap_or_default();
+    // (A file that can't be read isn't opened in place of the copy.)
+    let Ok(now) = read_project(project) else { return false };
+    if level.is_empty() {
+        // A mark from before 0.5.81, or no copy from when they were level: by their dates.
+        let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        return modified(project) > modified(copy);
+    }
+    format!("{:016x}", phosphor_engine::stable_hash(&[now.as_bytes()])) != level
+}
+
 fn kept_copy_at(path: &Path) -> Option<(String, bool)> {
     Some((std::fs::read_to_string(path).ok()?, ahead_mark(path).exists()))
 }
@@ -341,6 +365,33 @@ mod kept_copy_tests {
         // A save that reached the drive again: level.
         super::keep_copy_at(&path, "three", false).unwrap();
         assert_eq!(super::kept_copy_at(&path), Some(("three".to_string(), false)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_drive_changed_elsewhere_meanwhile_is_noticed() {
+        let dir = std::env::temp_dir().join(format!("phosphor-both-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (project, copy) = (dir.join("show.phosphor"), dir.join("copy.phosphor"));
+        std::fs::write(&project, "one").unwrap();
+        super::keep_copy_at(&copy, "one", false).unwrap();
+        // Saved twice with the drive away; back as it was.
+        super::keep_copy_at(&copy, "two", true).unwrap();
+        super::keep_copy_at(&copy, "three", true).unwrap();
+        assert!(!super::changed_too_at(&project, &copy));
+        std::fs::write(&project, "other work").unwrap();
+        assert!(super::changed_too_at(&project, &copy));
+        // Level again after a save that reached the drive; then a mark that says nothing (0.5.80): the dates decide.
+        super::keep_copy_at(&copy, "other work", false).unwrap();
+        super::keep_copy_at(&copy, "four", true).unwrap();
+        assert!(!super::changed_too_at(&project, &copy));
+        std::fs::write(super::ahead_mark(&copy), "").unwrap();
+        let at = |p: &std::path::Path, secs| std::fs::File::options().write(true).open(p).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
+        (at(&project, 1000), at(&copy, 2000));
+        assert!(!super::changed_too_at(&project, &copy));
+        at(&project, 3000);
+        assert!(super::changed_too_at(&project, &copy));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

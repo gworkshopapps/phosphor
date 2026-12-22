@@ -115,7 +115,7 @@ impl State {
             None => None,
         };
         self.load_composition(comp);
-        self.project_path = None;
+        (self.project_path, self.cloud_project) = (None, None);
         self.clip_page = 0;
         let missing = self.missing_media().len();
         let mut msg = format!("Imported {} from {}.", imp.file.name, if imp.vdmx { "VDMX" } else { "Resolume" });
@@ -149,7 +149,7 @@ impl State {
         let done = if new {
             let (comp, done) = to_composition(&file, &aspect);
             self.load_composition(comp);
-            self.project_path = None;
+            (self.project_path, self.cloud_project) = (None, None);
             done
         } else {
             add_to(&mut self.comp, &file, &aspect)
@@ -280,7 +280,7 @@ impl PhosphorApp {
             cancel = answer == Some(crate::ui::Answer::Cancel);
         });
         if go {
-            self.state.finish_avc_import();
+            self.guard(ctx, super::guard::Guarded::Import);
         } else if cancel || !open {
             self.state.avc_import = None;
         }
@@ -345,8 +345,11 @@ impl PhosphorApp {
             add = answer == Some(crate::ui::Answer::Other) && found.is_some();
             cancel = answer == Some(crate::ui::Answer::Cancel);
         });
-        if new || add {
-            self.state.finish_mad_import(new);
+        if new {
+            // (Asked first when it would replace unsaved work or a showing project; the window stays until the answer.)
+            self.guard(ctx, super::guard::Guarded::Import);
+        } else if add {
+            self.state.finish_mad_import(false);
         } else if cancel || !open {
             self.state.mad_import = None;
         }

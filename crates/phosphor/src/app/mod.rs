@@ -174,6 +174,8 @@ const KEY_LANGUAGE: &str = "language";
 const KEY_TOOLTIPS: &str = "tooltips";
 /// How often autosave saves a changed project.
 pub(crate) const AUTOSAVE_MINUTES: u32 = 5;
+/// Said when a project a newer Phosphor saved is opened.
+pub(crate) const NEWER: &str = "This project was saved by a newer Phosphor: some of its settings may be missing here. Update Phosphor (Help > Check for Updates) before saving over it.";
 const KEY_WATCHED: &str = "watched_folders";
 /// Set once the Library has been opened by default for an existing arrangement (0.2.67).
 const KEY_LIBRARY_DEFAULT: &str = "library_default_v1";
@@ -604,6 +606,10 @@ pub struct State {
     cloud_sent: Option<(u64, u64)>,
     /// Counts the projects opened in this run.
     opened: u64,
+    /// The project open now (`opened`) is the one of the Phosphor this one follows (`follow_frame`).
+    led_at: Option<u64>,
+    /// A project a newer Phosphor saved (`opened`) was saved here by hand: autosave may write it from now on.
+    newer_saved: Option<u64>,
     /// Account window open (top bar), and the startup hello about accounts (until "Don't show again").
     pub account_window: bool,
     pub account_hello: bool,
@@ -664,6 +670,46 @@ impl State {
         self.recent.truncate(12);
     }
 
+    /// Puts a file at the top of Open Recent.
+    pub(crate) fn add_recent(&mut self, file: &std::path::Path) {
+        let path = file.to_string_lossy().into_owned();
+        self.recent.retain(|p| *p != path);
+        self.recent.insert(0, path);
+        self.recent.truncate(12);
+    }
+
+    /// The project open now came from the Phosphor this one follows.
+    pub(crate) fn led(&self) -> bool {
+        self.led_at == Some(self.opened)
+    }
+
+    pub(crate) fn set_led(&mut self, led: bool) {
+        self.led_at = led.then_some(self.opened);
+    }
+
+    /// The first project from the Phosphor this one follows is about to replace the one open here: the file and the
+    /// account copy stay that one's (autosave wrote the leader's show over them), and edits that aren't in its file
+    /// are kept as a project of their own.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn step_aside(&mut self) {
+        if self.led() {
+            return;
+        }
+        if self.edited() {
+            let name = self.account_name();
+            match crate::recovery::keep_project(&name, self.comp.to_json().as_bytes()) {
+                Some(copy) => {
+                    self.add_recent(&copy);
+                    self.notice = Some(format!("Following: your unsaved changes to \"{name}\" are kept in File › Open Recent"));
+                }
+                None => self.notice = Some(crate::ui::notice::failure(format!("Your unsaved changes to \"{name}\" couldn't be kept (is the disk full?)"))),
+            }
+        }
+        self.project_path = None;
+        self.cloud_project = None;
+        self.set_led(true);
+    }
+
     /// The project's copy in the account, by its file: known again after it's opened from the file.
     fn link_from_file(&mut self, path: &str) {
         #[cfg(not(target_arch = "wasm32"))]
@@ -722,6 +768,9 @@ impl State {
         #[cfg(not(target_arch = "wasm32"))]
         match &self.project_path {
             Some(p) => {
+                if !auto {
+                    self.newer_saved = Some(self.opened);
+                }
                 // The writer thread makes the text and its hash (a big show's JSON took milliseconds here). An
                 // autosave of what's saved already writes nothing (`unless`).
                 let request = crate::project_save::Request {
@@ -760,6 +809,10 @@ impl State {
             return;
         }
         self.autosave_at = now;
+        // (Saved by a newer Phosphor: settings this one doesn't know would be lost. Only a Save by hand does that.)
+        if self.comp.made_by_newer() && self.newer_saved != Some(self.opened) {
+            return;
+        }
         // (Whether it changed since the last save is found on the writer thread: its text is made there.)
         self.save_project_kind(true);
     }
@@ -834,6 +887,16 @@ impl State {
         #[cfg(target_arch = "wasm32")]
         let kept: Option<(String, bool)> = None;
         let there = cfg!(target_arch = "wasm32") || std::path::Path::new(path).exists();
+        // Both were changed since (the drive was used on another computer): the drive's opens, this computer's work
+        // becomes a project of its own. (Couldn't be kept: this computer's opens, as before.)
+        #[cfg(not(target_arch = "wasm32"))]
+        let (kept, apart) = match kept {
+            Some((json, true)) if there && crate::project_files::changed_too(path) => match crate::recovery::keep_project(&name, json.as_bytes()) {
+                Some(copy) => (None, Some(copy)),
+                None => (Some((json, true)), None),
+            },
+            kept => (kept, None),
+        };
         // Its file isn't there right now (the drive unplugged, a share not connected), or this computer's copy was
         // saved while it was away and is newer: the copy opens. Nobody is stopped by a missing drive.
         if let Some((json, ahead)) = kept.filter(|(_, ahead)| !there || *ahead)
@@ -874,13 +937,24 @@ impl State {
                 #[cfg(target_arch = "wasm32")]
                 let _ = json;
                 if newer {
-                    self.notice = Some(crate::ui::notice::problem("This project was saved by a newer Phosphor: some of its settings may be missing here. Update Phosphor (Help > Check for Updates) before saving over it."));
-                }                true
+                    self.notice = Some(crate::ui::notice::problem(NEWER));
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(copy) = apart {
+                    self.add_recent(&copy);
+                    self.notice = Some(crate::ui::notice::problem(format!("\"{name}\" was changed on its drive and on this computer while the drive was away. The drive's is open now, and this computer's is kept in File › Open Recent ({}).", copy.display())));
+                }
+                true
             }
             Err(e) => {
                 // (It stays in Recent: right-click › Forget takes it out. A file that can't be read today may be fine
                 // once its drive has finished mounting.)
-                self.notice = Some(crate::ui::notice::failure(format!("Open failed: {e}")));
+                let newer = Self::read_project_text(path).is_ok_and(|j| Composition::saved_by_newer(&j));
+                self.notice = Some(if newer {
+                    crate::ui::notice::problem("This project was saved by a newer Phosphor and doesn't open in this one. Update Phosphor (Help > Check for Updates).")
+                } else {
+                    crate::ui::notice::failure(format!("Open failed: {e}"))
+                });
                 false
             }
         }
@@ -1422,6 +1496,9 @@ pub struct PhosphorApp {
     discard_on_quit: bool,
     /// The last run ended with unsaved changes to this file: keep them, or open the saved file (asked at launch).
     unsaved_at_start: Option<String>,
+    /// When to look for shows of copies that never came back (`keep_left_shows`).
+    #[cfg(not(target_arch = "wasm32"))]
+    keep_left_at: Option<f64>,
     gather_windows: bool,
     remote_published: f64,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1683,6 +1760,7 @@ impl eframe::App for PhosphorApp {
             }
             if !self.bench_session {
                 self.state.autosave_tick(now);
+                self.keep_left_shows(now);
             }
             self.state.poll_saves();
         }
@@ -1731,8 +1809,10 @@ impl eframe::App for PhosphorApp {
             self.saver.finish();
             // (A show that was left out and not answered for stays in it: the next start asks again.)
             if self.safe_start.is_none()
-                && let (Ok(json), Some(dir)) = (serde_json::to_string(&snap), crate::show::storage_dir()) {
-                let _ = crate::project_files::write_whole(&dir.join("recovery.json"), json);
+                && let Ok(json) = serde_json::to_string(&snap)
+            {
+                let unsaved = snap.of.as_ref().is_some_and(|o| o.edited) && !self.discard_on_quit;
+                crate::recovery::copies::write_last(&json, unsaved);
             }
             crate::recovery::end_session();
             log::info!(target: "phosphor::action", "quitting: done");
