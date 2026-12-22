@@ -166,13 +166,16 @@ pub struct ControlHub {
     pub midi_all: Vec<String>,
     /// MIDI inputs switched off in the Devices panel.
     pub midi_disabled: std::collections::BTreeSet<String>,
-    /// The MIDI devices on the system, from a watcher thread (lists them every 2 s): a controller unplugged and
-    /// plugged back (a USB hub dropping it) is reopened by itself.
+    /// The MIDI devices on the system, from a watcher thread, each list with whether it's a change: a controller
+    /// unplugged and plugged back (a USB hub dropping it) is reopened by itself.
     #[cfg(not(target_arch = "wasm32"))]
-    midi_watch: Option<mpsc::Receiver<Vec<String>>>,
+    midi_watch: Option<mpsc::Receiver<(Vec<String>, bool)>>,
     /// MIDI connections being made on another thread after a device came or went: (what changed, the connections).
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_arch = "wasm32"))]
     midi_reopen: Option<mpsc::Receiver<(String, native::MidiSet)>>,
+    /// Another try at the devices that couldn't be opened, and when it began.
+    #[cfg(not(target_arch = "wasm32"))]
+    midi_retry: Option<(std::time::Instant, mpsc::Receiver<native::MidiSet>)>,
     pub activity: std::sync::Arc<std::sync::Mutex<Activity>>,
     pub osc_port: u16,
     /// More ports to listen on (apps that only send to their own port).
@@ -520,8 +523,10 @@ impl ControlHub {
             midi_disabled: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             midi_watch: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(not(target_arch = "wasm32"))]
             midi_reopen: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            midi_retry: None,
             activity: Default::default(),
             osc_port: DEFAULT_OSC_PORT,
             osc_extra_ports: Vec::new(),
@@ -599,6 +604,7 @@ impl ControlHub {
     pub fn reconnect(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         {
+            (self.midi_reopen, self.midi_retry) = (None, None);
             let (all, open) = self.backend.open_midi(self.tx.clone(), self.clock_tx.clone(), &self.midi_disabled, self.activity.clone());
             self.midi_all = all;
             self.midi_ports = open;
@@ -636,7 +642,7 @@ impl ControlHub {
     /// Drains incoming messages; binds the learning target if one is waiting.
     /// Takes in what controllers sent; true if anything came (someone's there: the idle cue waits).
     /// MIDI devices that came or went since last time: reopens MIDI (the mappings carry on) and says what changed.
-    /// Cheap: the system is asked on a thread of its own every 2 s.
+    /// Cheap: the system is asked on a thread of its own, and connections are made on one.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn watch_midi_devices(&mut self) -> Option<String> {
         let rx = self.midi_watch.get_or_insert_with(|| {
@@ -644,30 +650,36 @@ impl ControlHub {
             let _ = std::thread::Builder::new().name("midi-devices".into()).spawn(move || {
                 // One client, asked again and again (a new one each time would leak system resources).
                 let Ok(probe) = midir::MidiInput::new("Phosphor devices") else { return };
-                let mut last: Option<Vec<String>> = None;
+                let mut last: Option<Vec<(String, String)>> = None;
                 loop {
-                    let mut names: Vec<String> = probe.ports().iter().filter_map(|p| probe.port_name(p).ok()).collect();
-                    names.sort();
-                    if last.as_ref() != Some(&names) {
-                        if tx.send(names.clone()).is_err() {
+                    let mut ports: Vec<_> = probe.ports().iter().filter_map(|p| Some((probe.port_name(p).ok()?, p.id()))).collect();
+                    ports.sort();
+                    if last.as_ref() != Some(&ports) {
+                        let names = ports.iter().map(|(n, _)| n.clone()).collect();
+                        if tx.send((names, last.is_some())).is_err() {
                             return;
                         }
-                        last = Some(names);
+                        last = Some(ports);
                     }
-                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    // (Often enough to see a cable that slips out and straight back in: the device is there again
+                    // under the same name, but its old connection is dead for good.)
+                    std::thread::sleep(std::time::Duration::from_millis(500));
                 }
             });
             rx
         });
-        let mut newest = None;
-        while let Ok(names) = rx.try_recv() {
-            newest = Some(names);
-        }
         let mut had = self.midi_all.clone();
         had.sort();
-        let Some(names) = newest.filter(|n| *n != had) else {
-            // Connections made on the helper thread (Mac): swapped in now, the old ones close.
-            #[cfg(target_os = "macos")]
+        let mut newest = None;
+        let mut gone_meanwhile = std::collections::BTreeSet::new();
+        while let Ok((names, changed)) = rx.try_recv() {
+            gone_meanwhile.extend(had.iter().filter(|n| !names.contains(n)).cloned());
+            if changed || names != had {
+                newest = Some(names);
+            }
+        }
+        let Some(names) = newest else {
+            // Connections made on the helper thread: swapped in now, the old ones close.
             if let Some((text, set)) = self.midi_reopen.as_ref().and_then(|r| r.try_recv().ok()) {
                 self.midi_reopen = None;
                 let (all, open) = self.backend.install_midi(set);
@@ -676,7 +688,7 @@ impl ControlHub {
                 log::info!("{text}");
                 return Some(text);
             }
-            return None;
+            return self.retry_midi();
         };
         let (came, went) = device_changes(&had, &names);
         let mut parts = Vec::new();
@@ -686,29 +698,68 @@ impl ControlHub {
         if !went.is_empty() {
             parts.push(format!("disconnected: {}", went.join(", ")));
         }
-        let text = format!("MIDI {}", parts.join(" · "));
-        // On the Mac a device can be opened twice, so the new connections are made on a thread of their own (making
-        // them can take a moment) while the old ones keep working; elsewhere the old ones must close first.
-        #[cfg(target_os = "macos")]
-        {
-            let (tx, clock_tx, disabled, activity) = (self.tx.clone(), self.clock_tx.clone(), self.midi_disabled.clone(), self.activity.clone());
-            let (done_tx, done_rx) = mpsc::channel();
-            self.midi_reopen = Some(done_rx);
-            let _ = std::thread::Builder::new().name("midi-reopen".into()).spawn(move || {
-                let _ = done_tx.send((text, native::connect_midi(tx, clock_tx, &disabled, activity)));
-            });
-            // (Until it's done, the list says what's there.)
-            self.midi_all = names;
-            None
+        let again: Vec<String> = gone_meanwhile.into_iter().filter(|n| names.contains(n)).collect();
+        if !again.is_empty() {
+            parts.push(format!("connected again: {}", again.join(", ")));
         }
+        let text = if parts.is_empty() { "MIDI connected again".to_string() } else { format!("MIDI {}", parts.join(" · ")) };
+        // The new connections are made on a thread of their own (making them can take a moment). On the Mac a device
+        // can be opened twice, so the old ones keep working meanwhile; elsewhere they must close first.
         #[cfg(not(target_os = "macos"))]
-        {
-            let (all, open) = self.backend.open_midi(self.tx.clone(), self.clock_tx.clone(), &self.midi_disabled, self.activity.clone());
-            self.midi_all = all;
-            self.midi_ports = open;
-            log::info!("{text}");
-            Some(text)
+        let old = self.backend.take_midi();
+        let (tx, clock_tx, disabled, activity) = (self.tx.clone(), self.clock_tx.clone(), self.midi_disabled.clone(), self.activity.clone());
+        let (done_tx, done_rx) = mpsc::channel();
+        self.midi_reopen = Some(done_rx);
+        self.midi_retry = None;
+        let _ = std::thread::Builder::new().name("midi-reopen".into()).spawn(move || {
+            #[cfg(not(target_os = "macos"))]
+            drop(old);
+            let _ = done_tx.send((text, native::connect_midi(tx, clock_tx, &disabled, None, activity)));
+        });
+        // (Until it's done, the list says what's there.)
+        self.midi_all = names;
+        None
+    }
+
+    /// Devices that are there but couldn't be opened (just plugged in and not ready yet, or another program had them)
+    /// are tried again every few seconds.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn retry_midi(&mut self) -> Option<String> {
+        if self.midi_reopen.is_some() {
+            return None;
         }
+        if let Some((at, rx)) = &self.midi_retry {
+            match rx.try_recv() {
+                Ok(set) => {
+                    let opened = self.backend.add_midi(set);
+                    self.midi_retry = None;
+                    if opened.is_empty() {
+                        return None;
+                    }
+                    let text = format!("MIDI connected: {}", opened.join(", "));
+                    self.midi_ports.extend(opened);
+                    log::info!("{text}");
+                    return Some(text);
+                }
+                Err(mpsc::TryRecvError::Empty) => return None,
+                Err(mpsc::TryRecvError::Disconnected) if at.elapsed().as_secs() < 4 => return None,
+                Err(mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+        self.midi_retry = None;
+        let shut: std::collections::BTreeSet<String> = self.midi_all.iter().filter(|n| !self.midi_ports.contains(n) && !self.midi_disabled.contains(*n)).cloned().collect();
+        if shut.is_empty() {
+            return None;
+        }
+        let (tx, clock_tx, disabled, activity) = (self.tx.clone(), self.clock_tx.clone(), self.midi_disabled.clone(), self.activity.clone());
+        let (done_tx, done_rx) = mpsc::channel();
+        self.midi_retry = Some((std::time::Instant::now(), done_rx));
+        let _ = std::thread::Builder::new().name("midi-retry".into()).spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            let set = native::connect_midi(tx, clock_tx, &disabled, Some(&shut), activity);
+            let _ = done_tx.send(set);
+        });
+        None
     }
 
     pub fn poll(&mut self, comp: &mut Composition) -> bool {

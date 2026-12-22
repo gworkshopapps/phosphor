@@ -226,6 +226,41 @@ fn locks_to_midi_clock_from_a_real_midi_port() {
     assert!((beats - 59.0 / 24.0).abs() < 0.01, "beats {beats}");
 }
 
+/// A controller whose cable slips out and straight back in works again, also when it was gone for less than one look
+/// at the list of devices. Only with PHOSPHOR_MIDI_TEST=1 (like the one above).
+#[cfg(target_os = "macos")]
+#[test]
+fn a_midi_device_gone_for_a_moment_works_again() {
+    use midir::os::unix::VirtualOutput;
+    if std::env::var_os("PHOSPHOR_MIDI_TEST").is_none() {
+        return;
+    }
+    let device = || midir::MidiOutput::new("phosphor-test").unwrap().create_virtual("Phosphor Test Knobs").unwrap();
+    let mut port = device();
+    let mut hub = ControlHub::with_settings(ControlSettings { osc_port: 18_591, feedback: false, feedback_port: 18_592, soft_takeover: false, dmx_in: false, ..Default::default() });
+    // The app asks every frame.
+    let wait = |hub: &mut ControlHub, secs: f32| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs_f32(secs);
+        while std::time::Instant::now() < end {
+            hub.watch_midi_devices();
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
+    };
+    let heard = |hub: &mut ControlHub, port: &mut midir::MidiOutputConnection| {
+        while hub.rx.try_recv().is_ok() {}
+        port.send(&[0xB0, 7, 100]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        hub.rx.try_recv().is_ok()
+    };
+    wait(&mut hub, 3.0);
+    assert!(heard(&mut hub, &mut port), "works to begin with");
+    drop(port);
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    let mut port = device();
+    wait(&mut hub, 5.0);
+    assert!(heard(&mut hub, &mut port), "works again");
+}
+
 #[test]
 fn groups_answer_layer_mix_targets() {
     let mut hub = ControlHub::new();

@@ -34,7 +34,7 @@ impl Backend {
         // (The old connections close first: a device can't be opened twice.)
         self.midi.clear();
         self.midi_out.clear();
-        self.install_midi(connect_midi(tx, clock_tx, disabled, activity))
+        self.install_midi(connect_midi(tx, clock_tx, disabled, None, activity))
     }
 
     /// Puts connections made elsewhere (`connect_midi` on another thread) in place of the old ones.
@@ -42,6 +42,19 @@ impl Backend {
         self.midi = set.inputs;
         self.midi_out = set.outputs;
         (set.all, set.open)
+    }
+
+    /// Lets go of every connection, for another thread to close (that can take a moment for a device that's gone).
+    #[cfg(not(target_os = "macos"))]
+    pub fn take_midi(&mut self) -> impl Send + use<> {
+        (std::mem::take(&mut self.midi), std::mem::take(&mut self.midi_out))
+    }
+
+    /// More connections beside the ones there are; returns the names of the inputs opened.
+    pub fn add_midi(&mut self, set: MidiSet) -> Vec<String> {
+        self.midi.extend(set.inputs);
+        self.midi_out.extend(set.outputs);
+        set.open
     }
 
     pub fn has_midi_out(&self) -> bool {
@@ -330,11 +343,12 @@ pub all: Vec<String>,
 pub open: Vec<String>,
 }
 
-/// Opens every MIDI input except the disabled ones, and the outputs of the same devices (feedback).
+/// Opens every MIDI input except the disabled ones (or just those in `only`), and the outputs of the same devices (feedback).
 pub fn connect_midi(
     tx: mpsc::Sender<Incoming>,
     clock_tx: mpsc::Sender<(super::ClockEvent, std::time::Instant)>,
     disabled: &std::collections::BTreeSet<String>,
+    only: Option<&std::collections::BTreeSet<String>>,
     activity: Arc<std::sync::Mutex<super::Activity>>,
 ) -> MidiSet {
     let (mut inputs, mut outputs) = (Vec::new(), Vec::new());
@@ -344,7 +358,7 @@ pub fn connect_midi(
     for port in probe.ports() {
         let name = probe.port_name(&port).unwrap_or_else(|_| "MIDI".into());
         all.push(name.clone());
-        if disabled.contains(&name) {
+        if disabled.contains(&name) || only.is_some_and(|o| !o.contains(&name)) {
             continue;
         }
         let Ok(mut input) = midir::MidiInput::new("Phosphor") else { continue };
