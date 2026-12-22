@@ -101,6 +101,7 @@ jobs:
           chmod +x dist/Phosphor/Phosphor.sh
           cp scripts/linux/README-player.md dist/Phosphor/README.md
           tar czf dist/Phosphor-linux-${{ matrix.arch }}.tar.gz -C dist Phosphor
+          bash scripts/linux/package-deb.sh dist/Phosphor "dist/Phosphor-linux-${{ matrix.arch }}.deb"
 
       # Raspberry Pi OS Bookworm: glibc 2.36, libstdc++ from GCC 12 (GLIBCXX_3.4.30). Every program and library in
       # the package must ask for no more, or it won't start there.
@@ -137,3 +138,23 @@ jobs:
           xvfb-run -a -s "-screen 0 1440x900x24" timeout 150 dist/Phosphor/Phosphor.sh --bench 4 --project scripts/ci/smoke.phosphor --snapshot "$PWD/dist/linux-snapshot.png" > dist/launch.txt 2>&1 || true
           grep -E "SUMMARY|LAYERS|LAYER_ERROR|panicked|error" dist/launch.txt | head -20
           test -f dist/linux-snapshot.png
+
+      # The .deb as people get it: installed by apt (which finds what it needs), started from its menu entry's command.
+      - name: The .deb installs, starts and leaves again
+        run: |
+          sudo apt-get install -y -q desktop-file-utils
+          sudo apt-get install -y -q "./dist/Phosphor-linux-${{ matrix.arch }}.deb"
+          phosphor-vj --version
+          desktop-file-validate /usr/share/applications/Phosphor.desktop
+          test -f /usr/share/icons/hicolor/512x512/apps/phosphor-vj.png
+          WGPU_BACKEND=vulkan xvfb-run -a -s "-screen 0 1440x900x24" timeout 150 phosphor-vj --bench 4 --project "$PWD/scripts/ci/smoke.phosphor" --ui-shot "$PWD/dist/deb-window.png" > dist/deb-launch.txt 2>&1 || true
+          grep -E "SUMMARY|LAYER_ERROR|panicked" dist/deb-launch.txt
+          sudo apt-get remove -y -q phosphor-vj
+          test ! -e /opt/phosphor/phosphor
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Phosphor-linux-${{ matrix.arch }}-deb
+          path: |
+            dist/Phosphor-linux-${{ matrix.arch }}.deb
+            dist/deb-window.png

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Phosphor VJ
+GenericName=VJ and live visuals
+Comment=Live visuals that find the beat, projection mapping and LED output
+Exec=/opt/phosphor/Phosphor.sh %f
+Icon=phosphor-vj
+Terminal=false
+Categories=AudioVideo;Video;Graphics;
+Keywords=vj;visuals;mapping;projection;led;dmx;video;
+MimeType=application/x-phosphor-project;
+StartupWMClass=Phosphor

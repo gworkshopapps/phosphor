@@ -33,9 +33,35 @@ pub const ASSET_NAME: &str = if cfg!(windows) {
     ""
 };
 
+/// The .deb of this build (Linux: Debian, Ubuntu, Raspberry Pi OS), "" elsewhere.
+const DEB_NAME: &str = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+    "Phosphor-linux-arm64.deb"
+} else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    "Phosphor-linux-x86_64.deb"
+} else {
+    ""
+};
+
+/// Phosphor was installed from the .deb (scripts/linux/package-deb.sh): the system owns its folder, so the next .deb
+/// updates it, not files copied over it.
+#[cfg(target_os = "linux")]
+fn in_deb() -> bool {
+    std::env::current_exe().is_ok_and(|e| e.starts_with("/opt/phosphor")) && std::path::Path::new("/var/lib/dpkg/info/phosphor-vj.list").exists()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn in_deb() -> bool {
+    false
+}
+
+/// The download this copy updates itself with.
+fn asset() -> &'static str {
+    if in_deb() { DEB_NAME } else { ASSET_NAME }
+}
+
 /// This build's download of a given version.
 pub fn zip_url(version: &str) -> String {
-    format!("https://github.com/gworkshopapps/phosphor/releases/download/v{version}/{ASSET_NAME}")
+    format!("https://github.com/gworkshopapps/phosphor/releases/download/v{version}/{}", asset())
 }
 
 /// "…/releases/tag/v0.2.42" → "0.2.42".
@@ -144,7 +170,7 @@ fn parse_release(text: &str) -> Result<Option<Release>, String> {
     };
     let asset = v.get("assets").and_then(|a| a.as_array()).and_then(|a| {
         // Exactly this build's download (an Intel Mac never gets the Apple Silicon zip, or the other way round).
-        a.iter().find(|x| !ASSET_NAME.is_empty() && x.get("name").and_then(|n| n.as_str()) == Some(ASSET_NAME))
+        a.iter().find(|x| !asset().is_empty() && x.get("name").and_then(|n| n.as_str()) == Some(asset()))
     });
     let zip = asset.and_then(|x| x.get("browser_download_url").and_then(|u| u.as_str()).map(str::to_string));
     let size = asset.and_then(|x| x.get("size").and_then(|s| s.as_u64()));
@@ -436,7 +462,7 @@ fn download_and_install(zip_url: &str, version: &str, size: Option<u64>, progres
     // Downloaded into the cache folder, kept until it's installed: quitting Phosphor halfway (a slow connection took
     // two minutes for 40 MB, report 2026-12-05) resumes there next time instead of starting again.
     let keep = crate::cache_store::folder("update").filter(|d| std::fs::create_dir_all(d).is_ok()).unwrap_or_else(|| work.clone());
-    let zip = keep.join(format!("{version}-{}", if ASSET_NAME.is_empty() { "Phosphor.zip" } else { ASSET_NAME }));
+    let zip = keep.join(format!("{version}-{}", if asset().is_empty() { "Phosphor.zip" } else { asset() }));
     // Other versions' leftovers go.
     for e in std::fs::read_dir(&keep).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().to_string();
@@ -449,6 +475,15 @@ fn download_and_install(zip_url: &str, version: &str, size: Option<u64>, progres
         fetch(zip_url, &zip, size, progress)?;
     }
     let zip = &zip;
+    if in_deb() {
+        wait_for_the_show(progress, show);
+        let done = install_deb(zip, progress);
+        let _ = std::fs::remove_dir_all(&work);
+        if done.is_ok() {
+            let _ = std::fs::remove_file(zip);
+        }
+        return done;
+    }
     *progress.lock().unwrap() = "Unpacking…".into();
     let unpacked = work.join("unpacked");
     std::fs::create_dir_all(&unpacked).map_err(|e| e.to_string())?;
@@ -466,13 +501,7 @@ fn download_and_install(zip_url: &str, version: &str, size: Option<u64>, progres
         let _ = std::fs::remove_file(zip);
         return Err(format!("Unpack failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }
-    // A show that began while this was downloading: the app is not swapped under it. It waits for the outputs to close.
-    if show.load(std::sync::atomic::Ordering::Relaxed) {
-        *progress.lock().unwrap() = "Waiting for the show to end…".into();
-        while show.load(std::sync::atomic::Ordering::Relaxed) {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-        }
-    }
+    wait_for_the_show(progress, show);
     *progress.lock().unwrap() = "Installing…".into();
     let installed = if cfg!(target_os = "macos") {
         install_mac(&unpacked)?
@@ -482,6 +511,34 @@ fn download_and_install(zip_url: &str, version: &str, size: Option<u64>, progres
     let _ = std::fs::remove_dir_all(&work);
     let _ = std::fs::remove_file(zip);
     Ok(installed)
+}
+
+/// A show that began while the update was downloading: the app is not swapped under it. It waits for the outputs to close.
+#[cfg(not(target_arch = "wasm32"))]
+fn wait_for_the_show(progress: &Arc<Mutex<String>>, show: &std::sync::atomic::AtomicBool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if show.load(Relaxed) {
+        *progress.lock().unwrap() = "Waiting for the show to end…".into();
+        while show.load(Relaxed) {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    }
+}
+
+/// Linux: the next .deb over this one, by the system's own installer. `pkexec` asks for the password in the desktop's
+/// own window; Phosphor never sees it.
+#[cfg(not(target_arch = "wasm32"))]
+fn install_deb(deb: &std::path::Path, progress: &Arc<Mutex<String>>) -> Result<(PathBuf, bool), String> {
+    // (Read first: once the file is replaced, Linux calls the running one "… (deleted)", and nothing would reopen.)
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    *progress.lock().unwrap() = "Installing (the system asks for your password)…".into();
+    let out = crate::os::command("pkexec").args(["apt-get", "install", "-y"]).arg(deb).output().map_err(|e| format!("Couldn't start the system's installer: {e}"))?;
+    match out.status.code() {
+        Some(0) => Ok((exe, true)),
+        // pkexec's own answers: the question was closed, or nobody here may answer it.
+        Some(126 | 127) => Err("The password question was closed: nothing was installed".into()),
+        _ => Err(format!("Install failed: {}", String::from_utf8_lossy(&out.stderr).trim())),
+    }
 }
 
 /// Downloads `url` to `to` with curl (it ships with macOS and with Windows 10 and later), going on from a part
@@ -838,7 +895,7 @@ const MANUAL_STEPS: &[&str] = if cfg!(windows) {
         "3. Open it. If macOS warns, go to System Settings > Privacy & Security and click Open Anyway.",
     ]
 } else {
-    &["1. Download Phosphor (button below).", "2. Quit this Phosphor and unpack the download over the old Phosphor folder (tar -xzf).", "3. Open it with Phosphor.sh."]
+    &["1. Download Phosphor (button below).", "2. Quit this Phosphor. A .deb: open it with your software installer. A .tar.gz: unpack it over the old Phosphor folder (tar -xzf).", "3. Open Phosphor (Phosphor.sh in the folder, or the menu entry)."]
 };
 
 /// The Update window (Help › Check for Updates, or the top bar button).

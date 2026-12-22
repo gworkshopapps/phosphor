@@ -134,6 +134,10 @@ for arch in arm64 ${LINUX_X64:+x86_64}; do
     ASSETS="$ASSETS dist/linux/Phosphor-linux-$arch.tar.gz"
     echo "Adding the Linux $arch build from run $LINUX_RUN"
   fi
+  # Its .deb goes out from the same release on (LINUX_X64=1) as the PC build.
+  if [ -n "${LINUX_X64:-}" ] && gh run download "$LINUX_RUN" -R gworkshopapps/phosphor -n "Phosphor-linux-$arch-deb" -D dist/linux 2>/dev/null; then
+    ASSETS="$ASSETS dist/linux/Phosphor-linux-$arch.deb"
+  fi
 done
 # The build for older Intel Macs (macOS 10.15+), when its build of this code succeeded (optional, like Linux).
 INTEL_RUN=$(bash scripts/ci-run.sh mac-intel.yml --success || true)
