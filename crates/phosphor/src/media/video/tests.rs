@@ -504,7 +504,11 @@ fn a_damaged_hap_frame_does_not_restart_the_movie() {
     let at = file.windows(frame.len()).position(|w| w == frame).expect("frame 30 in the file");
     file[at..at + frame.len()].iter_mut().for_each(|b| *b = b.wrapping_mul(7) ^ 0x5A);
     std::fs::write(&path, file).unwrap();
-    let mut p = VideoPlayer::open(&name).unwrap();
+    // (The way Hap plays in the app, its blocks straight to the graphics card, is off in tests.)
+    super::set_gpu_hap(true);
+    let p = VideoPlayer::open(&name);
+    super::set_gpu_hap(false);
+    let mut p = p.unwrap();
     let shown = positions(&mut p, 1.8);
     let _ = std::fs::remove_file(&path);
     assert!(p.error().is_none(), "{:?}", p.error());
