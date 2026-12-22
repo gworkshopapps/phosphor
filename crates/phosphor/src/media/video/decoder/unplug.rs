@@ -102,7 +102,7 @@ impl Decoder {
                             sh.waiting.store(false, Ordering::Relaxed);
                         }
                         if found.copy {
-                            log::warn!("{}: its drive went away: playing on from this Mac's copy", self.name());
+                            log::warn!("{}: its drive went away: playing on from this computer's copy", self.name());
                         } else {
                             log::warn!("{}: its drive is back: playing on", self.name());
                             // Copied now, so the next unplug finds it here.
@@ -117,7 +117,7 @@ impl Decoder {
             if !waited {
                 waited = true;
                 sh.waiting.store(true, Ordering::Relaxed);
-                log::warn!("{}: its drive was unplugged and this Mac has no copy of it: it plays on when the drive is back", self.name());
+                log::warn!("{}: its drive was unplugged and this computer has no copy of it: it plays on when the drive is back", self.name());
             }
             let ctl = sh.ctl.lock().map_err(|_| CLOSED.to_string())?;
             if ctl.quit {
@@ -216,7 +216,7 @@ impl Decoder {
         match super::open_file(&copy).map_err(err).and_then(|i| self.same_movie(&i).map(|()| i)) {
             Ok(input) => {
                 self.carry_on_in(input, copy)?;
-                log::info!("{}: playing from this Mac's copy now", self.name());
+                log::info!("{}: playing from this computer's copy now", self.name());
             }
             Err(e) => log::debug!("{}: its copy won't open ({e})", self.name()),
         }
