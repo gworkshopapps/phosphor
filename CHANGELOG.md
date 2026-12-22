@@ -4,6 +4,17 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.79 (2026-12-22)
+- With MAP mode on, the buttons in questions like "Save changes before quitting?" work again. A click linked them to a
+  knob or key instead of pressing them.
+- Every window and question has one look now: the same frame and title, more room, the main button on the right, and the
+  button that loses something in red on its own on the left.
+- Changed: Enter no longer confirms a delete. It only presses the green button. Esc cancels.
+- A new version shows as an Update button at the top. The update window opens by itself only when the update is urgent,
+  once per start, and never while an output is open or while you stream or record.
+- "Skip this version" in the update window closes it.
+- The question about unsaved changes and open outputs is now fully translated.
+
 ## 0.5.78 (2026-12-22)
 - Security fixes. Please update soon.
 - After a crash, Phosphor brings your project back under its own file name. It could come back under the project you had
