@@ -12,6 +12,8 @@ use unplug::CLOSED;
 pub(super) struct Decoder {
     /// Hap played on the GPU: the current frame's blocks (None = FFmpeg decodes pixels).
     hap: Option<Vec<u8>>,
+    /// A Hap frame of this movie has been decoded: one that fails after it is damaged, not a kind we can't take.
+    hap_works: bool,
     hap_format: phosphor_engine::CompressedFormat,
     /// Hap Q Alpha: the current frame's alpha blocks (empty for the other flavours).
     hap_alpha: Vec<u8>,
@@ -202,6 +204,7 @@ impl Decoder {
         }
         Ok(Self {
             hap,
+            hap_works: false,
             hap_format: phosphor_engine::CompressedFormat::Bc1,
             hap_alpha: Vec::new(),
             path: path.to_string(),
@@ -746,7 +749,18 @@ impl Decoder {
             let Some(buf) = self.hap.as_mut() else { return Ok(false) };
             let Some(data) = pkt.data() else { continue };
             match super::hap::decode(data, buf, &mut self.hap_alpha) {
-                Ok((format, _)) => self.hap_format = format,
+                Ok((format, _)) => {
+                    self.hap_format = format;
+                    self.hap_works = true;
+                    self.errors = 0;
+                }
+                // One damaged frame is left out (the picture before it stays): starting over on the CPU threw the
+                // movie back to its first frame in the middle of a show.
+                Err(e) if self.hap_works && self.errors < 100 => {
+                    self.errors += 1;
+                    log::debug!("{}: {e}; frame left out", self.path);
+                    continue;
+                }
                 Err(e) => {
                     log::info!("{}: {e}; decoding on the CPU instead", self.path);
                     self.hap = None;

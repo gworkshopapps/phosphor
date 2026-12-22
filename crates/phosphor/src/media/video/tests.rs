@@ -486,3 +486,28 @@ fn a_missing_drive_is_told_from_a_damaged_file() {
     assert!(!super::drive_away(&damaged), "{damaged}");
     let _ = std::fs::remove_dir_all(&drive);
 }
+
+/// One damaged frame in a Hap movie is left out: the movie plays on instead of starting over from its first frame.
+#[test]
+fn a_damaged_hap_frame_does_not_restart_the_movie() {
+    use super::hap_encode::{HapKind, HapWriter, hap_frame};
+    let path = std::env::temp_dir().join(format!("phosphor-hap-damaged-{}.mov", std::process::id()));
+    let name = path.to_string_lossy().into_owned();
+    let picture = |i: u8| -> Vec<u8> { (0..64 * 64u32).flat_map(|p| [i.wrapping_mul(4), (p % 251) as u8, (p / 64) as u8 ^ i, 255]).collect() };
+    let mut w = HapWriter::create(&name, 64, 64, 30, HapKind::Hap).unwrap();
+    for i in 0..60 {
+        w.write(&picture(i)).unwrap();
+    }
+    w.finish().unwrap();
+    let mut file = std::fs::read(&path).unwrap();
+    let frame = hap_frame(&picture(30), 64, 64, HapKind::Hap);
+    let at = file.windows(frame.len()).position(|w| w == frame).expect("frame 30 in the file");
+    file[at..at + frame.len()].iter_mut().for_each(|b| *b = b.wrapping_mul(7) ^ 0x5A);
+    std::fs::write(&path, file).unwrap();
+    let mut p = VideoPlayer::open(&name).unwrap();
+    let shown = positions(&mut p, 1.8);
+    let _ = std::fs::remove_file(&path);
+    assert!(p.error().is_none(), "{:?}", p.error());
+    assert_eq!(p.passes(), 0);
+    assert!(shown.len() > 45 && shown.windows(2).all(|w| w[1] >= w[0]), "played straight on: {shown:?}");
+}
