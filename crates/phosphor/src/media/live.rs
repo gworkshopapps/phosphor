@@ -317,7 +317,23 @@ pub fn inputs(cameras: &[String]) -> (Vec<LiveInput>, Vec<(InputKind, String)>) 
         }
         out.extend(sources.iter().map(|s| LiveInput { kind: InputKind::Ndi, label: s.clone(), source: ndi_source(s) }));
     }
+    #[cfg(target_os = "linux")]
+    for (kind, word) in [(InputKind::Screen, "screen"), (InputKind::Ndi, "ndi")] {
+        notes.extend(not_here(word).map(|n| (kind, n)));
+    }
     (out, notes)
+}
+
+/// Why this computer can't open a kind of live input that another one can (a project made there may use it).
+fn not_here(format: &str) -> Option<String> {
+    let what = match format {
+        "screen" if !cfg!(target_os = "macos") => "Capturing a screen or window",
+        "syphon" if !cfg!(target_os = "macos") => return Some("Syphon only exists on the Mac.".into()),
+        "ndi" if !cfg!(any(target_os = "macos", windows)) => "NDI",
+        _ => return None,
+    };
+    let system = if cfg!(windows) { "Windows" } else { "Linux" };
+    Some(format!("{what} isn't in Phosphor for {system} yet."))
 }
 
 /// The camera list, asked for once and kept in egui's memory (`refresh` asks again).
@@ -358,6 +374,9 @@ pub fn from_outside(format: &str, url: &str) -> bool {
 }
 
 pub fn open(name: &str, format: &str, url: &str) -> Result<VideoPlayer, String> {
+    if let Some(why) = not_here(format) {
+        return Err(format!("{name}: {why}"));
+    }
     if !allowed(format, url) {
         return Err(if format.is_empty() { format!("{name}: not a stream address (rtsp://, srt://, https://…)") } else { format!("{name}: this kind of live source isn't allowed") });
     }
@@ -420,6 +439,13 @@ pub fn open(name: &str, format: &str, url: &str) -> Result<VideoPlayer, String> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_kind_of_input_this_computer_lacks_says_so() {
+        assert_eq!(super::not_here("screen").is_none(), cfg!(target_os = "macos"));
+        assert_eq!(super::not_here("ndi").is_none(), cfg!(any(target_os = "macos", windows)));
+        assert!(super::not_here("avfoundation").is_none() && super::not_here("").is_none());
+    }
+
     /// A project from somebody else can't write a file through FFmpeg's own little language.
     #[test]
     fn a_project_only_opens_cameras_and_streams() {
