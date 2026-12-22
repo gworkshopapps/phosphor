@@ -107,6 +107,8 @@ struct WinitAppWrapper<T: WinitApp> {
     redraw_lost: std::collections::HashSet<WindowId>,
     /// When each such window was last painted directly: its next paint waits `REDRAW_LOST_GAP` (see there).
     lost_painted: HashMap<WindowId, Instant>,
+    /// PHOSPHOR PATCH (Linux): when Wayland was last asked again for each lost window's redraw, and how many times.
+    asked_again: HashMap<WindowId, (Instant, u32)>,
     /// PHOSPHOR PATCH: the main window was closed and the app saved and destroyed; the loop ends at its next turn.
     closed: bool,
     /// When a missed redraw was last logged, and how many since.
@@ -114,7 +116,7 @@ struct WinitAppWrapper<T: WinitApp> {
     missed: u64,
 }
 
-/// PHOSPHOR PATCH: how long an asked-for redraw may take before the window is painted directly (macOS).
+/// PHOSPHOR PATCH: how long an asked-for redraw may take before the window is painted directly (macOS, Linux).
 const REDRAW_OVERDUE: Duration = Duration::from_millis(250);
 
 /// PHOSPHOR PATCH: when no window has a repaint booked, the control window gets one this much later. Phosphor always
@@ -140,8 +142,29 @@ impl<T: WinitApp> WinitAppWrapper<T> {
         super::winit_integration::DIRECT_PAINT.store(false, std::sync::atomic::Ordering::Relaxed);
         if lost {
             self.lost_painted.insert(window_id, Instant::now());
+            self.ask_again(window_id);
         }
         self.handle_event_result(event_loop, event_result);
+    }
+
+    /// PHOSPHOR PATCH (Linux): Wayland is asked again for a lost window's redraw, twice a second at first, then every
+    /// five seconds (each ask waits at the compositor until the window is seen again, so they mustn't pile up).
+    fn ask_again(&mut self, window_id: WindowId) {
+        #[cfg(all(target_os = "linux", feature = "wayland"))]
+        {
+            use winit::platform::wayland::WindowExtWayland as _;
+            let (last, times) = self.asked_again.get(&window_id).copied().unzip();
+            let times = times.unwrap_or(0);
+            let gap = Duration::from_millis(if times < 10 { 500 } else { 5000 });
+            if last.is_none_or(|at: Instant| at.elapsed() >= gap)
+                && let Some(window) = self.winit_app.window(window_id)
+            {
+                window.ask_for_frame_again();
+                self.asked_again.insert(window_id, (Instant::now(), times + 1));
+            }
+        }
+        #[cfg(not(all(target_os = "linux", feature = "wayland")))]
+        let _ = window_id;
     }
 
     fn new(winit_app: T, run_and_return: bool) -> Self {
@@ -155,6 +178,7 @@ impl<T: WinitApp> WinitAppWrapper<T> {
             redraw_asked: HashMap::default(),
             redraw_lost: Default::default(),
             lost_painted: HashMap::default(),
+            asked_again: HashMap::default(),
             closed: false,
             missed_logged: None,
             missed: 0,
@@ -315,7 +339,10 @@ impl<T: WinitApp> WinitAppWrapper<T> {
                         // PHOSPHOR PATCH (see `redraw_asked`): the first ask counts, not the latest. A window
                         // whose redraws are lost is painted directly now; the ask above still goes out, so the
                         // first one that comes again puts it back on the normal path.
-                        if cfg!(target_os = "macos") {
+                        // Linux too (2026-12-22): Wayland sends no redraw to a window that's hidden or on another
+                        // workspace (the show stood still with the control window), and sometimes never sends the
+                        // one after the first picture (Phosphor then never drew again).
+                        if cfg!(any(target_os = "macos", target_os = "linux")) {
                             if self.redraw_lost.contains(window_id) {
                                 invisible_window_ids.push(*window_id);
                             } else {
@@ -561,6 +588,7 @@ impl<T: WinitApp> ApplicationHandler<UserEvent> for WinitAppWrapper<T> {
                     self.redraw_asked.remove(&window_id);
                     self.redraw_lost.remove(&window_id);
                     self.lost_painted.remove(&window_id);
+                    self.asked_again.remove(&window_id);
                     self.winit_app.run_ui_and_paint(event_loop, window_id)
                 }
                 _ => self.winit_app.window_event(event_loop, window_id, event),

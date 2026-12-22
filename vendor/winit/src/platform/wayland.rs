@@ -81,9 +81,24 @@ impl<T> EventLoopBuilderExtWayland for EventLoopBuilder<T> {
 pub trait WindowExtWayland {
     /// Returns `xdg_toplevel` of the window or [`None`] if the window is X11 window.
     fn xdg_toplevel(&self) -> Option<NonNull<c_void>>;
+
+    /// PHOSPHOR PATCH: asks the compositor once more to say when this window may draw (nothing on X11). The answer
+    /// asked for with a picture is sometimes never sent, and `RedrawRequested` then never comes again.
+    fn ask_for_frame_again(&self);
 }
 
 impl WindowExtWayland for Window {
+    #[inline]
+    fn ask_for_frame_again(&self) {
+        #[allow(clippy::single_match)]
+        match &self.window {
+            #[cfg(x11_platform)]
+            crate::platform_impl::Window::X(_) => {},
+            #[cfg(wayland_platform)]
+            crate::platform_impl::Window::Wayland(window) => window.ask_for_frame_again(),
+        }
+    }
+
     #[inline]
     fn xdg_toplevel(&self) -> Option<NonNull<c_void>> {
         #[allow(clippy::single_match)]

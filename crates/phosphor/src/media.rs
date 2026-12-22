@@ -222,9 +222,9 @@ pub struct MediaManager {
     /// Movies opening in the background, and clips kept ready to start at once.
     #[cfg(not(target_arch = "wasm32"))]
     pub preload: preload::Preloader,
-    /// Live pages (`live::PAGE`): layers whose stream is being looked up, and when each may try again.
+    /// Cameras, streams and live pages: which are being opened, and when each may try again.
     #[cfg(not(target_arch = "wasm32"))]
-    pages: HashMap<u64, PageState>,
+    links: HashMap<u64, LinkState>,
     /// Layers whose movie couldn't open because its drive isn't plugged in (`video::drive_away`): when to open it
     /// again (it starts by itself when the drive is back).
     #[cfg(not(target_arch = "wasm32"))]
@@ -255,17 +255,52 @@ pub struct Flow {
     pub syphon: u64,
 }
 
-/// A live page layer's connection: opening now, and the earliest time to try again (seconds, `update_video`'s clock).
+/// A live layer's connection (camera, capture card, stream, live page): opening now, and the earliest time to try
+/// again (seconds, `update_video`'s clock).
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
-struct PageState {
+struct LinkState {
     opening: bool,
     retry_at: f64,
+    /// When it was last looked at, and for how long no picture has come while it was looked at.
+    looked_at: f64,
+    silent: f64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl LinkState {
+    /// Called every frame: how long the source has sent nothing (`watching` = it's on and playing, so it should).
+    /// Time in which nobody looked (the computer slept, the app was busy) doesn't count.
+    fn silence(&mut self, now: f64, watching: bool) -> f64 {
+        let step = now - self.looked_at;
+        self.looked_at = now;
+        self.silent = if !watching { 0.0 } else if (0.0..0.5).contains(&step) { self.silent + step } else { self.silent };
+        self.silent
+    }
 }
 
 /// A live page that stops (stream addresses expire after some hours, networks drop) is looked up again this often.
 #[cfg(not(target_arch = "wasm32"))]
 const PAGE_RETRY_SECS: f64 = 10.0;
+
+/// A camera, capture card or stream that stopped or isn't there is opened again this often.
+#[cfg(not(target_arch = "wasm32"))]
+const LINK_RETRY_SECS: f64 = 3.0;
+
+/// A camera or capture card that sends no picture for this long was unplugged: some systems never say so. (Not
+/// streams: a sender may hold its picture. They end by themselves when the network goes.)
+#[cfg(not(target_arch = "wasm32"))]
+const CAMERA_SILENT_SECS: f64 = 5.0;
+
+/// How often a live source of this kind is tried again (None: it looks after itself, or isn't one we open).
+#[cfg(not(target_arch = "wasm32"))]
+fn retry_secs(source: &SourceSpec) -> Option<f64> {
+    match source {
+        SourceSpec::Live { format, .. } if format == live::PAGE => Some(PAGE_RETRY_SECS),
+        SourceSpec::Live { format, url, .. } if live::from_outside(format, url) => Some(LINK_RETRY_SECS),
+        _ => None,
+    }
+}
 
 /// A movie whose drive isn't plugged in is tried again this often (on the opening thread: never this one).
 #[cfg(not(target_arch = "wasm32"))]
@@ -498,16 +533,10 @@ impl MediaManager {
                 SourceSpec::Live { format, .. } if format == crate::gdrop::FORMAT => {}
                 // Uploaded once by `models::Models`.
                 SourceSpec::Live { format, .. } if format == crate::models::FORMAT => {}
-                // A live web page: its stream is looked up and opened on a thread (seconds), like a movie.
+                // Cameras, capture cards, streams and live web pages open in the background like movies: a device that
+                // never answers (a capture card stuck on its driver) leaves its layer empty instead of freezing the app.
                 #[cfg(not(target_arch = "wasm32"))]
-                SourceSpec::Live { format, .. } if format == live::PAGE => self.open_page(layer.id, &layer.source),
-                // Cameras, capture cards and streams open in the background like movies: a device that never answers
-                // (a capture card stuck on its driver) leaves its layer empty instead of freezing the app.
-                #[cfg(not(target_arch = "wasm32"))]
-                SourceSpec::Live { name, format, url } => {
-                    let (name, format, url) = (name.clone(), format.clone(), url.clone());
-                    self.preload.open_with(layer.id, layer.source.clone(), move || live::open(&name, &format, &url));
-                }
+                SourceSpec::Live { .. } => self.open_live_source(layer.id, &layer.source),
                 _ => {}
             }
             self.loaded.insert(layer.id, layer.source.clone());
@@ -582,13 +611,13 @@ impl MediaManager {
         }
     }
 
-    /// Looks a live page's stream up and opens it, on a thread (`live::open_page`).
+    /// Opens a camera, capture card, stream or live page (its stream is looked up first) on a thread.
     #[cfg(not(target_arch = "wasm32"))]
-    fn open_page(&mut self, layer: u64, source: &SourceSpec) {
-        let SourceSpec::Live { name, url, .. } = source else { return };
-        let (name, url) = (name.clone(), url.clone());
-        self.pages.entry(layer).or_default().opening = true;
-        self.preload.open_with(layer, source.clone(), move || live::open_page(&name, &url));
+    fn open_live_source(&mut self, layer: u64, source: &SourceSpec) {
+        let SourceSpec::Live { name, format, url } = source else { return };
+        let (name, format, url) = (name.clone(), format.clone(), url.clone());
+        self.links.entry(layer).or_default().opening = true;
+        self.preload.open_with(layer, source.clone(), move || if format == live::PAGE { live::open_page(&name, &url) } else { live::open(&name, &format, &url) });
     }
 
     /// Movies that couldn't open because their drive isn't plugged in are opened again every `DRIVE_RETRY_SECS`
@@ -615,49 +644,59 @@ impl MediaManager {
         places.sort_by_key(|p| p.0);
         let mut waiting: Vec<u64> = self.drive_waits.iter().copied().collect();
         waiting.sort_unstable();
-        format!("MOVIES frames={} pos={places:?} waiting={waiting:?}", self.flow.movies)
+        format!("MOVIES frames={} pos={places:?} waiting={waiting:?} live={}", self.flow.movies, self.flow.live)
     }
 
-    /// Live pages that stopped or never opened try again every `PAGE_RETRY_SECS` while their layer is on.
+    /// Cameras, capture cards, streams and live pages that stopped or never opened try again every few seconds while
+    /// their layer is on (the last picture stays meanwhile, and the layer says what's wrong).
     #[cfg(not(target_arch = "wasm32"))]
-    fn keep_pages_live(&mut self, comp: &Composition, now: f64) {
-        self.pages.retain(|id, _| comp.layers.iter().any(|l| l.id == *id && matches!(&l.source, SourceSpec::Live { format, .. } if format == live::PAGE)));
-        for layer in comp.layers.iter().filter(|l| l.enabled && matches!(&l.source, SourceSpec::Live { format, .. } if format == live::PAGE)) {
-            let state = self.pages.entry(layer.id).or_default();
-            if state.opening {
+    fn keep_links(&mut self, comp: &Composition, now: f64) {
+        self.links.retain(|id, _| comp.layers.iter().any(|l| l.id == *id && matches!(l.source, SourceSpec::Live { .. })));
+        for layer in &comp.layers {
+            let Some(every) = retry_secs(&layer.source) else { continue };
+            let state = self.links.entry(layer.id).or_default();
+            let player = self.players.get(&layer.id);
+            let camera = matches!(&layer.source, SourceSpec::Live { format, .. } if format == "avfoundation");
+            let silent = state.silence(now, layer.enabled && layer.playing && player.is_some()) > CAMERA_SILENT_SECS && camera;
+            if !layer.enabled || state.opening {
                 continue;
             }
-            let down = self.players.get(&layer.id).is_none_or(|p| p.live_stopped());
-            if !down {
+            if !silent && player.is_some_and(|p| !p.live_stopped()) {
+                state.retry_at = 0.0;
                 continue;
             }
-            if state.retry_at == 0.0 {
+            if state.retry_at == 0.0 && !silent {
                 // Just noticed: the first try waits a little (a stream that failed at once isn't asked again at once).
-                state.retry_at = now + PAGE_RETRY_SECS;
+                state.retry_at = now + every;
                 continue;
             }
             if now >= state.retry_at {
-                state.retry_at = now + PAGE_RETRY_SECS;
-                log::info!("live page {:?}: stopped, looking it up again", layer.source.label());
-                self.players.remove(&layer.id);
-                self.errors.remove(&layer.id);
+                state.retry_at = now + every;
+                state.silent = 0.0;
+                // (Said once per stop: the player is gone at the next tries.)
+                if self.players.remove(&layer.id).is_some() {
+                    log::warn!("{}: {}, trying to open it again", layer.source.label(), if silent { "no picture came any more" } else { "it stopped" });
+                }
+                if silent {
+                    self.errors.insert(layer.id, format!("{}: no picture any more (unplugged?)", layer.source.label()));
+                }
                 let source = layer.source.clone();
-                self.open_page(layer.id, &source);
+                self.open_live_source(layer.id, &source);
             }
         }
     }
 
     pub fn update_video(&mut self, comp: &Composition, engine: &mut Engine, now: f64) {
         #[cfg(not(target_arch = "wasm32"))]
-        self.keep_pages_live(comp, now);
+        self.keep_links(comp, now);
         // Movies opened in the background: in place if the layer still wants them.
         #[cfg(not(target_arch = "wasm32"))]
         for (id, spec, result) in self.preload.opened() {
-            if let Some(p) = self.pages.get_mut(&id) {
-                p.opening = false;
-            }
             if !comp.layers.iter().any(|l| l.id == id && l.source == spec) {
                 continue;
+            }
+            if let Some(p) = self.links.get_mut(&id) {
+                p.opening = false;
             }
             match result {
                 Ok(player) => {
@@ -717,6 +756,9 @@ impl MediaManager {
             if let Some(frame) = player.poll_frame(now) {
                 if player.is_live() {
                     self.flow.live += 1;
+                    if let Some(l) = self.links.get_mut(&layer.id) {
+                        l.silent = 0.0;
+                    }
                 } else {
                     self.flow.movies += 1;
                 }
@@ -813,7 +855,7 @@ impl MediaManager {
         let mut open = OpenInputs::default();
         #[cfg(not(target_arch = "wasm32"))]
         {
-            open.live = self.players.values().any(|p| p.is_live()) || !self.pages.is_empty();
+            open.live = self.players.values().any(|p| p.is_live()) || !self.links.is_empty();
         }
         #[cfg(target_os = "macos")]
         {
@@ -1169,5 +1211,42 @@ mod svg_tests {
         assert_eq!(img.get_pixel(500, 960).0[3], 0, "transparent where nothing's drawn");
         assert!(super::is_supported("logo.svg"));
         assert!(super::render_svg(b"not svg").is_err());
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod link_tests {
+    use super::*;
+
+    /// A camera that sends nothing for a while was unplugged; time in which nobody looked doesn't count.
+    #[test]
+    fn a_camera_goes_silent_only_while_it_is_watched() {
+        let mut l = LinkState::default();
+        let mut now = 100.0;
+        let mut run = |l: &mut LinkState, secs: f64, watching: bool| {
+            let mut last = 0.0;
+            for _ in 0..(secs * 60.0) as usize {
+                now += 1.0 / 60.0;
+                last = l.silence(now, watching);
+            }
+            last
+        };
+        assert!(run(&mut l, 4.0, true) < CAMERA_SILENT_SECS);
+        assert!(run(&mut l, 2.0, true) > CAMERA_SILENT_SECS);
+        assert_eq!(run(&mut l, 1.0, false), 0.0, "switched off: it needn't send anything");
+        // The computer slept for an hour.
+        let before = l.silence(1_000.0, true);
+        assert_eq!(l.silence(4_600.0, true), before);
+    }
+
+    /// What comes from outside is opened again by itself; a source nobody may open, or one of our own, isn't.
+    #[test]
+    fn cameras_and_streams_are_tried_again() {
+        let live = |format: &str, url: &str| SourceSpec::Live { name: "x".into(), format: format.into(), url: url.into() };
+        assert_eq!(retry_secs(&live("avfoundation", "Cam")), Some(LINK_RETRY_SECS));
+        assert_eq!(retry_secs(&live("", "rtsp://10.0.0.2/a")), Some(LINK_RETRY_SECS));
+        assert_eq!(retry_secs(&live(live::PAGE, "https://x")), Some(PAGE_RETRY_SECS));
+        assert_eq!(retry_secs(&live("", "file:///etc/passwd")), None);
+        assert_eq!(retry_secs(&live("screen", "1")), None);
     }
 }

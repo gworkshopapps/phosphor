@@ -52,7 +52,10 @@ pub fn pick<'a, T>(adapters: &'a [T], wanted: Option<&str>, info: impl Fn(&T) ->
     let from: Vec<&T> = if named.is_empty() { adapters.iter().collect() } else { named };
     from.into_iter().min_by_key(|a| {
         let (_, kind, backend) = info(a);
-        (rank(kind), backend_rank(backend))
+        // Linux: a real card's Vulkan, then a real card's OpenGL, then the processor, whatever kind OpenGL says the
+        // card is (it goes by words in the driver's name).
+        let opengl_later = cfg!(target_os = "linux") && backend == eframe::wgpu::Backend::Gl && kind != eframe::wgpu::DeviceType::Cpu;
+        (if opengl_later { 3 } else { rank(kind) }, backend_rank(backend))
     })
 }
 
@@ -70,7 +73,7 @@ pub fn label(name: &str, backend: eframe::wgpu::Backend) -> String {
 
 /// Windows: DirectX 12 before Vulkan. Lost-device crashes (reports 2026-11-20..22: "Device is lost", "driver
 /// implementation is at fault") all came from Vulkan, on laptops with two graphics chips and on AMD integrated graphics;
-/// DirectX 12 is what Windows itself and most programs draw with. Elsewhere each system has one way in.
+/// DirectX 12 is what Windows itself and most programs draw with. Linux: Vulkan before OpenGL. The Mac has one way in.
 fn backend_rank(b: eframe::wgpu::Backend) -> u8 {
     use eframe::wgpu::Backend as B;
     if cfg!(windows) {
@@ -80,7 +83,7 @@ fn backend_rank(b: eframe::wgpu::Backend) -> u8 {
             _ => 2,
         }
     } else {
-        0
+        u8::from(b == B::Gl)
     }
 }
 
@@ -149,13 +152,18 @@ fn after_driver_crashes(name: &str, backend: eframe::wgpu::Backend, cards: &[(St
     (driver_crashes(&log, since, backend) >= 2).then(|| next_way_in((name, backend), cards, wanted))?
 }
 
-/// For eframe: picks the saved card (when one was saved); on Windows always (to prefer DirectX 12, see `backend_rank`).
+/// For eframe: picks the saved card (when one was saved); on Windows always (to prefer DirectX 12, see `backend_rank`),
+/// and on Linux (wgpu takes any Vulkan over OpenGL, also the one that draws on the processor: a card with only an
+/// OpenGL driver was left unused, 2026-12-22).
 pub fn selector() -> Option<eframe::egui_wgpu::NativeAdapterSelectorMethod> {
     let wanted = wanted();
-    if wanted.is_none() && !cfg!(windows) {
+    if wanted.is_none() && !cfg!(any(windows, target_os = "linux")) {
         return None;
     }
-    Some(std::sync::Arc::new(move |adapters: &[eframe::wgpu::Adapter], _surface: Option<&eframe::wgpu::Surface<'_>>| {
+    Some(std::sync::Arc::new(move |adapters: &[eframe::wgpu::Adapter], surface: Option<&eframe::wgpu::Surface<'_>>| {
+        // Linux: only what can draw to this window (another card's driver may not reach the desktop's display).
+        let reach: Vec<_> = adapters.iter().filter(|a| surface.is_none_or(|s| a.is_surface_supported(s))).cloned().collect();
+        let adapters = if cfg!(target_os = "linux") && !reach.is_empty() { &reach[..] } else { adapters };
         let info = |a: &eframe::wgpu::Adapter| {
             let i = a.get_info();
             (i.name, i.device_type, i.backend)
@@ -232,6 +240,19 @@ mod tests {
         let info = |c: &(&str, D, B)| (c.0.to_string(), c.1, c.2);
         assert_eq!(super::pick(&cards, None, info).map(|c| c.0), Some("GeForce 210"));
         assert_eq!(super::pick(&cards[..1], None, info).map(|c| c.0), Some("Microsoft Basic Render Driver"), "alone: still used");
+    }
+
+    #[test]
+    fn linux_takes_a_real_card_through_opengl_before_the_processor() {
+        use eframe::wgpu::{Backend as B, DeviceType as D};
+        let info = |c: &(&str, D, B)| (c.0.to_string(), c.1, c.2);
+        let cards = [("llvmpipe", D::Cpu, B::Vulkan), ("Intel UHD", D::IntegratedGpu, B::Gl)];
+        assert_eq!(super::pick(&cards, None, info).map(|c| c.0), Some("Intel UHD"));
+        // OpenGL may call a built-in card a separate one: its Vulkan is still what's used.
+        let cards = [("Radeon", D::DiscreteGpu, B::Gl), ("Radeon", D::IntegratedGpu, B::Vulkan), ("llvmpipe", D::Cpu, B::Vulkan)];
+        if cfg!(target_os = "linux") {
+            assert_eq!(super::pick(&cards, None, info).map(|c| c.2), Some(B::Vulkan));
+        }
     }
 
     #[test]

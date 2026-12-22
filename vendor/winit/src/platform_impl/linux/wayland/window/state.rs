@@ -261,6 +261,17 @@ impl WindowState {
         }
     }
 
+    /// PHOSPHOR PATCH: a second frame callback while the first one's answer is overdue. The commit carries no new
+    /// picture (what the window shows stays); a window in sight gets its answer with the next refresh, a hidden one
+    /// when it's shown again.
+    pub fn ask_for_frame_again(&mut self) {
+        if self.frame_callback_state == FrameCallbackState::Requested {
+            let surface = self.window.wl_surface();
+            surface.frame(&self.queue_handle, surface.clone());
+            surface.commit();
+        }
+    }
+
     pub fn configure(
         &mut self,
         configure: WindowConfigure,

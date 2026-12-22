@@ -339,7 +339,7 @@ fn main() -> eframe::Result {
     let quiet = bench.is_some();
     let ran = eframe::run_native(show::storage_name(), options, Box::new(move |cc| Ok(Box::new(app::PhosphorApp::new(cc, bench)))));
     if let Err(e) = &ran {
-        startup_failed(&e.to_string(), quiet);
+        startup_failed(&e.to_string(), matches!(e, eframe::Error::Wgpu(_)), quiet);
     }
     ran
 }
@@ -348,13 +348,15 @@ fn main() -> eframe::Result {
 /// the watchdog isn't watching yet, so this run ended with nothing said anywhere: now the session log and crash.log
 /// get the reason, and a message box says it (not for a benchmark: that prints it).
 #[cfg(not(target_arch = "wasm32"))]
-fn startup_failed(error: &str, quiet: bool) {
+fn startup_failed(error: &str, graphics: bool, quiet: bool) {
     let what = if cfg!(windows) {
         "Install or update your graphics card's driver (from NVIDIA, AMD or Intel), then open Phosphor again."
     } else if cfg!(target_os = "macos") {
         "Restart the Mac and open Phosphor again. If it happens again, please report it with Help > Report a Bug."
+    } else if graphics {
+        "Phosphor needs a driver for your graphics (Vulkan or OpenGL). On Debian, Ubuntu and Raspberry Pi OS: sudo apt install mesa-vulkan-drivers. Then open Phosphor again."
     } else {
-        "Phosphor draws with Vulkan: install your graphics' Vulkan driver (Raspberry Pi OS: sudo apt install mesa-vulkan-drivers), then open Phosphor again."
+        "Open Phosphor again. If it happens again, please report it with the text above."
     };
     let text = format!("Phosphor couldn't start: {error}\n\n{what}");
     log::error!("couldn't start: {error}");

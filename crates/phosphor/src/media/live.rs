@@ -352,6 +352,11 @@ fn allowed(format: &str, url: &str) -> bool {
     }
 }
 
+/// A camera, capture card or network stream: something outside this computer that can go and come back.
+pub fn from_outside(format: &str, url: &str) -> bool {
+    matches!(format, "avfoundation" | "") && allowed(format, url)
+}
+
 pub fn open(name: &str, format: &str, url: &str) -> Result<VideoPlayer, String> {
     if !allowed(format, url) {
         return Err(if format.is_empty() { format!("{name}: not a stream address (rtsp://, srt://, https://…)") } else { format!("{name}: this kind of live source isn't allowed") });

@@ -20,8 +20,11 @@ pub static DIRECT_PAINT: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 /// output). Left out while macOS says it's covered. A window that isn't covered and still gets no picture is left
 /// out for a while by egui-wgpu itself (`NoPicture` in its winit.rs: it times the wait for the picture, on every
 /// paint, where this timed whole direct paints and never got there when the wait didn't end; 0.5.26 reports).
+///
+/// Linux: always left out. A window Wayland sends no redraw to is hidden as far as anyone can tell, and a picture given
+/// to it could wait for ever in the driver; the redraw that comes when it's seen again draws it.
 pub fn skip_direct_paint(occluded: Option<bool>) -> bool {
-    DIRECT_PAINT.load(std::sync::atomic::Ordering::Relaxed) && occluded == Some(true)
+    DIRECT_PAINT.load(std::sync::atomic::Ordering::Relaxed) && (cfg!(target_os = "linux") || occluded == Some(true))
 }
 
 /// Returns `true` if the window is invisible or minimized.

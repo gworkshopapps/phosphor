@@ -302,6 +302,12 @@ impl Window {
         self.window_state.lock().unwrap().request_frame_callback();
     }
 
+    /// PHOSPHOR PATCH: see `WindowExtWayland::ask_for_frame_again`.
+    #[inline]
+    pub fn ask_for_frame_again(&self) {
+        self.window_state.lock().unwrap().ask_for_frame_again();
+    }
+
     #[inline]
     pub fn outer_size(&self) -> PhysicalSize<u32> {
         let window_state = self.window_state.lock().unwrap();
