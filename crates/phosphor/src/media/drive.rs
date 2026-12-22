@@ -1,4 +1,4 @@
-//! Clips on another drive (an external SSD, a network share: anything under /Volumes on a Mac) can go away while
+//! Clips on another drive (an external SSD, a network share: `on_other_drive`) can go away while
 //! they play: the drive is unplugged or unmounts. A movie's decoder and its sound ask here whether a read that
 //! failed was that (rather than the end of the file or a damaged one), and where the file can be read now: this
 //! Mac's copy (`clip_cache`), the file itself once its drive is back, or the same file on its drive mounted again
@@ -13,7 +13,31 @@ const SETTLE: Duration = Duration::from_secs(1);
 
 /// Is `path` on another drive (one that can be unplugged), rather than this computer's own disk?
 pub fn on_other_drive(path: &str) -> bool {
-    (cfg!(target_os = "macos") && path.starts_with("/Volumes/") && !super::clip_cache::boot_volume(path)) || pretend::covers(path)
+    let other = if cfg!(target_os = "macos") {
+        path.starts_with("/Volumes/") && !super::clip_cache::boot_volume(path)
+    } else if cfg!(windows) {
+        other_letter(path, &std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()))
+    } else {
+        mounted(path)
+    };
+    other || pretend::covers(path)
+}
+
+/// Windows: a drive letter other than the system's, or a network share (`\\server\share`). (Until 2026-12-22 only the
+/// Mac looked, and a drive gone for a moment ended the movie elsewhere.)
+fn other_letter(path: &str, system: &str) -> bool {
+    // (`\\?\` before a path only turns off Windows' own rewriting of it.)
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+    let b = path.as_bytes();
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+        return !path[..2].eq_ignore_ascii_case(system);
+    }
+    path.starts_with(r"\\") || path.starts_with("//") || path.starts_with(r"UNC\")
+}
+
+/// Linux: where desktops and people mount drives and network shares.
+fn mounted(path: &str) -> bool {
+    ["/media/", "/run/media/", "/mnt/"].iter().any(|m| path.starts_with(m)) || path.contains("/gvfs/")
 }
 
 /// A read of `opened` (a file on another drive) failed (`io_error`) or came to its end: did its drive go away?
@@ -96,6 +120,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn other_drives_on_windows_and_linux() {
+        for p in [r"P:\loops\a.mov", "d:/a.mov", r"\\nas\clips\a.mov", "//nas/clips/a.mov", r"\\?\E:\a.mov", r"\\?\UNC\nas\clips\a.mov"] {
+            assert!(other_letter(p, "C:"), "{p}");
+        }
+        for p in [r"C:\Users\a.mov", "c:/a.mov", r"\\?\C:\a.mov", "a.mov", ""] {
+            assert!(!other_letter(p, "C:"), "{p}");
+        }
+        assert!(mounted("/media/ann/FOOTAGE/a.mov") && mounted("/run/media/ann/FOOTAGE/a.mov"));
+        assert!(!mounted("/home/ann/media/a.mov"));
     }
 
     #[test]
