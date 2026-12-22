@@ -322,3 +322,45 @@ pub(crate) fn question(ctx: &egui::Context, id: &str, title: &str, a: &Answers, 
         None => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A question shown for a few frames, then `key` pressed: its answer.
+    fn after(a: &Answers, key: egui::Key) -> Option<Answer> {
+        let ctx = egui::Context::default();
+        let mut got = None;
+        for frame in 0..5 {
+            let mut input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0))), ..Default::default() };
+            if frame == 3 {
+                input.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE });
+            }
+            let mut out = ctx.run_ui(input, |ui| {
+                let ctx = ui.ctx().clone();
+                got = got.or(question(&ctx, "test", "Sure?", a, |ui| {
+                    ui.label("It goes.");
+                }));
+            });
+            out.textures_delta.clear();
+        }
+        got
+    }
+
+    #[test]
+    fn enter_is_the_main_button_and_never_the_one_that_loses_something() {
+        let save = Answers { main: Some("Save"), danger: Some("Quit without saving"), cancel: Some("Cancel"), ..Default::default() };
+        assert_eq!(after(&save, egui::Key::Enter), Some(Answer::Main));
+        assert_eq!(after(&Answers { main_off: true, ..save }, egui::Key::Enter), None, "a main button that's off can't be pressed by key");
+        let remove = Answers { danger: Some("Remove"), cancel: Some("Cancel"), ..Default::default() };
+        assert_eq!(after(&remove, egui::Key::Enter), None);
+    }
+
+    #[test]
+    fn escape_cancels_and_a_question_without_cancel_stays() {
+        let remove = Answers { danger: Some("Remove"), cancel: Some("Cancel"), ..Default::default() };
+        assert_eq!(after(&remove, egui::Key::Escape), Some(Answer::Cancel));
+        let must = Answers { main: Some("Keep"), danger: Some("Open"), ..Default::default() };
+        assert_eq!(after(&must, egui::Key::Escape), None);
+    }
+}
