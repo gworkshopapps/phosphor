@@ -540,8 +540,31 @@ pub fn covers(title: &str, d: &Display) -> Option<bool> {
     Some(near(f.origin.x, want.origin.x) && near(f.origin.y, want.origin.y) && near(f.size.width, want.size.width) && near(f.size.height, want.size.height))
 }
 
-/// Elsewhere a covered window stays where it was put.
-#[cfg(not(target_os = "macos"))]
+/// Windows: a screen that changes its resolution during a show (a projector switching its input or waking up) keeps
+/// the window at the old size: the picture ran off the screen, or left the desktop showing beside it. A minimized one is
+/// left alone.
+#[cfg(windows)]
+pub fn covers(title: &str, d: &Display) -> Option<bool> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowRect, IsIconic};
+    let wide: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    // SAFETY: plain reads of our own window, found by its (unique) title, into a struct we own.
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), wide.as_ptr());
+        if hwnd.is_null() || GetWindowRect(hwnd, &mut r) == 0 {
+            return None;
+        }
+        if IsIconic(hwnd) != 0 {
+            return Some(true);
+        }
+    }
+    let (x, y) = d.at_px;
+    Some((r.left, r.top, r.right - r.left, r.bottom - r.top) == (x, y, d.pixels.0 as i32, d.pixels.1 as i32))
+}
+
+/// Linux: a full-screen window follows its screen by itself.
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn covers(_title: &str, _d: &Display) -> Option<bool> {
     Some(true)
 }

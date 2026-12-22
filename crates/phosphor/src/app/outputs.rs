@@ -368,7 +368,7 @@ impl PhosphorApp {
                     {
                         if now - out.cover_logged >= 60.0 || out.cover_logged == 0.0 {
                             out.cover_logged = now;
-                            log::info!(target: "phosphor::action", "output \"{}\" had moved off its screen's edges (macOS): put back", out.name);
+                            log::info!(target: "phosphor::action", "output \"{}\" no longer covered its screen (moved by the system, or the screen changed its resolution): put back", out.name);
                         }
                         crate::screens::cover_window(&ctx, &title, Some(&d));
                     }
