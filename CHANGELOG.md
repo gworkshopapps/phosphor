@@ -5,6 +5,8 @@ What changed in each Phosphor release, newest first. Downloads are on the
 (Help › Check for Updates…).
 
 ## 0.5.81 (2026-12-22)
+- An effect or shader that is too heavy for the graphics card no longer freezes Phosphor. The picture gets slow, but
+  Phosphor keeps answering, so you can turn the effect down or take it off.
 - With two copies of Phosphor open, each one keeps its own show. If one closes by itself, it comes back with that show.
 - Changed: a second copy opened without a file now starts with a new project (Phosphor's opening picture), not with the
   first copy's show.

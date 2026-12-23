@@ -247,10 +247,14 @@ fn frame(job: &FrameJob, now: f64, core: &Core, presenter: &mut blit::Presenter)
         let Some(engine) = engine.as_mut() else { return };
         // The graphics chip finishes nothing: no more work for it until it goes on (the interface restarts Phosphor if
         // it never does: `PhosphorApp::watch_gpu`).
-        if engine.gpu_pace() != phosphor_engine::GpuPace::Keeping {
-            drop(held);
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            return;
+        match engine.gpu_pace() {
+            phosphor_engine::GpuPace::Keeping => {}
+            // Slow, with frames waiting: this one is left out. (Nothing is presented, so nothing else paces the thread.)
+            pace => {
+                drop(held);
+                std::thread::sleep(std::time::Duration::from_millis(if pace == phosphor_engine::GpuPace::Full { 4 } else { 20 }));
+                return;
+            }
         }
         let comp = &*job.comp;
         media.sync(comp, engine);

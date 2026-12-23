@@ -1553,6 +1553,8 @@ pub struct PhosphorApp {
     pub(crate) heartbeat: crate::recovery::Heartbeat,
     /// The graphics chip finishes nothing right now: no frames are drawn until it goes on (`watch_gpu`).
     pub(crate) gpu_behind: bool,
+    /// The graphics chip is slow and has frames waiting: the next one is left out (`watch_gpu`).
+    pub(crate) gpu_full: bool,
 }
 
 /// A bench point in window points: "x,y", "studio" (the middle of the Mapping Studio canvas) or "studio-menu" (just

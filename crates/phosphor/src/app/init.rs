@@ -506,6 +506,7 @@ impl PhosphorApp {
             #[cfg(not(target_arch = "wasm32"))]
             heartbeat: Default::default(),
             gpu_behind: false,
+            gpu_full: false,
             bench_session: bench.is_some(),
             guarded: None,
             quit_confirmed: false,

@@ -140,7 +140,8 @@ impl PhosphorApp {
         }
     }
 
-    /// Before each turn of the loop: a graphics chip that finishes nothing gets no new frames (`Engine::gpu_pace`) and
+    /// Before each turn of the loop: a graphics chip that can't keep up gets its next frame when it's through with the
+    /// ones it has; one that finishes nothing gets no new frames (`Engine::gpu_pace`) and
     /// the interface slows down with it (its windows hand over work too); one that stays stopped means starting again
     /// with the show, before Metal blocks Phosphor for good (report #401). Not while rendering to a file: every frame
     /// of that is needed, however long it takes.
@@ -151,7 +152,9 @@ impl PhosphorApp {
             Some(engine) if self.state.offline.is_none() => engine.gpu_pace(),
             _ => GpuPace::Keeping,
         };
-        let behind = pace != GpuPace::Keeping;
+        // Slow, with frames waiting: this one is left out, the interface goes on (`render`).
+        self.gpu_full = pace == GpuPace::Full;
+        let behind = matches!(pace, GpuPace::Behind | GpuPace::Stopped);
         if behind != self.gpu_behind {
             self.gpu_behind = behind;
             log::warn!("{}", if behind { "the graphics chip has finished no frame for a moment: drawing waits for it" } else { "the graphics chip goes on: drawing again" });

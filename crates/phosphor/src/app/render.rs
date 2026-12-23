@@ -40,7 +40,12 @@ impl PhosphorApp {
         if !self.bench_session {
             self.heartbeat.beat(now);
         }
-        if self.gpu_behind {
+        #[cfg(not(target_arch = "wasm32"))]
+        let beside = self.render_thread.as_ref().is_some_and(crate::render_thread::RenderThread::running);
+        #[cfg(target_arch = "wasm32")]
+        let beside = false;
+        // (Beside the render thread this draws no frame: that thread leaves its own out.)
+        if self.gpu_behind || (self.gpu_full && !beside) {
             self.state.preview_wants.clear();
             self.state.monitor_wants.clear();
             self.state.monitor_held.clear();
@@ -51,10 +56,6 @@ impl PhosphorApp {
         let show = self.state.follow_frame(now);
         #[cfg(target_arch = "wasm32")]
         let show = now;
-        #[cfg(not(target_arch = "wasm32"))]
-        let beside = self.render_thread.as_ref().is_some_and(crate::render_thread::RenderThread::running);
-        #[cfg(target_arch = "wasm32")]
-        let beside = false;
         let heard = {
             let State { clip_page, comp, core, audio, mod_inputs, clock, net, net_audio, notice, models, #[cfg(not(target_arch = "wasm32"))] tracker, #[cfg(not(target_arch = "wasm32"))] milkdrop, #[cfg(not(target_arch = "wasm32"))] gdrop, .. } = &mut self.state;
             #[cfg(target_arch = "wasm32")]
