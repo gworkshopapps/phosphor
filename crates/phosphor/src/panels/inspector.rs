@@ -62,6 +62,7 @@ pub(crate) fn inspector(ui: &mut egui::Ui, st: &mut State) {
         let thumb = st.layer_textures.get(&sel).map(|(t, _)| *t);
         let info = st.core.lock().media.video_info(sel);
         let position = st.core.lock().media.position(sel);
+        let media_error = st.core.lock().media.errors.get(&sel).cloned();
         let has_sound = st.core.lock().media.has_sound(sel);
         let bpm = st.comp.bpm;
         let canvas = st.comp.layer(sel).map_or((st.comp.width, st.comp.height), |l| st.comp.layer_canvas(l));
@@ -146,7 +147,9 @@ pub(crate) fn inspector(ui: &mut egui::Ui, st: &mut State) {
                 ui.horizontal(|ui| hint(ui, format!("Editing {} layers", also + 1)).on_hover_text(format!("Changes here go to all of them (names, sources, clips and effects stay each layer's own). Click a layer without Shift / {} to edit just one.", crate::menu::command_key())));
             }
             ui.separator();
-            let media = LayerMedia { info: info.as_deref(), canvas, position, has_sound, beat_pending, beat, bpm, chapters: st_chapters, reload: Default::default(), text_file: Default::default(), match_beat: Default::default(), inherited, speed_above: true, favorite: Some(favorite), star: Default::default(), numbers };
+            // (Only live inputs: a missing file has its own words here.)
+            let trouble = if matches!(layer.source, SourceSpec::Live { .. }) { media_error } else { None };
+            let media = LayerMedia { info: info.as_deref(), trouble, canvas, position, has_sound, beat_pending, beat, bpm, chapters: st_chapters, reload: Default::default(), text_file: Default::default(), match_beat: Default::default(), inherited, speed_above: true, favorite: Some(favorite), star: Default::default(), numbers };
             let (fx, seek) = layer_editor(ui, layer, &media, clipboard_len, clip_slot);
             #[cfg(not(target_arch = "wasm32"))]
             if media.text_file.get() {
@@ -214,6 +217,8 @@ pub(crate) fn inspector(ui: &mut egui::Ui, st: &mut State) {
 /// What a layer's movie is doing, for `layer_editor` (read before the layer is borrowed).
 pub(crate) struct LayerMedia<'a> {
     pub info: Option<&'a str>,
+    /// What's wrong with its live input, said under its name (None where the card says it already).
+    pub trouble: Option<String>,
     /// The canvas the layer is placed on (Transform shows position in its pixels).
     pub canvas: (u32, u32),
     pub position: Option<(f64, f64)>,
@@ -684,6 +689,9 @@ pub(crate) fn source_line(ui: &mut egui::Ui, layer: &LayerState, media: &LayerMe
                 }
             });
         });
+    }
+    if let Some(t) = &media.trouble {
+        ui.colored_label(WARN, t);
     }
     ui.separator();
 }

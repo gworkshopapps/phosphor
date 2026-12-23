@@ -17,7 +17,8 @@ export MIN_MACOS=${MIN_MACOS:-$(cat scripts/min-macos)}
 # FFmpeg built for MIN_MACOS (scripts/build-ffmpeg-mac.sh); Homebrew's only runs on the macOS it was built on.
 # The bundle build gets its own target folder so day-to-day builds keep using Homebrew's FFmpeg.
 VENDOR_FFMPEG=$PWD/vendor/ffmpeg
-[[ -x "$VENDOR_FFMPEG/bin/ffmpeg" ]] || scripts/build-ffmpeg-mac.sh
+FFMPEG_FROM=$(cat scripts/build-ffmpeg-mac.sh scripts/ffmpeg-patches/*.patch | shasum | cut -c1-40)
+[[ -x "$VENDOR_FFMPEG/bin/ffmpeg" && "$(cat "$VENDOR_FFMPEG/made-from" 2>/dev/null)" == "$FFMPEG_FROM" ]] || scripts/build-ffmpeg-mac.sh
 export FFMPEG_DIR=$VENDOR_FFMPEG PKG_CONFIG_PATH=$VENDOR_FFMPEG/lib/pkgconfig MACOSX_DEPLOYMENT_TARGET=$MIN_MACOS
 CARGO_TARGET_DIR=target/bundle cargo build --release -p phosphor ${CARGO_FEATURES:-}
 

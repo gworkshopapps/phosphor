@@ -167,6 +167,8 @@ pub struct VideoPlayer {
     rx: Option<Receiver<Msg>>,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
+    /// A camera's turn (`camera_gate`): told when this player goes, over when its thread has closed the camera.
+    camera: Option<Arc<camera_gate::CameraUse>>,
     playing: bool,
     rate: f64,
     looping: bool,
@@ -407,17 +409,32 @@ impl VideoPlayer {
     /// in turn until one opens (cameras only accept the frame rates they support).
     pub fn open_live(name: &str, format: &str, url: &str, options: &[&[(&str, &str)]]) -> Result<Self, String> {
         init();
+        // (A stream or a test picture may be opened as often as anybody likes.)
+        let camera = (!format.is_empty() && format != "lavfi").then(|| camera_gate::enter(url));
         let mut last = String::from("no options");
         for opts in options.iter().copied().chain(std::iter::once(&[][..])) {
             match Decoder::open_live(format, url, opts) {
-                Ok(dec) => return Self::start(name.to_string(), dec, true),
+                Ok(dec) => {
+                    if let Some(c) = &camera {
+                        c.opened();
+                    }
+                    return Self::start_with(name.to_string(), dec, true, camera);
+                }
                 Err(e) => last = e,
+            }
+            // It opened but sent no picture for a long time: other settings won't change that, only make it longer.
+            if camera.is_some() && last.contains(TIMED_OUT) {
+                break;
             }
         }
         Err(format!("{name}: {last}"))
     }
 
     fn start(name: String, dec: Decoder, live: bool) -> Result<Self, String> {
+        Self::start_with(name, dec, live, None)
+    }
+
+    fn start_with(name: String, dec: Decoder, live: bool, camera: Option<Arc<camera_gate::CameraUse>>) -> Result<Self, String> {
         let size = (dec.dec.width(), dec.dec.height());
         let about = dec.about.clone();
         let chapters = dec.chapters.clone();
@@ -428,18 +445,23 @@ impl VideoPlayer {
         let tname = name.clone();
         let thread = std::thread::Builder::new()
             .name(format!("video: {name}"))
-            .spawn(move || {
+            .spawn({
+                let camera = camera.clone();
+                move || {
+                // (Declared first, so dropped last: the turn ends when the camera is closed.)
+                let _camera = camera;
                 let mut dec = dec;
                 dec.shared = Some(sh.clone());
                 if let Err(e) = dec.run(&sh, &tx) {
                     let _ = tx.send(Msg::Error(format!("{tname}: {e}")));
                 }
-            })
+            }})
             .map_err(|e| format!("{name}: can't start decoder thread ({e})"))?;
         Ok(Self {
             rx: Some(rx),
             shared,
             thread: Some(thread),
+            camera,
             playing: true,
             rate: 1.0,
             looping: true,
@@ -487,6 +509,7 @@ impl VideoPlayer {
             rx: None,
             shared,
             thread: None,
+            camera: None,
             playing: true,
             rate: 1.0,
             looping: true,
@@ -921,6 +944,9 @@ impl VideoPlayer {
 impl Drop for VideoPlayer {
     fn drop(&mut self) {
         self.sound = None;
+        if let Some(c) = &self.camera {
+            c.closing();
+        }
         if let Ok(mut ctl) = self.shared.ctl.lock() {
             ctl.quit = true;
         }
@@ -969,10 +995,14 @@ fn init() {
     });
 }
 
+/// How the system words a camera that opened but sent nothing (FFmpeg's ETIMEDOUT; `live::camera_trouble` reads it).
+pub(crate) const TIMED_OUT: &str = "timed out";
+
 fn err(e: ff::Error) -> String {
     e.to_string()
 }
 
+mod camera_gate;
 mod convert;
 mod decoder;
 pub(crate) mod reaper;

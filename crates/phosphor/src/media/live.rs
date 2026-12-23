@@ -155,6 +155,23 @@ fn repeat_of(listed: &str) -> (&str, u32) {
     }
 }
 
+/// Why a camera on the Mac didn't open, in words that help (the system only says "Input/output error"; the log keeps it).
+#[cfg(any(target_os = "macos", test))]
+fn camera_trouble(name: &str, error: &str) -> String {
+    // (Logged once: a camera that's away is tried again every few seconds.)
+    static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if *last != error {
+        log::warn!("camera: {error}");
+        *last = error.to_string();
+    }
+    if error.contains(super::video::TIMED_OUT) {
+        format!("{name}: no picture comes from it. Is it switched on and set to webcam mode?")
+    } else {
+        format!("{name}: it didn't open. It may be unplugged, or another program may be using it.")
+    }
+}
+
 /// A camera that answered "busy" when asked to start ("Input/output error", "I/O error").
 #[cfg(any(windows, test))]
 fn busy(error: &str) -> bool {
@@ -429,8 +446,11 @@ pub fn open(name: &str, format: &str, url: &str) -> Result<VideoPlayer, String> 
             &[("framerate", "60")],
             &[("framerate", "25")],
             &[("framerate", "15")],
+            &[("framerate", "50")],
+            &[("framerate", "24")],
+            &[("framerate", "59.940060")],
         ];
-        return VideoPlayer::open_live(name, format, &format!("{url}:none"), rates);
+        return VideoPlayer::open_live(name, format, &format!("{url}:none"), rates).map_err(|e| camera_trouble(name, &e));
     }
     // Streams: low-latency demuxing; TCP for RTSP (works through more networks).
     let low_latency: &[&[(&str, &str)]] = &[&[("fflags", "nobuffer"), ("flags", "low_delay"), ("rtsp_transport", "tcp"), ("timeout", "5000000")]];
@@ -483,6 +503,31 @@ mod tests {
         assert_eq!(super::repeat_of("USB3 Capture #2"), ("USB3 Capture", 1));
         assert_eq!(super::repeat_of("USB3 Capture"), ("USB3 Capture", 0));
         assert_eq!(super::repeat_of("Studio #1"), ("Studio #1", 0), "#1 is never made: a name of its own");
+    }
+
+    #[test]
+    fn a_camera_that_didnt_open_says_what_to_look_at() {
+        assert!(super::camera_trouble("Cam", "Cam: can't open (Operation timed out)").contains("webcam mode"));
+        assert!(super::camera_trouble("Cam", "Cam: can't open (Input/output error)").contains("another program"));
+    }
+
+    /// With the made-up camera only (FAKECAM set and its library loaded): the same camera set again and again, as in
+    /// report #475. One that's being replaced is closed before it opens again.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_made_up_camera_set_again_and_again() {
+        if std::env::var_os("FAKECAM").is_none() {
+            return;
+        }
+        let mut last = None;
+        for n in 0..5 {
+            drop(last.take());
+            let started = std::time::Instant::now();
+            let got = super::open("FakeCam", "avfoundation", "FakeCam");
+            println!("SET {n}: {} in {} ms", got.as_ref().map_or_else(|e| e.clone(), |_| "open".into()), started.elapsed().as_millis());
+            last = got.ok();
+            std::thread::sleep(std::time::Duration::from_millis(120));
+        }
     }
 
     /// Lists cameras (no permission needed) so the test log shows what this Mac has.

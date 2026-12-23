@@ -39,7 +39,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: vendor/ffmpeg
-          key: mac-intel-ffmpeg-${{ hashFiles('scripts/build-ffmpeg-mac.sh') }}-10.15
+          key: mac-intel-ffmpeg-${{ hashFiles('scripts/build-ffmpeg-mac.sh', 'scripts/ffmpeg-patches/*.patch') }}-10.15
 
       - uses: actions/cache@v4
         with:

@@ -4,6 +4,14 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.84 (2026-12-23)
+- Cameras on the Mac: a camera that fails while it's being opened no longer closes Phosphor. The Inspector says what
+  to check, and Phosphor keeps trying.
+- Setting the same camera again, or switching away and back, waits until the camera has closed first.
+- A camera that opens but sends no picture is given up after 10 seconds and tried again, instead of being waited for
+  forever.
+- Cameras that only run at 24, 50 or 59.94 frames a second open on the Mac.
+
 ## 0.5.83 (2026-12-23)
 - Questions and the update window stand out now: a darker background with a bright edge, and the rest of Phosphor dims
   while a question waits for your answer.

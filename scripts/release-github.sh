@@ -96,12 +96,15 @@ WIN_RUN=""
 WIN_LOCAL=""
 if [ -x _local/windows-build ] && [ -z "${WINDOWS_FROM_CI:-}" ]; then
   rm -rf dist/win && mkdir -p dist/win
-  if _local/windows-build "$CODE_SHA" dist/win; then
+  # ("release": the programs and the installer come back signed. GitHub's build has no signature, so it never takes
+  # their place by itself: WINDOWS_FROM_CI=1 says so on purpose.)
+  if _local/windows-build "$CODE_SHA" dist/win release; then
     WIN_LOCAL=1
     ASSETS="$ASSETS dist/win/Phosphor-windows.zip dist/win/Phosphor-windows-setup.exe"
     echo "Adding the Windows build made on our own PC"
   else
-    echo "The Windows build on our own PC failed: taking GitHub's instead." >&2
+    echo "The Windows build on our own PC, or its signing, failed: nothing published (WINDOWS_FROM_CI=1 takes GitHub's unsigned build)." >&2
+    exit 1
   fi
 fi
 [ -n "$WIN_LOCAL" ] || WIN_RUN=$(bash scripts/windows-run.sh --success || true)

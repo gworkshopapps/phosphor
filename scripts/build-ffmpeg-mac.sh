@@ -88,6 +88,8 @@ rm -rf srt-$SRT_VER && tar xf srt-$SRT_VER.tar.gz
 
 [[ -f ffmpeg-$FFMPEG_VER.tar.xz ]] || curl -sSLO "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VER.tar.xz"
 rm -rf ffmpeg-$FFMPEG_VER && tar xf ffmpeg-$FFMPEG_VER.tar.xz
+# Our fixes (a camera that throws or goes silent while it is opened must not end or hang Phosphor, #475).
+for p in "$ROOT"/scripts/ffmpeg-patches/*.patch; do patch -s -p1 -d ffmpeg-$FFMPEG_VER < "$p"; done
 (
   cd ffmpeg-$FFMPEG_VER
   PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$SSL/lib/pkgconfig" ./configure --prefix="$PREFIX" \
@@ -110,4 +112,6 @@ for f in "$PREFIX"/lib/*.dylib "$PREFIX/bin/ffmpeg"; do
   if [[ "$(printf '%s\n%s\n' "$m" "$MIN_MACOS" | sort -V | tail -1)" != "$MIN_MACOS" ]]; then echo "too new: $f ($m)"; bad=1; fi
 done
 [[ $bad == 0 ]] || exit 1
+# What it was made from: bundle-mac.sh builds it again when this script or a patch has changed since.
+cat "$ROOT"/scripts/build-ffmpeg-mac.sh "$ROOT"/scripts/ffmpeg-patches/*.patch | shasum | cut -c1-40 > "$PREFIX/made-from"
 echo "built $PREFIX (macOS $MIN_MACOS+): $("$PREFIX/bin/ffmpeg" -hide_banner -version | head -1)"

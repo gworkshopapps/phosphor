@@ -45,7 +45,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: vendor/ffmpeg
-          key: mac-arm-ffmpeg-${{ hashFiles('scripts/build-ffmpeg-mac.sh', 'scripts/min-macos') }}
+          key: mac-arm-ffmpeg-${{ hashFiles('scripts/build-ffmpeg-mac.sh', 'scripts/min-macos', 'scripts/ffmpeg-patches/*.patch') }}
 
       - uses: actions/cache@v4
         with:
