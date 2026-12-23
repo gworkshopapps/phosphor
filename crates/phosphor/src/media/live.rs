@@ -156,7 +156,6 @@ fn repeat_of(listed: &str) -> (&str, u32) {
 }
 
 /// Why a camera on the Mac didn't open, in words that help (the system only says "Input/output error"; the log keeps it).
-#[cfg(any(target_os = "macos", test))]
 fn camera_trouble(name: &str, error: &str) -> String {
     // (Logged once: a camera that's away is tried again every few seconds.)
     static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
