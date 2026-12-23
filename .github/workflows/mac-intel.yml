@@ -71,9 +71,20 @@ jobs:
         run: scripts/zip-app.sh dist Phosphor.app Phosphor-mac-intel.zip && ls -la dist
 
       - uses: actions/upload-artifact@v4
+        id: upload
+        continue-on-error: true
         with:
           name: Phosphor-mac-intel
           path: dist/Phosphor-mac-intel.zip
+
+      # GitHub's file storage sometimes times out after a long build: once more before giving up.
+      - name: Upload again
+        if: steps.upload.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Phosphor-mac-intel
+          path: dist/Phosphor-mac-intel.zip
+          overwrite: true
 
       # Smoke test: open the app for a few seconds with the test project. The runner may have no usable GPU, so this
       # is reported, not required.

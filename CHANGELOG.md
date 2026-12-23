@@ -4,6 +4,10 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.83 (2026-12-23)
+- Questions and the update window stand out now: a darker background with a bright edge, and the rest of Phosphor dims
+  while a question waits for your answer.
+
 ## 0.5.82 (2026-12-23)
 - Lighting desks on Windows: when Windows' firewall keeps Art-Net and sACN away from Phosphor, the MIDI / OSC panel now
   says so and opens the right settings page. The same goes for a phone's OSC.

@@ -25,10 +25,10 @@ const BACKDROP: u8 = 170;
 const DECIDE_EDGE: f32 = 2.0;
 
 /// The look of a box that waits for a decision (owner, 2026-12-23: the quit question and the update window "kinda get
-/// lost in the main software UI"): deeper than every panel, with a colored edge. Windows that are only tools keep
+/// lost in the main software UI"): deeper than every panel, with an edge in the accent color (picked over orange for the ones that lose something). Windows that are only tools keep
 /// the quiet frame.
-fn decide_frame(frame: egui::Frame, visuals: &egui::Visuals, edge: Color32) -> egui::Frame {
-    frame.fill(visuals.extreme_bg_color).stroke(Stroke::new(DECIDE_EDGE, edge))
+fn decide_frame(frame: egui::Frame, visuals: &egui::Visuals) -> egui::Frame {
+    frame.fill(visuals.extreme_bg_color).stroke(Stroke::new(DECIDE_EDGE, accent()))
 }
 
 /// Fields inside such a box: egui draws them in the box's own color, so they take the window's instead.
@@ -102,7 +102,7 @@ impl<'a> Dialog<'a> {
         }
         self.decide = true;
         let style = ctx.global_style();
-        self.with(|w| framed(w, decide_frame(egui::Frame::window(&style), &style.visuals, accent())))
+        self.with(|w| framed(w, decide_frame(egui::Frame::window(&style), &style.visuals)))
     }
 
     pub(crate) fn id(self, id: egui::Id) -> Self {
@@ -337,9 +337,7 @@ pub(crate) fn question(ctx: &egui::Context, id: &str, title: &str, a: &Answers, 
     let pad = QUESTION_PAD as f32 * 2.0;
     let width = (screen.width() - pad - 24.0).clamp(160.0, 460.0);
     let style = ctx.global_style();
-    // (Orange when an answer loses something, the accent color when none does.)
-    let edge = if a.danger.is_some() { crate::theme::WARN } else { accent() };
-    let frame = decide_frame(egui::Frame::window(&style), &style.visuals, edge).inner_margin(QUESTION_PAD);
+    let frame = decide_frame(egui::Frame::window(&style), &style.visuals).inner_margin(QUESTION_PAD);
     let ask = egui::Modal::new(egui::Id::new(id)).frame(frame).backdrop_color(Color32::from_black_alpha(BACKDROP));
     let modal = crate::ui::without_map_mode(ctx, || ask.show(ctx, |ui| {
         ui.set_width(width);
