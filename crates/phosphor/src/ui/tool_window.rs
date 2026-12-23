@@ -7,20 +7,29 @@ use egui_phosphor::regular as icon;
 /// Draws `body` in a floating egui window, or in a native viewport while `detached` is set.
 /// `open` goes false when the user closes it either way.
 pub(crate) fn tool_window(ctx: &egui::Context, title: &str, open: &mut bool, detached: &mut bool, width: f32, body: impl FnOnce(&mut egui::Ui)) {
-    tool_window_placed(ctx, title, open, detached, width, false, body);
+    tool_window_placed(ctx, title, open, detached, width, Placed::default(), body);
+}
+
+/// How a tool window shows itself.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Placed {
+    /// In the middle of the app every time it opens.
+    pub centred: bool,
+    /// It waits for a decision right now (`Dialog::decide`).
+    pub decide: bool,
 }
 
 /// `tool_window`; `centred` = it's in the middle of the app every time it opens, wherever it was left, and stays there
 /// (also when the app's window changes size under it: restored, maximized or sent full screen just after the update
 /// window came up, it was left over at the left; owner 2026-12-03) until it's dragged or resized by hand.
-pub(crate) fn tool_window_placed(ctx: &egui::Context, title: &str, open: &mut bool, detached: &mut bool, width: f32, centred: bool, body: impl FnOnce(&mut egui::Ui)) {
+pub(crate) fn tool_window_placed(ctx: &egui::Context, title: &str, open: &mut bool, detached: &mut bool, width: f32, placed: Placed, body: impl FnOnce(&mut egui::Ui)) {
     // Moved by hand since it opened.
     let moved_id = egui::Id::new(("tool_window_moved", title));
     if !*open {
         ctx.data_mut(|d| d.remove::<bool>(moved_id));
         return;
     }
-    let middle = centred && !ctx.data(|d| d.get_temp::<bool>(moved_id).unwrap_or(false));
+    let middle = placed.centred && !ctx.data(|d| d.get_temp::<bool>(moved_id).unwrap_or(false));
     let mut body = Some(body);
     if *detached {
         let id = egui::ViewportId::from_hash_of(("phosphor_tool", title));
@@ -56,7 +65,7 @@ pub(crate) fn tool_window_placed(ctx: &egui::Context, title: &str, open: &mut bo
         return;
     }
     let mut still_open = true;
-    let mut window = crate::ui::dialog(ctx, title).open(&mut still_open).resizable(true).default_width(width);
+    let mut window = crate::ui::dialog(ctx, title).open(&mut still_open).resizable(true).default_width(width).decide(ctx, placed.decide);
     if middle {
         window = window.current_pos(ctx.content_rect().center());
     }

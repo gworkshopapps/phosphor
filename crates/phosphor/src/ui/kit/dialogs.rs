@@ -19,6 +19,24 @@ const ANSWER_GAP: f32 = 10.0;
 /// Between what loses work and the buttons that don't: too far for a slip of the mouse.
 const DANGER_GAP: f32 = 24.0;
 
+/// How dark the app gets behind a question (egui's own 100 left the panels as strong as the box).
+const BACKDROP: u8 = 170;
+/// The colored edge round what waits for an answer.
+const DECIDE_EDGE: f32 = 2.0;
+
+/// The look of a box that waits for a decision (owner, 2026-12-23: the quit question and the update window "kinda get
+/// lost in the main software UI"): deeper than every panel, with a colored edge. Windows that are only tools keep
+/// the quiet frame.
+fn decide_frame(frame: egui::Frame, visuals: &egui::Visuals, edge: Color32) -> egui::Frame {
+    frame.fill(visuals.extreme_bg_color).stroke(Stroke::new(DECIDE_EDGE, edge))
+}
+
+/// Fields inside such a box: egui draws them in the box's own color, so they take the window's instead.
+fn decide_fields(ui: &mut egui::Ui) {
+    let v = ui.visuals_mut();
+    v.extreme_bg_color = v.window_fill;
+}
+
 /// A window in the app's one look. Chain what an `egui::Window` takes, then `show`.
 #[must_use = "You should call .show()"]
 pub(crate) struct Dialog<'a> {
@@ -26,19 +44,24 @@ pub(crate) struct Dialog<'a> {
     help: Option<&'a str>,
     closable: bool,
     spacing: f32,
+    decide: bool,
 }
 
 /// A window anywhere on the screen: its title on the left on the window's own color (no gray bar), the same air all
 /// round. Give it its place with `.default_pos()` or `.anchor()`; one that belongs in the middle is a `dialog`.
 pub(crate) fn floating<'a>(ctx: &egui::Context, title: impl Into<egui::WidgetText>) -> Dialog<'a> {
     let title: egui::WidgetText = title.into();
-    let frame = egui::Frame::window(&ctx.global_style());
+    let window = egui::Window::new(RichText::new(title.text()).size(TITLE_SIZE).strong()).collapsible(false);
+    let framed = framed(window, egui::Frame::window(&ctx.global_style()));
+    Dialog { window: framed, help: None, closable: false, spacing: LINE_GAP, decide: false }
+}
+
+/// The air round a window and its title row, in `frame`'s colors.
+fn framed(window: egui::Window<'_>, frame: egui::Frame) -> egui::Window<'_> {
     let pad = WINDOW_PAD;
-    let window = egui::Window::new(RichText::new(title.text()).size(TITLE_SIZE).strong())
-        .collapsible(false)
+    window
         .frame(frame.inner_margin(egui::Margin { left: pad, right: pad, top: 2, bottom: pad }))
-        .title_frame(frame.stroke(Stroke::NONE).inner_margin(egui::Margin { left: pad, right: 14, top: 14, bottom: 8 }));
-    Dialog { window, help: None, closable: false, spacing: LINE_GAP }
+        .title_frame(frame.stroke(Stroke::NONE).inner_margin(egui::Margin { left: pad, right: 14, top: 14, bottom: 8 }))
 }
 
 /// A dialog window: it opens in the middle of the app and can't fold up (egui puts a new window at the top left,
@@ -72,6 +95,16 @@ impl<'a> Dialog<'a> {
         self
     }
 
+    /// It waits for a decision: the same look as a `question` (it doesn't stop the rest of the app).
+    pub(crate) fn decide(mut self, ctx: &egui::Context, on: bool) -> Self {
+        if !on {
+            return self;
+        }
+        self.decide = true;
+        let style = ctx.global_style();
+        self.with(|w| framed(w, decide_frame(egui::Frame::window(&style), &style.visuals, accent())))
+    }
+
     pub(crate) fn id(self, id: egui::Id) -> Self {
         self.with(|w| w.id(id))
     }
@@ -101,11 +134,14 @@ impl<'a> Dialog<'a> {
     }
 
     pub(crate) fn show<R>(self, ctx: &egui::Context, body: impl FnOnce(&mut egui::Ui) -> R) -> Option<egui::InnerResponse<Option<R>>> {
-        let Dialog { window, help, closable, spacing } = self;
+        let Dialog { window, help, closable, spacing, decide } = self;
         // (The title row and the air above and below it: what the body can't have of the screen's height.)
         let most = (ctx.content_rect().height() - 90.0).max(80.0);
         window.show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = spacing;
+            if decide {
+                decide_fields(ui);
+            }
             let tall = ui.id().with("body_height");
             if let Some(text) = help {
                 if crate::ui::widgets::help_icons() {
@@ -300,10 +336,14 @@ pub(crate) fn question(ctx: &egui::Context, id: &str, title: &str, a: &Answers, 
     let screen = ctx.content_rect();
     let pad = QUESTION_PAD as f32 * 2.0;
     let width = (screen.width() - pad - 24.0).clamp(160.0, 460.0);
-    let frame = egui::Frame::window(&ctx.global_style()).inner_margin(QUESTION_PAD);
-    let ask = egui::Modal::new(egui::Id::new(id)).frame(frame);
+    let style = ctx.global_style();
+    // (Orange when an answer loses something, the accent color when none does.)
+    let edge = if a.danger.is_some() { crate::theme::WARN } else { accent() };
+    let frame = decide_frame(egui::Frame::window(&style), &style.visuals, edge).inner_margin(QUESTION_PAD);
+    let ask = egui::Modal::new(egui::Id::new(id)).frame(frame).backdrop_color(Color32::from_black_alpha(BACKDROP));
     let modal = crate::ui::without_map_mode(ctx, || ask.show(ctx, |ui| {
         ui.set_width(width);
+        decide_fields(ui);
         let mut answer = None;
         let closable = a.cancel.is_some();
         // The title, with the X in the corner.

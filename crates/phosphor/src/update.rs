@@ -1009,7 +1009,8 @@ fn urgent_line(ui: &mut egui::Ui, urgent: bool) {
 
 pub fn update_window(ctx: &egui::Context, up: &mut Updater) {
     let (mut open, mut detached) = (up.window, up.detached);
-    crate::ui::tool_window_placed(ctx, &format!("{} Update Phosphor", icon::ARROW_CIRCLE_UP), &mut open, &mut detached, 560.0, true, |ui| {
+    let placed = crate::ui::Placed { centred: true, decide: matches!(up.status, Status::Available(_) | Status::Ready(_) | Status::Downloaded(_) | Status::InstallFailed(..)) };
+    crate::ui::tool_window_placed(ctx, &format!("{} Update Phosphor", icon::ARROW_CIRCLE_UP), &mut open, &mut detached, 560.0, placed, |ui| {
         ui.label(format!("You have Phosphor {}.", env!("CARGO_PKG_VERSION")));
         crate::ui::toggle(ui, &mut up.auto, "Install updates by themselves").on_hover_text("Phosphor checks when it opens and every hour; a new version downloads and installs in the background, and opens when you relaunch");
         #[cfg(not(target_arch = "wasm32"))]

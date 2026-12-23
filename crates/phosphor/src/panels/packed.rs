@@ -348,7 +348,7 @@ fn offer_prompt(ctx: &egui::Context, st: &mut State) {
     // (Offers arrive while nothing else moves the screen: look again now and then.)
     ctx.request_repaint_after(std::time::Duration::from_millis(500));
     let (mut accept, mut decline) = (false, false);
-    crate::ui::dialog(ctx, format!("{} Incoming Show", icon::DOWNLOAD_SIMPLE)).id(egui::Id::new(("pack_offer", offer.id))).resizable(false).default_width(420.0).show(ctx, |ui| {
+    crate::ui::dialog(ctx, format!("{} Incoming Show", icon::DOWNLOAD_SIMPLE)).decide(ctx, true).id(egui::Id::new(("pack_offer", offer.id))).resizable(false).default_width(420.0).show(ctx, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new(format!("{} wants to send you a show: \"{}\" ({}). Accept?", offer.from, offer.name, size_text(offer.bytes))).strong());
             crate::ui::help(ui, &format!("It goes into Documents › Phosphor Shows and opens when it arrives, in place of this project (save yours first). From {}.", offer.ip));
