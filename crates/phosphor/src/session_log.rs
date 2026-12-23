@@ -27,7 +27,16 @@ pub fn path() -> Option<PathBuf> {
 
 /// The log of the run before this one.
 pub fn previous() -> Option<PathBuf> {
-    folder().map(|d| d.join("session-previous.log"))
+    folder().map(|d| previous_in(&d, &path().unwrap_or_default()))
+}
+
+/// The newest log no running copy has, `ours` left out: the one set aside at the start, or one still marked as in use
+/// then. Windows lets go of an ended program's locks a little after it's gone, so a copy started at once by the
+/// watchdog kept a second log, and its report carried the log of the run before the one that ended (report #467).
+fn previous_in(dir: &Path, ours: &Path) -> PathBuf {
+    let aside = dir.join("session-previous.log");
+    let written = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    (0..COPIES).map(|n| (n, log_of(dir, n))).filter(|(n, p)| p != ours && p.exists() && take(dir, *n).is_some()).map(|(_, p)| p).chain([aside.clone()]).max_by_key(written).unwrap_or(aside)
 }
 
 /// The log of copy `n` (0 = the only one, nearly always).
@@ -99,7 +108,7 @@ pub fn init(to_file: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::start_in;
+    use super::{previous_in, start_in};
     use std::io::Write;
 
     fn test_folder(name: &str) -> std::path::PathBuf {
@@ -144,6 +153,28 @@ mod tests {
         drop((new, new_lock));
         let _next = start_in(&dir).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("session-previous.log")).unwrap(), "the last run");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Report #467: the copy started right after a crash found the ended run's log still in use. Its report still
+    /// carries that run's log, not the one before it; a copy that's running isn't "the run before".
+    #[test]
+    fn a_log_let_go_late_is_still_the_previous_run() {
+        let dir = test_folder("late");
+        let pause = || std::thread::sleep(std::time::Duration::from_millis(30));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("session-previous.log"), "long ago").unwrap();
+        pause();
+        let (mut ended, _, late) = start_in(&dir).unwrap();
+        std::fs::write(dir.join("session-previous.log"), "long ago").unwrap();
+        pause();
+        write!(ended, "the run that ended").unwrap();
+        let (mut now, ours, _lock) = start_in(&dir).unwrap();
+        write!(now, "this run").unwrap();
+        let read = || std::fs::read_to_string(previous_in(&dir, &ours)).unwrap();
+        assert_eq!(read(), "long ago", "still running, for all this copy knows");
+        drop((ended, late));
+        assert_eq!(read(), "the run that ended");
         let _ = std::fs::remove_dir_all(dir);
     }
 

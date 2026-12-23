@@ -40,12 +40,14 @@ pub(crate) fn phone_section(ui: &mut egui::Ui, st: &mut State) {
         }
     });
     // 3. Who's sending.
+    let mut quiet = false;
     crate::ui::toolbar(ui, |ui| {
         ui.label(RichText::new("3").strong().color(accent()));
         let senders: Vec<crate::control::OscSender> = st.control.activity.lock().map(|a| a.osc.values().cloned().collect()).unwrap_or_default();
         let mut live: Vec<_> = senders.iter().filter(|s| s.last_seen.elapsed().as_secs() < 120).collect();
         live.sort_by_key(|s| s.last_seen.elapsed());
-        if live.is_empty() {
+        quiet = live.is_empty();
+        if quiet {
             ui.label("Move a control on the phone:");
             hint(ui, "nothing heard yet");
             help(ui, "Once the phone sends something it's named here. The Devices panel lists every sender.");
@@ -62,6 +64,10 @@ pub(crate) fn phone_section(ui: &mut egui::Ui, st: &mut State) {
             ui.label(RichText::new(format!("{} Hearing from {}", icon::BROADCAST, words.join(" · "))).color(accent()));
         }
     });
+    #[cfg(not(target_arch = "wasm32"))]
+    if quiet {
+        crate::firewall::warning(ui, st.control.osc_port, false);
+    }
 }
 
 /// "Get it on the phone": a QR code (and link) the phone opens to download the layout from the session. Starts

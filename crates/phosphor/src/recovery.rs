@@ -310,11 +310,26 @@ pub fn only_live_ends(part: &str) -> bool {
 /// (`crash_signals::windows::SESSION_END` writes it).
 const SESSION_END: &str = "] ended by Windows shutting down";
 
-/// Is everything in this part of crash.log Windows ending the session? That isn't a crash and is never reported
-/// (the show still comes back at the next start).
+/// Ctrl+C in the terminal Phosphor was started from, or that window closed (`crash_signals::windows::exit_words`).
+const CONSOLE_END: &str = "(0xC000013A)";
+
+/// Is everything in this part of crash.log somebody ending Phosphor on purpose: Windows ending the session, or Ctrl+C
+/// while it was still drawing (reports #459 to #464)? That isn't a crash and is never reported (the show still comes
+/// back at the next start). Ctrl+C after the frames had stopped is a stuck window given up on: reported.
 pub fn only_session_ends(part: &str) -> bool {
-    let mut marked = part.lines().filter(|l| l.starts_with('[')).peekable();
-    marked.peek().is_some() && marked.all(|l| l.contains(SESSION_END))
+    let mut lines = part.lines().peekable();
+    let mut ends = 0;
+    while let Some(line) = lines.next() {
+        if !line.starts_with('[') {
+            continue;
+        }
+        let ago = lines.peek().and_then(|l| l.trim().strip_prefix("last frame: ")).and_then(|l| l.split(' ').next()).and_then(|n| n.parse::<u64>().ok());
+        if !line.contains(SESSION_END) && !(line.contains(CONSOLE_END) && ago.is_some_and(|s| s <= LIVE_SECS)) {
+            return false;
+        }
+        ends += 1;
+    }
+    ends > 0
 }
 
 fn live_end_path() -> Option<PathBuf> {
@@ -442,8 +457,9 @@ fn device_losses_since(log: &str, since: u64) -> usize {
         .count()
 }
 
-pub fn note_restart(why: &str) {
-    log_line(&format!("[{}] {why}; restarting to draw again\n", unix_now()));
+pub fn note_restart(why: &str, detail: &str) {
+    let detail = if detail.is_empty() { String::new() } else { format!("  {detail}\n") };
+    log_line(&format!("[{}] {why}; restarting to draw again\n{detail}", unix_now()));
 }
 
 pub fn end_session() {
@@ -1132,6 +1148,10 @@ mod tests {
         assert!(!only_session_ends(&format!("{end}[101] crashed: access violation (touched memory it doesn't have)\n  code 0xC0000005 at a.dll+0x1\n")));
         assert!(!only_session_ends("[100] ended by SIGTERM (told to end from outside, not by quitting)\n  last frame: 1 s before the end\n"));
         assert!(!only_session_ends(""));
+        // Ctrl+C in a terminal, in the watchdog's own words; not when the frames had stopped before it.
+        let ctrl_c = |ago: u64| format!("[100] ended without quitting: ended by Ctrl+C or its console closing (0xC000013A)\n  last frame: {ago} s before the end; window minimized=no\n");
+        assert!(only_session_ends(&ctrl_c(1)) && only_session_ends(&format!("{end}{}", ctrl_c(0))));
+        assert!(!only_session_ends(&ctrl_c(20)));
     }
 
     #[test]

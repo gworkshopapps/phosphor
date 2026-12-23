@@ -255,7 +255,7 @@ pub struct ControlHub {
     next_query: f64,
     /// DMX in (Art-Net / sACN) while it's switched on.
     #[cfg(not(target_arch = "wasm32"))]
-    dmx_listener: Option<crate::dmx::DmxListener>,
+    dmx_listener: Option<crate::dmx_in::DmxListener>,
     /// sACN universes DMX in listens to (1 to this); a change restarts the listener (`set_dmx_in_universes`).
     pub dmx_in_universes: u16,
     /// An Arduino board (Firmata) while one is chosen.
@@ -445,7 +445,7 @@ impl ControlHub {
     pub fn set_dmx_in(&mut self, on: bool) {
         #[cfg(not(target_arch = "wasm32"))]
         if on != self.dmx_listener.is_some() {
-            self.dmx_listener = on.then(|| crate::dmx::DmxListener::start(self.tx.clone(), self.dmx_in_universes));
+            self.dmx_listener = on.then(|| crate::dmx_in::DmxListener::start(self.tx.clone(), self.dmx_in_universes));
         }
         #[cfg(target_arch = "wasm32")]
         let _ = on;
@@ -479,18 +479,24 @@ impl ControlHub {
         0
     }
 
-    /// What the DMX listener has heard ("Art-Net on udp/6454 · 2 universes"), or why it can't listen.
     /// Every DMX universe heard (DMX in), as it is now: what the DMX recorder keeps when it records what comes in.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn dmx_in_frame(&self) -> Option<std::collections::BTreeMap<u16, [u8; 512]>> {
         self.dmx_listener.as_ref().and_then(|l| l.frame())
     }
 
-    pub fn dmx_status(&self) -> String {
+    /// A DMX port that's open and has heard nothing for a while (where a firewall may be why).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn dmx_silent_port(&self) -> Option<u16> {
+        self.dmx_listener.as_ref().and_then(|l| l.silent_port())
+    }
+
+    /// What the DMX listener has heard, or why it can't listen: a line for Art-Net and one for sACN.
+    pub fn dmx_status(&self) -> Vec<String> {
         #[cfg(not(target_arch = "wasm32"))]
-        return self.dmx_listener.as_ref().map_or_else(String::new, |l| l.status());
+        return self.dmx_listener.as_ref().map_or_else(Vec::new, |l| l.status());
         #[cfg(target_arch = "wasm32")]
-        String::new()
+        Vec::new()
     }
 
     /// A hub for tests: values apply at once (soft takeover off; its own test turns it on).

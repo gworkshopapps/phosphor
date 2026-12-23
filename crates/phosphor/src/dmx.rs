@@ -11,8 +11,8 @@ use phosphor_engine::{DmxProtocol, DmxSettings};
 
 use crate::pacing::FramePacer;
 
-const ARTNET_PORT: u16 = 6454;
-const SACN_PORT: u16 = 5568;
+pub(crate) const ARTNET_PORT: u16 = 6454;
+pub(crate) const SACN_PORT: u16 = 5568;
 
 #[derive(Default)]
 pub struct DmxOut {
@@ -217,7 +217,6 @@ impl DmxOut {
     }
 }
 
-/// Art-Net ArtDmx: one universe (15-bit port address: net, sub-net, universe).
 /// The universe and DMX slots (channel 1 first) in an Art-Net ArtDmx or sACN data packet; None for anything else.
 pub fn parse_dmx(p: &[u8]) -> Option<(u16, &[u8])> {
     if p.len() >= 18 && p.starts_with(b"Art-Net\0") && u16::from_le_bytes([p[8], p[9]]) == 0x5000 {
@@ -233,126 +232,10 @@ pub fn parse_dmx(p: &[u8]) -> Option<(u16, &[u8])> {
     None
 }
 
-/// The source port Phosphor's own DMX output sends from (its packets aren't controller input).
-static OWN_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+/// The source port Phosphor's own DMX output sends from (its packets aren't controller input: `dmx_in`).
+pub(crate) static OWN_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
 
-/// DMX in: listens for Art-Net (udp/6454) and sACN (udp/5568: universes 1 to `last` by multicast, joined on every
-/// IPv4 adapter) and sends each channel that changes as controller input (`ControlSource::Dmx`, 0..1). Stops when
-/// dropped.
-pub struct DmxListener {
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    status: std::sync::Arc<std::sync::Mutex<String>>,
-    packets: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    /// Every universe heard, as it is now (what the DMX recorder keeps when it records what comes in).
-    frame: std::sync::Arc<std::sync::Mutex<BTreeMap<u16, [u8; 512]>>>,
-}
-
-impl DmxListener {
-    pub fn start(tx: std::sync::mpsc::Sender<crate::control::Incoming>, last: u16) -> Self {
-        use std::sync::atomic::Ordering;
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let status = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
-        let packets = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let frame: std::sync::Arc<std::sync::Mutex<BTreeMap<u16, [u8; 512]>>> = Default::default();
-        let mut sockets = Vec::new();
-        let mut open = Vec::new();
-        for (port, name) in [(6454u16, "Art-Net"), (5568, "sACN")] {
-            match UdpSocket::bind(("0.0.0.0", port)) {
-                Ok(s) => {
-                    let mut what = format!("{name} on udp/{port}");
-                    if port == 5568 {
-                        what = format!("{what}, {}", join_sacn(&s, last));
-                    }
-                    let _ = s.set_read_timeout(Some(std::time::Duration::from_millis(200)));
-                    open.push(what);
-                    sockets.push(s);
-                }
-                Err(e) => open.push(format!("{name} port {port} busy ({e})")),
-            }
-        }
-        *status.lock().unwrap() = open.join(" · ");
-        for sock in sockets {
-            let (stop, tx, status, packets, frame) = (stop.clone(), tx.clone(), status.clone(), packets.clone(), frame.clone());
-            let _ = std::thread::Builder::new().name("phosphor-dmx-in".into()).spawn(move || {
-                let mut last: BTreeMap<u16, [u8; 512]> = BTreeMap::new();
-                let mut buf = [0u8; 700];
-                while !stop.load(Ordering::Relaxed) {
-                    let Ok((n, from)) = sock.recv_from(&mut buf) else { continue };
-                    if from.port() == OWN_PORT.load(Ordering::Relaxed) {
-                        continue;
-                    }
-                    let Some((universe, slots)) = parse_dmx(&buf[..n]) else { continue };
-                    packets.fetch_add(1, Ordering::Relaxed);
-                    if let Ok(mut f) = frame.lock() {
-                        let u = f.entry(universe).or_insert([0; 512]);
-                        u[..slots.len()].copy_from_slice(slots);
-                    }
-                    let fresh = !last.contains_key(&universe);
-                    let prev = last.entry(universe).or_insert([0; 512]);
-                    for (i, v) in slots.iter().enumerate() {
-                        // The first packet of a universe only sets where things are; changes after that are input.
-                        if *v != prev[i] && !fresh {
-                            let source = phosphor_engine::ControlSource::Dmx { universe, channel: i as u16 + 1 };
-                            if tx.send(crate::control::Incoming { source, value: f32::from(*v) / 255.0 }).is_err() {
-                                return;
-                            }
-                        }
-                        prev[i] = *v;
-                    }
-                    if fresh && let Ok(mut s) = status.lock() {
-                        let base = s.split(" · hearing").next().unwrap_or_default().to_string();
-                        *s = format!("{base} · hearing {} universe(s)", last.len());
-                    }
-                }
-            });
-        }
-        Self { stop, status, packets, frame }
-    }
-
-    /// Every universe heard so far, as it is now (None before anything was heard).
-    pub fn frame(&self) -> Option<BTreeMap<u16, [u8; 512]>> {
-        self.frame.lock().ok().filter(|f| !f.is_empty()).map(|f| f.clone())
-    }
-
-    /// DMX packets heard so far.
-    pub fn packets(&self) -> u64 {
-        self.packets.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    pub fn status(&self) -> String {
-        self.status.lock().map(|s| s.clone()).unwrap_or_default()
-    }
-}
-
-impl Drop for DmxListener {
-    fn drop(&mut self) {
-        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-}
-
-/// Joins sACN universes 1..=`last` on every IPv4 adapter (a rig on its own network as well as the Wi-Fi), or on the
-/// default one when there are none listed. Says what it joined (a system may refuse some: Linux allows 20 groups a
-/// socket unless raised).
-pub(crate) fn join_sacn(s: &UdpSocket, last: u16) -> String {
-    let last = last.clamp(1, crate::control::DMX_IN_MAX_UNIVERSES);
-    let adapters: Vec<Ipv4Addr> = crate::net_adapters::ipv4().into_iter().map(|a| a.ip).collect();
-    let on = if adapters.is_empty() { vec![Ipv4Addr::UNSPECIFIED] } else { adapters };
-    let (mut joined, mut refused) = (0usize, 0usize);
-    for ip in &on {
-        for u in 1..=last {
-            match s.join_multicast_v4(&Ipv4Addr::new(239, 255, (u >> 8) as u8, u as u8), ip) {
-                Ok(()) => joined += 1,
-                Err(_) => refused += 1,
-            }
-        }
-    }
-    let mut out = format!("universes 1\u{2013}{last} on {} adapter{}", on.len(), if on.len() == 1 { "" } else { "s" });
-    if refused > 0 {
-        out = format!("{out} ({refused} of {} refused by the system)", joined + refused);
-    }
-    out
-}
-
+/// Art-Net ArtDmx: one universe (15-bit port address: net, sub-net, universe).
 pub fn artnet_packet(universe: u16, seq: u8, data: &[u8; 512]) -> Vec<u8> {
     let mut p = Vec::with_capacity(18 + 512);
     p.extend_from_slice(b"Art-Net\0");
@@ -434,31 +317,6 @@ mod tests {
         let (u, slots) = parse_dmx(&sacn).unwrap();
         assert_eq!((u, slots.len(), slots[0], slots[511]), (3, 512, 255, 7));
         assert!(parse_dmx(b"Art-Net\0junk").is_none());
-    }
-
-    #[test]
-    fn a_desk_fader_becomes_controller_input() {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let listener = DmxListener::start(tx, 32);
-        if !listener.status().contains("Art-Net on") {
-            return; // port 6454 taken by another app on this machine
-        }
-        let send = |data: &[u8; 512]| {
-            let s = UdpSocket::bind("127.0.0.1:0").unwrap();
-            s.send_to(&artnet_packet(2, 1, data), ("127.0.0.1", ARTNET_PORT)).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(80));
-        };
-        let mut data = [0u8; 512];
-        data[4] = 10;
-        send(&data);
-        assert!(rx.try_recv().is_err(), "the first packet only says where the faders are");
-        data[4] = 255;
-        send(&data);
-        let got = rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap();
-        assert_eq!(got.source, phosphor_engine::ControlSource::Dmx { universe: 2, channel: 5 });
-        assert_eq!(got.value, 1.0);
-        // (At least this one: a lighting network on this computer's other adapters may be heard too.)
-        assert!(listener.status().contains(" universe(s)"), "{}", listener.status());
     }
 
     use super::*;

@@ -18,6 +18,9 @@ pub struct GpuGuard {
     told: Arc<AtomicBool>,
     /// The device is gone for good this run (a driver reset, not our own `destroy`): stays set.
     gone: Arc<AtomicBool>,
+    /// What the driver said when it went, and when this run's device was made.
+    said: Arc<Mutex<String>>,
+    since: Option<std::time::Instant>,
 }
 
 impl GpuGuard {
@@ -26,7 +29,7 @@ impl GpuGuard {
         stick_for_tests(device, queue);
         #[cfg(not(target_os = "macos"))]
         let _ = queue;
-        let guard = GpuGuard::default();
+        let guard = GpuGuard { since: Some(std::time::Instant::now()), ..Default::default() };
         let errors = guard.errors.clone();
         device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
             if let Ok(mut errs) = errors.lock() {
@@ -36,12 +39,15 @@ impl GpuGuard {
                 errs.1 += 1;
             }
         }));
-        let (lost, gone) = (guard.lost.clone(), guard.gone.clone());
+        let (lost, gone, said) = (guard.lost.clone(), guard.gone.clone(), guard.said.clone());
         device.set_device_lost_callback(move |reason, message| {
             log::error!(target: "phosphor::gpu", "graphics device lost ({reason:?}): {message}");
             lost.store(true, Ordering::Relaxed);
             // Destroyed = the device was let go on purpose (quitting): not a reset.
             if reason != wgpu::DeviceLostReason::Destroyed {
+                if let Ok(mut s) = said.lock() {
+                    *s = one_line(&message);
+                }
                 gone.store(true, Ordering::Relaxed);
             }
         });
@@ -62,6 +68,13 @@ impl GpuGuard {
     /// until Phosphor starts again.
     pub fn device_gone(&self) -> bool {
         self.gone.load(Ordering::Relaxed)
+    }
+
+    /// For crash.log: what the driver said when the device was lost, and how long Phosphor had been drawing.
+    pub fn loss(&self) -> String {
+        let said = self.said.lock().map(|s| s.clone()).unwrap_or_default();
+        let secs = self.since.map_or(0, |t| t.elapsed().as_secs());
+        format!("after {secs} s; the driver said: {}", if said.trim().is_empty() { "nothing" } else { said.trim() })
     }
 
     /// Errors since the last look, written to the log; the first one ever (or a lost device) as a notice.

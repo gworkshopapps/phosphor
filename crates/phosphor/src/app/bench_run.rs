@@ -1428,6 +1428,12 @@ impl PhosphorApp {
                 println!("QUICK mapmode on");
                 continue;
             }
+            // DMX in on (its row and what it hears, for pictures).
+            if name == "dmxin" {
+                self.state.control.set_dmx_in(true);
+                println!("QUICK dmxin on");
+                continue;
+            }
             if name == "takeover" {
                 // Web control off: phones may only watch.
                 self.state.set_web_control(false);

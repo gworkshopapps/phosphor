@@ -4,6 +4,15 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.82 (2026-12-23)
+- Lighting desks on Windows: when Windows' firewall keeps Art-Net and sACN away from Phosphor, the MIDI / OSC panel now
+  says so and opens the right settings page. The same goes for a phone's OSC.
+- DMX in: changing the number of sACN universes no longer leaves both ports busy until you switched DMX in off and on.
+- DMX in: when another program holds the port, Phosphor names it (Windows) and starts listening as soon as it's free. A
+  desk's cable plugged in later is picked up too.
+- DMX in shows which universes it hears.
+- Windows: ending Phosphor with Ctrl+C in a terminal no longer sends a crash report.
+
 ## 0.5.81 (2026-12-22)
 - An effect or shader that is too heavy for the graphics card no longer freezes Phosphor. The picture gets slow, but
   Phosphor keeps answering, so you can turn the effect down or take it off.

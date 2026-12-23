@@ -22,7 +22,8 @@ impl PhosphorApp {
         // Windows, a blank window for minutes). Phosphor starts again by itself and reopens the show as it was.
         #[cfg(not(target_arch = "wasm32"))]
         if !self.bench_session && self.state.gpu_guard.as_ref().is_some_and(|g| g.device_gone()) {
-            self.restart_to_draw_again("the graphics card reset (graphics device lost)");
+            let loss = self.state.gpu_guard.as_ref().map(|g| g.loss()).unwrap_or_default();
+            self.restart_to_draw_again("the graphics card reset (graphics device lost)", &loss);
         }
         // Buttons counted afresh; mapped presses handed to the buttons they're for.
         crate::ui::press::begin_frame(&ctx, wall);

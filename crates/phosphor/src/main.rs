@@ -21,6 +21,10 @@ mod dialogs;
 #[cfg(not(target_arch = "wasm32"))]
 mod dmx;
 #[cfg(not(target_arch = "wasm32"))]
+mod dmx_in;
+#[cfg(not(target_arch = "wasm32"))]
+mod firewall;
+#[cfg(not(target_arch = "wasm32"))]
 mod dmx_record;
 #[cfg(not(target_arch = "wasm32"))]
 mod usb_dmx;

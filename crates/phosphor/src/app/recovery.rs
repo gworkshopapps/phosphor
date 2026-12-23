@@ -160,7 +160,7 @@ impl PhosphorApp {
             log::warn!("{}", if behind { "the graphics chip has finished no frame for a moment: drawing waits for it" } else { "the graphics chip goes on: drawing again" });
         }
         if pace == GpuPace::Stopped && !self.bench_session {
-            self.restart_to_draw_again("the graphics chip stopped finishing work");
+            self.restart_to_draw_again("the graphics chip stopped finishing work", "its frames stopped coming back");
         }
         if self.gpu_behind {
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -171,8 +171,8 @@ impl PhosphorApp {
     /// is and Phosphor ends without quitting, so the watchdog starts it again and it reopens where it was (`restore`). Recordings are finished
     /// first and saves in progress get a few seconds.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn restart_to_draw_again(&mut self, why: &str) {
-        log::error!("{why}: restarting Phosphor to draw again");
+    pub(crate) fn restart_to_draw_again(&mut self, why: &str, detail: &str) {
+        log::error!("{why}: restarting Phosphor to draw again ({detail})");
         let _busy = crate::recovery::busy("restarting to draw again");
         for r in std::iter::once(&mut self.state.stream).chain(self.state.recorders.iter_mut()).filter(|r| r.busy()) {
             r.stop_and_wait();
@@ -193,7 +193,7 @@ impl PhosphorApp {
                 log::error!("the graphics card was lost twice in 10 minutes: starting next time through {next}");
             }
         }
-        crate::recovery::note_restart(why);
+        crate::recovery::note_restart(why, detail);
         std::process::exit(3);
     }
 

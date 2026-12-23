@@ -166,10 +166,13 @@ fn settings(ui: &mut egui::Ui, st: &mut State) {
             {
                 control.set_dmx_in_universes(last);
             }
-            if on {
-                hint(ui, control.dmx_status());
-            }
         });
+        for line in control.dmx_status() {
+            hint(ui, line);
+        }
+        if let Some(port) = control.dmx_silent_port() {
+            crate::firewall::warning(ui, port, true);
+        }
         // Elgato Stream Deck: keys and dials map like MIDI pads and knobs; mapped keys show their control's name.
         crate::ui::toolbar(ui, |ui| {
             let mut on = control.stream_deck_on();
