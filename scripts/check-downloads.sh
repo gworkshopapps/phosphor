@@ -178,20 +178,14 @@ if [[ -f "$DIR/SHA256SUMS" ]]; then
   done
 fi
 
-# The Apple Silicon app starts from where a download lands (marked as downloaded, outside /Applications).
-# A first launch shows macOS's "downloaded from the Internet" prompt, which waits while the screen is locked: skip it then
-# (Gatekeeper's acceptance is checked above either way).
-if [[ "${CHECK_RUN:-1}" == 1 && -n "$DMG_APP" && "$(uname -m)" == arm64 ]] && [[ "$(ioreg -n Root -d1)" == *'CGSSessionScreenIsLocked"=Yes'* ]]; then
-  note "the app wasn't started: the screen is locked (macOS's first-launch prompt can't show)"
+# The Apple Silicon app starts from where a download lands (outside /Applications). Everything above looked at it marked
+# as downloaded; only when all of that passed, Gatekeeper's acceptance included, this one test copy loses the mark, so
+# macOS's "downloaded from the Internet" question doesn't hold a release up until somebody clicks Open. Nothing else
+# loses its mark and no setting changes. (Open a downloaded copy by hand now and then to see that question.)
+if [[ "${CHECK_RUN:-1}" == 1 && -n "$DMG_APP" && "$(uname -m)" == arm64 && $fails != 0 ]]; then
+  note "the app wasn't started: something above didn't pass"
 elif [[ "${CHECK_RUN:-1}" == 1 && -n "$DMG_APP" && "$(uname -m)" == arm64 ]]; then
-  # CHECK_WAIT=minutes: macOS's prompt needs somebody at this Mac to click Open within two minutes, so wait until the
-  # mouse or keyboard was used in the last seconds (that long at most) before bringing it up.
-  if [[ -n "${CHECK_WAIT:-}" ]]; then
-    echo "Waiting for somebody at this Mac (up to $CHECK_WAIT minutes)"
-    idle() { ioreg -c IOHIDSystem | awk '/HIDIdleTime/ { print int($NF / 1000000000); exit }'; }
-    until_s=$((SECONDS + CHECK_WAIT * 60))
-    while [[ "$(idle)" -gt 8 && $SECONDS -lt $until_s ]]; do sleep 3; done
-  fi
+  xattr -dr com.apple.quarantine "$DMG_APP"
   echo "Starting it"
   # A minute at most: a launch that hangs fails here instead of waiting forever.
   started=$SECONDS
