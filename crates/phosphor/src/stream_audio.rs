@@ -18,6 +18,8 @@ const MAX_LAG: f64 = 0.25;
 /// over in blocks that often come late, and sending up to this very moment put bits of silence between them
 /// (crackles in recordings and streams, 2026-12-24).
 const HOLD: f64 = 0.1;
+/// Sound this far ahead of its place (a block that was held up came after its gap was filled) is cut back to it.
+const EARLY: f64 = 0.05;
 const TICK: Duration = Duration::from_millis(10);
 
 /// The FFmpeg input arguments for a feed on `port`.
@@ -85,7 +87,7 @@ impl Line {
 
     /// Takes in what was mixed since the last call and gives what goes out now, `t` seconds after the start. `last`:
     /// the feed ends, so everything up to now goes.
-    fn step(&mut self, mixed: Vec<f32>, t: f64, last: bool) -> Vec<f32> {
+    fn step(&mut self, mut mixed: Vec<f32>, t: f64, last: bool) -> Vec<f32> {
         let frames = |secs: f64| (secs.max(0.0) * RATE as f64) as u64;
         let here = frames(t + self.delay);
         let placed = self.sent + (self.pending.len() / 2) as u64;
@@ -93,6 +95,11 @@ impl Line {
         let missing = here.saturating_sub(placed + (mixed.len() / 2) as u64);
         if !mixed.is_empty() && missing > frames(HOLD) {
             self.pending.extend(std::iter::repeat_n(0.0, missing as usize * 2));
+        }
+        // What was held up comes on top of the silence that took its place: without this, all that follows stays late.
+        let ahead = (placed + (mixed.len() / 2) as u64).saturating_sub(here);
+        if ahead > frames(EARLY) {
+            mixed.drain(..(ahead as usize * 2).min(mixed.len()));
         }
         self.pending.extend(mixed);
         let due = frames(if last { t } else { t - HOLD }).saturating_sub(self.sent) as usize;
@@ -189,6 +196,31 @@ mod tests {
         assert!((first as f64 / 48_000.0 - 1.033).abs() < 0.025, "starts at {:.3} s", first as f64 / 48_000.0);
         let holes = out[first * 2..out.len() - 9600].iter().filter(|s| **s == 0.0).count();
         assert_eq!(holes, 0, "silence between the blocks");
+    }
+
+    /// Sound held up for longer than the hold (0.3 s here) costs a gap, and what follows is in time with the picture.
+    #[test]
+    fn sound_held_up_doesnt_make_the_rest_late() {
+        let mut line = Line::new(1.0 / 30.0);
+        let (mut out, mut made) = (Vec::new(), 0usize);
+        for tick in 1..=600 {
+            let t = tick as f64 * 0.01;
+            // Held up from 1.0 s to 1.3 s, then handed over in pieces: the newest first bit, the rest a moment later.
+            let upto = match tick {
+                100..130 => 1.0,
+                130..133 => 1.05,
+                _ => t,
+            };
+            let upto = (upto * RATE as f64) as usize;
+            // Every sample says when it was made (seconds).
+            let mixed = (made..upto.max(made)).flat_map(|i| [i as f32 / RATE as f32; 2]).collect();
+            made = made.max(upto);
+            out.extend(line.step(mixed, t, tick == 600));
+        }
+        for at in [0.5f32, 2.0, 3.0, 5.5] {
+            let late = at - out[(at * RATE as f32) as usize * 2];
+            assert!((late - 1.0 / 30.0).abs() < 0.051, "at {at} s the sound is {late:.3} s late");
+        }
     }
 
     #[test]
