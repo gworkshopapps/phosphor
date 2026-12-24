@@ -30,8 +30,8 @@ Both are signed and notarized by Apple; macOS asks once whether to open an app f
 ### Windows 10/11
 
 Run the installer (`Phosphor-…-Windows-setup.exe`), or unzip `Phosphor-windows.zip` anywhere and run Phosphor.exe.
-Windows may warn the first time because the app isn't code-signed: **More info**, **Run anyway**. Spout, NDI and Export
-Show work there too.
+The app and its installer are signed by Fill in the Blank, LLC. The signature is new, so Windows may still warn the
+first time: **More info**, **Run anyway**. Spout, NDI and Export Show work there too.
 
 ### Linux (preview)
 
