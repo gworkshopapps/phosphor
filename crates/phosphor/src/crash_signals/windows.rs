@@ -39,6 +39,15 @@ pub const SESSION_END: &str = "ended by Windows shutting down, restarting or sig
 /// The class of the unseen window that hears about it (the test finds it by this name).
 const SESSION_CLASS: &str = "PhosphorSessionEnd";
 
+/// An installer asked Phosphor to close (it replaces files Phosphor uses).
+static CLOSE_ASKED: AtomicBool = AtomicBool::new(false);
+
+/// Has an installer asked Phosphor to close? It says "close and save by yourself, don't ask": the app quits as if
+/// Quit had been confirmed (`PhosphorApp::guard_close`), and changes not saved are asked about at the next start.
+pub fn close_asked() -> bool {
+    CLOSE_ASKED.load(Ordering::Relaxed)
+}
+
 /// Windows shutting down, restarting or signing the user out ends every program with no word to it but two window
 /// messages, which winit doesn't pass on: Phosphor was gone with nothing in crash.log, and the next start called it
 /// a crash and sent a report (a 0.5.33 laptop, 2026-12-02: asleep an hour and a half, awake three seconds, gone).
@@ -73,10 +82,17 @@ fn watch_session() {
 }
 
 unsafe extern "system" fn on_session_message(window: windows_sys::Win32::Foundation::HWND, message: u32, w: usize, l: isize) -> isize {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{DefWindowProcW, WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{DefWindowProcW, ENDSESSION_CLOSEAPP, WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION};
     match message {
         // "May the session end?" Yes: Phosphor never holds a shutdown up.
         WM_QUERYENDSESSION => 1,
+        // Not the session: an installer wants this program closed (it was written down as Windows shutting down, and
+        // Phosphor stayed open with its files in use, up to 0.5.87).
+        WM_ENDSESSION if w != 0 && l as u32 & ENDSESSION_CLOSEAPP != 0 => {
+            log::info!("an installer asked Phosphor to close");
+            CLOSE_ASKED.store(true, Ordering::Relaxed);
+            0
+        }
         // It is ending (w = 0: it was called off).
         WM_ENDSESSION if w != 0 => {
             if let Some(mut log) = LOG.get() {
@@ -289,6 +305,10 @@ mod tests {
             assert_eq!(SendMessageW(window, WM_QUERYENDSESSION, 0, 0), 1, "never holds a shutdown up");
             SendMessageW(window, WM_ENDSESSION, 0, 0);
         }
+        assert!(!super::close_asked());
+        // SAFETY: as above. (1 = an installer wants the program closed.)
+        unsafe { SendMessageW(window, WM_ENDSESSION, 1, 1) };
+        assert!(super::close_asked());
         let read = || std::fs::read_to_string(&log).unwrap_or_default();
         assert!(!read().contains(SESSION_END), "a shutdown called off writes nothing");
         // SAFETY: as above.

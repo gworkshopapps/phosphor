@@ -157,6 +157,12 @@ impl PhosphorApp {
 
     /// The main window asked to close (⌘Q, the red button, the Dock): while outputs are showing it waits for a yes.
     pub(crate) fn guard_close(&mut self, ctx: &egui::Context) {
+        // An installer (Windows) closes Phosphor without asking: nobody may be there to answer.
+        #[cfg(windows)]
+        if !self.quit_confirmed && crate::crash_signals::close_asked() {
+            self.quit_confirmed = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         if !ctx.input(|i| i.viewport().close_requested()) || self.quit_confirmed || (self.bench_session && !bench_asks()) || !(self.state.output_open() || self.state.edited()) {
             return;
         }
