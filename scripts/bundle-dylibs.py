@@ -50,6 +50,17 @@ for lib in copied.values():
     if "@loader_path" not in rpaths:
         run("install_name_tool", "-add_rpath", "@loader_path", lib)
 
+# Libraries write down the folder they were built in (FFmpeg its settings, SRT and OpenSSL their source files): the
+# builder's home folder, user name and all. Same length, so nothing in the file moves ("/build//////x" is one path).
+# (bundle-mac.sh signs everything afterwards.)
+home = os.path.expanduser("~").encode()
+if len(home) > len(b"/build"):
+    for f in binaries + list(copied.values()):
+        data = open(f, "rb").read()
+        if home in data:
+            with open(f, "wb") as out:
+                out.write(data.replace(home, b"/build".ljust(len(home), b"/")))
+
 left = [d for f in binaries + list(copied.values()) for d, src in deps(f) if not d.startswith("@rpath/")]
 if left:
     sys.exit(f"still linked to Homebrew: {left}")

@@ -35,6 +35,8 @@ cp target/bundle/release/phosphor "$APP/Contents/MacOS/Phosphor"
 [[ -d vendor/Syphon.framework ]] || scripts/build-syphon.sh
 mkdir -p "$APP/Contents/Frameworks"
 cp -R vendor/Syphon.framework "$APP/Contents/Frameworks/"
+# (Its debug notes name the folder it was built in. Signed again below.)
+strip -S "$APP/Contents/Frameworks/Syphon.framework/Versions/A/Syphon" 2>/dev/null
 # The virtual camera (scripts/build-camera-extension.sh), when it's been built. Inert until signed (see that script).
 if [[ -d vendor/PhosphorCamera.systemextension && -z "${CARGO_FEATURES:-}" ]]; then
   mkdir -p "$APP/Contents/Library/SystemExtensions"
