@@ -99,6 +99,10 @@ impl PhosphorApp {
                 }
             }
             let an = audio.update();
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(news) = audio.take_news() {
+                *notice = Some(news.into());
+            }
             // Sound band modulators: up at once, down smoothly.
             for m in comp.modulators.iter_mut() {
                 if let Some([lo, hi]) = m.band {

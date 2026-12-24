@@ -7,10 +7,12 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ff::ffi;
 use ffmpeg_next as ff;
+
+use crate::sound_link::{Ended, LASTED, wait_before};
 
 /// Sound decoded ahead of what's heard (seconds).
 const AHEAD: f64 = 0.12;
@@ -375,68 +377,16 @@ fn plays_on(device: Option<&str>, output: Option<&str>) -> bool {
     }
 }
 
-/// Starts an output on `name` for the clips set to it (once; it stops by itself when none are left).
-fn ensure_device_output(name: &str) {
-    if output_for(Some(name)).is_none() {
-        return;
-    }
-    {
-        let Ok(mut running) = DEVICE_OUTPUTS.lock() else { return };
-        if running.iter().any(|r| r == name) {
-            return;
-        }
-        running.push(name.to_string());
-    }
-    let n = name.to_string();
-    let spawned = std::thread::Builder::new().name(format!("sound out: {name}")).spawn(move || {
-        if let Err(e) = run_device_output(&n) {
-            log::warn!("sound output {n}: {e} (its layers play on the main output)");
-            if let Ok(mut f) = FAILED_DEVICES.lock() {
-                f.push(n.clone());
-            }
-        }
-        if let Ok(mut running) = DEVICE_OUTPUTS.lock() {
-            running.retain(|r| *r != n);
-        }
-    });
-    if spawned.is_err()
-        && let Ok(mut running) = DEVICE_OUTPUTS.lock()
-    {
-        running.retain(|r| r != name);
-    }
-}
-
-/// An extra output: mixes only the clips set to `name`, taking their sound at the main output's rate and stretching
-/// it to this device's. Returns when no clip uses it any more.
-fn run_device_output(name: &str) -> Result<(), String> {
-    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-    let host = cpal::default_host();
-    let device = host.output_devices().map_err(|e| e.to_string())?.find(|d| d.description().ok().is_some_and(|n| n.name() == name)).ok_or("not found")?;
-    let supported = device.default_output_config().map_err(|e| e.to_string())?;
-    let channels = supported.channels().max(1) as usize;
-    let rate = supported.sample_rate();
+/// Starts an output stream that plays what `mix` fills in, and says when it's over (`Ended`).
+fn start_stream(device: &cpal::Device, supported: &cpal::SupportedStreamConfig, mut mix: impl FnMut(&mut [f32]) + Send + 'static) -> Result<(cpal::Stream, Ended), String> {
+    use cpal::traits::{DeviceTrait, StreamTrait};
     let config: cpal::StreamConfig = supported.config();
-    let pairs = (channels / 2).max(1);
-    let who = name.to_string();
-    let (mut blocks, mut stretched, mut carry) = (Vec::<f32>::new(), Vec::<f32>::new(), 0.0f64);
-    let mut mix = move |out: &mut [f32]| {
-        let frames = out.len() / channels;
-        // As many frames of the clips' sound (at the main rate) as this device plays in the same time.
-        let main = OUT_RATE.load(Ordering::Relaxed).max(1) as f64;
-        carry += frames as f64 * main / rate.max(1) as f64;
-        let take = carry.floor() as usize;
-        carry -= take as f64;
-        blocks.clear();
-        blocks.resize(take * 2 * pairs, 0.0);
-        mix_clips_for(&mut blocks, pairs, Some(&who));
-        stretched.clear();
-        for block in blocks.chunks(take.max(1) * 2) {
-            stretch_into(block, frames, &mut stretched);
-        }
-        stretched.resize(frames * 2 * pairs, 0.0);
-        to_device(&stretched, frames, out, channels);
+    let ended = Ended::default();
+    let over = ended.clone();
+    let err_fn = move |e: cpal::Error| {
+        over.note(e.kind());
+        log::warn!("sound output: {e}");
     };
-    let err_fn = |e: cpal::Error| log::warn!("sound output: {e}");
     let stream = match supported.sample_format() {
         cpal::SampleFormat::F32 => device.build_output_stream(config, move |d: &mut [f32], _| mix(d), err_fn, None),
         cpal::SampleFormat::I16 => {
@@ -458,14 +408,124 @@ fn run_device_output(name: &str) -> Result<(), String> {
     }
     .map_err(|e| e.to_string())?;
     stream.play().map_err(|e| e.to_string())?;
+    Ok((stream, ended))
+}
+
+/// Waits until an output is opened again (`tries` so far); false = no longer needed. `needed` is asked all along.
+fn wait_to_reopen(tries: u32, needed: impl Fn() -> bool) -> bool {
+    let until = Instant::now() + wait_before(tries);
+    while Instant::now() < until {
+        if !needed() {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    needed()
+}
+
+/// Whether a clip is set to device `name` and the main output isn't that device.
+fn device_wanted(name: &str) -> bool {
+    OUT_DEVICE.lock().is_ok_and(|m| m.as_deref() != Some(name))
+        && CLIPS.lock().is_ok_and(|c| c.iter().filter_map(Weak::upgrade).any(|clip| clip.device.lock().is_ok_and(|d| d.as_deref() == Some(name))))
+}
+
+/// Notes that device `name` can't be opened now (its clips play on the main output) or can again.
+fn set_failed(name: &str, failed: bool) {
+    if let Ok(mut f) = FAILED_DEVICES.lock() {
+        f.retain(|x| x != name);
+        if failed {
+            f.push(name.to_string());
+        }
+    }
+}
+
+/// Starts an output on `name` for the clips set to it (once; it stops by itself when none are left).
+fn ensure_device_output(name: &str) {
+    if output_for(Some(name)).is_none() {
+        return;
+    }
+    {
+        let Ok(mut running) = DEVICE_OUTPUTS.lock() else { return };
+        if running.iter().any(|r| r == name) {
+            return;
+        }
+        running.push(name.to_string());
+    }
+    let n = name.to_string();
+    let spawned = std::thread::Builder::new().name(format!("sound out: {name}")).spawn(move || {
+        // A device that went away or isn't there is tried again for as long as a clip is set to it.
+        let mut tries = 0;
+        let mut said = false;
+        loop {
+            let began = Instant::now();
+            match run_device_output(&n) {
+                Ok(false) => break,
+                Ok(true) => said = false,
+                Err(e) => {
+                    if !std::mem::replace(&mut said, true) {
+                        log::warn!("sound output {n}: {e} (its layers play on the main output until it's there)");
+                    }
+                    set_failed(&n, true);
+                }
+            }
+            tries = if began.elapsed() >= LASTED { 0 } else { tries + 1 };
+            if !wait_to_reopen(tries, || device_wanted(&n)) {
+                break;
+            }
+        }
+        set_failed(&n, false);
+        if let Ok(mut running) = DEVICE_OUTPUTS.lock() {
+            running.retain(|r| *r != n);
+        }
+    });
+    if spawned.is_err()
+        && let Ok(mut running) = DEVICE_OUTPUTS.lock()
+    {
+        running.retain(|r| r != name);
+    }
+}
+
+/// An extra output: mixes only the clips set to `name`, taking their sound at the main output's rate and stretching
+/// it to this device's. Returns when no clip uses it any more (false) or the device went away (true).
+fn run_device_output(name: &str) -> Result<bool, String> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    let host = cpal::default_host();
+    let device = host.output_devices().map_err(|e| e.to_string())?.find(|d| d.description().ok().is_some_and(|n| n.name() == name)).ok_or("not found")?;
+    let supported = device.default_output_config().map_err(|e| e.to_string())?;
+    let channels = supported.channels().max(1) as usize;
+    let rate = supported.sample_rate();
+    let pairs = (channels / 2).max(1);
+    let who = name.to_string();
+    let (mut blocks, mut stretched, mut carry) = (Vec::<f32>::new(), Vec::<f32>::new(), 0.0f64);
+    let mix = move |out: &mut [f32]| {
+        let frames = out.len() / channels;
+        // As many frames of the clips' sound (at the main rate) as this device plays in the same time.
+        let main = OUT_RATE.load(Ordering::Relaxed).max(1) as f64;
+        carry += frames as f64 * main / rate.max(1) as f64;
+        let take = carry.floor() as usize;
+        carry -= take as f64;
+        blocks.clear();
+        blocks.resize(take * 2 * pairs, 0.0);
+        mix_clips_for(&mut blocks, pairs, Some(&who));
+        stretched.clear();
+        for block in blocks.chunks(take.max(1) * 2) {
+            stretch_into(block, frames, &mut stretched);
+        }
+        stretched.resize(frames * 2 * pairs, 0.0);
+        to_device(&stretched, frames, out, channels);
+    };
+    let (_stream, ended) = start_stream(&device, &supported, mix)?;
+    set_failed(name, false);
     log::info!("sound output (extra): {name} at {rate} Hz");
     let mut idle = 0;
     loop {
         std::thread::sleep(Duration::from_millis(250));
-        let used = CLIPS.lock().is_ok_and(|c| c.iter().filter_map(Weak::upgrade).any(|clip| clip.device.lock().is_ok_and(|d| output_for(d.as_deref()).as_deref() == Some(name))));
-        idle = if used { 0 } else { idle + 1 };
+        idle = if device_wanted(name) { 0 } else { idle + 1 };
         if idle >= 8 {
-            return Ok(());
+            return Ok(false);
+        }
+        if ended.is() {
+            return Ok(true);
         }
     }
 }
@@ -636,17 +696,17 @@ impl Track {
     fn run(mut self, clip: &Clip) {
         // Wait for the output to open (it tells us its rate).
         let mut out_rate = 0;
-        for _ in 0..200 {
-            out_rate = OUT_RATE.load(Ordering::Relaxed);
-            if out_rate > 0 || clip.quit.load(Ordering::Relaxed) {
-                break;
+        let mut waited = 0;
+        while out_rate == 0 {
+            if clip.quit.load(Ordering::Relaxed) {
+                return;
             }
-            std::thread::sleep(Duration::from_millis(10));
+            out_rate = OUT_RATE.load(Ordering::Relaxed);
+            // (No output on this computer yet: one can still be plugged in.)
+            waited += 1;
+            std::thread::sleep(Duration::from_millis(if waited < 200 { 10 } else { 250 }));
         }
-        if out_rate == 0 {
-            return;
-        }
-        let out_rate_f = out_rate as f64;
+        let mut out_rate_f = out_rate as f64;
         let mut res: Option<(Resampler, f64)> = None;
         // Media time of the next sample pushed; None = jump to the picture first.
         let mut next_t: Option<f64> = None;
@@ -656,6 +716,14 @@ impl Track {
         let mut at_end = false;
         while !clip.quit.load(Ordering::Relaxed) {
             let f = clip.follow.lock().map(|f| *f).unwrap_or_default();
+            // Another output at another rate: from here on at that one (the old samples would sound too high or low).
+            let rate_now = OUT_RATE.load(Ordering::Relaxed);
+            if rate_now != 0 && rate_now != out_rate {
+                out_rate = rate_now;
+                out_rate_f = out_rate as f64;
+                clip.clear();
+                next_t = None;
+            }
             if !f.playing || f.rate <= 0.0 {
                 clip.clear();
                 next_t = None;
@@ -957,15 +1025,29 @@ fn ensure_output() {
         return;
     }
     let started = std::thread::Builder::new().name("sound out".into()).spawn(|| {
-        // Runs until no clip has sound; starts again on the new device when the output is changed.
+        // Runs until no clip has sound; starts again on the new device when the output is changed, and on the one
+        // that's there when it went away (or none was there yet).
+        let mut tries = 0;
+        let mut said = false;
         loop {
+            let began = Instant::now();
+            let changed_at = OUT_CHANGED.load(Ordering::SeqCst);
             match run_output() {
-                Ok(true) => continue,
                 Ok(false) => break,
+                Ok(true) => said = false,
                 Err(e) => {
-                    log::warn!("sound output: {e}");
-                    break;
+                    if !std::mem::replace(&mut said, true) {
+                        log::warn!("sound output: {e} (tried again until there is one)");
+                    }
                 }
+            }
+            if OUT_CHANGED.load(Ordering::SeqCst) != changed_at {
+                tries = 0;
+                continue;
+            }
+            tries = if began.elapsed() >= LASTED { 0 } else { tries + 1 };
+            if !wait_to_reopen(tries, clips_left) {
+                break;
             }
         }
         OUT_RATE.store(0, Ordering::Relaxed);
@@ -976,24 +1058,33 @@ fn ensure_output() {
     }
 }
 
-/// Plays until no clip has sound (false) or the output device is changed (true = start again).
+/// Whether a clip with sound is open.
+fn clips_left() -> bool {
+    CLIPS.lock().is_ok_and(|mut c| {
+        c.retain(|w| w.strong_count() > 0);
+        !c.is_empty()
+    })
+}
+
+/// Plays until no clip has sound (false), or the output device is changed, went away or is back (true = start again).
 fn run_output() -> Result<bool, String> {
-    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use cpal::traits::{DeviceTrait, HostTrait};
     let host = cpal::default_host();
     let changed_at = OUT_CHANGED.load(Ordering::SeqCst);
     let wanted = output_device();
     let named = wanted.as_ref().and_then(|w| host.output_devices().ok()?.find(|d| d.description().ok().is_some_and(|n| n.name() == w.as_str())));
+    // (The one picked isn't there: the default plays until it is.)
+    let mut stand_in = wanted.filter(|_| named.is_none());
     let device = named.or_else(|| host.default_output_device()).ok_or("no sound output device")?;
     let supported = device.default_output_config().map_err(|e| e.to_string())?;
     let channels = supported.channels().max(1) as usize;
     let rate = supported.sample_rate();
-    let config: cpal::StreamConfig = supported.config();
     // One stereo block per pair of output channels (layers can be sent to 3-4, 5-6… on a multichannel interface).
     let pairs = (channels / 2).max(1);
     let mut blocks: Vec<f32> = Vec::new();
     let mut sum: Vec<f32> = Vec::new();
     let mut eqs: Vec<super::eq::Eq> = (0..pairs).map(|_| super::eq::Eq::default()).collect();
-    let mut mix = move |out: &mut [f32]| {
+    let mix = move |out: &mut [f32]| {
         let frames = out.len() / channels;
         blocks.clear();
         blocks.resize(frames * 2 * pairs, 0.0);
@@ -1016,43 +1107,22 @@ fn run_output() -> Result<bool, String> {
         }
         to_device(&blocks, frames, out, channels);
     };
-    let err_fn = |e: cpal::Error| log::warn!("sound output: {e}");
-    let stream = match supported.sample_format() {
-        cpal::SampleFormat::F32 => device.build_output_stream(config, move |d: &mut [f32], _| mix(d), err_fn, None),
-        cpal::SampleFormat::I16 => {
-            let mut tmp = Vec::new();
-            device.build_output_stream(
-                config,
-                move |d: &mut [i16], _| {
-                    tmp.resize(d.len(), 0.0);
-                    mix(&mut tmp);
-                    for (o, s) in d.iter_mut().zip(&tmp) {
-                        *o = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
-                    }
-                },
-                err_fn,
-                None,
-            )
-        }
-        other => return Err(format!("unsupported output format {other:?}")),
-    }
-    .map_err(|e| e.to_string())?;
-    stream.play().map_err(|e| e.to_string())?;
+    let (_stream, ended) = start_stream(&device, &supported, mix)?;
     OUT_RATE.store(rate, Ordering::Relaxed);
     OUT_CHANNELS.store(channels as u32, Ordering::Relaxed);
     log::info!("sound output: {} at {rate} Hz", device.description().map(|d| d.name().to_string()).unwrap_or_default());
-    let mut idle = 0;
+    let (mut idle, mut looked) = (0, 0u32);
     loop {
         std::thread::sleep(Duration::from_millis(250));
-        let alive = CLIPS.lock().map_or(0, |mut c| {
-            c.retain(|w| w.strong_count() > 0);
-            c.len()
-        });
-        idle = if alive == 0 { idle + 1 } else { 0 };
+        idle = if clips_left() { 0 } else { idle + 1 };
         if idle >= 8 {
             return Ok(false);
         }
-        if OUT_CHANGED.load(Ordering::SeqCst) != changed_at {
+        if ended.is() || OUT_CHANGED.load(Ordering::SeqCst) != changed_at {
+            return Ok(true);
+        }
+        looked += 1;
+        if looked % 20 == 0 && stand_in.take_if(|w| output_devices().contains(w)).is_some() {
             return Ok(true);
         }
     }
@@ -1152,6 +1222,19 @@ mod level_tests {
         stretch_into(&block, 3, &mut kept);
         assert_eq!(kept, vec![9.0, 9.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0]);
         drop((mine, other));
+    }
+
+    /// A device that can't be opened plays on the main output until it can again.
+    #[test]
+    fn a_device_that_is_back_gets_its_clips_back() {
+        use super::*;
+        let dev = "Phosphor test device that comes and goes (not real)";
+        set_failed(dev, true);
+        set_failed(dev, true);
+        assert!(plays_on(Some(dev), None) && !plays_on(Some(dev), Some(dev)), "on the main output while it's gone");
+        set_failed(dev, false);
+        assert!(!plays_on(Some(dev), None) && plays_on(Some(dev), Some(dev)), "its own again");
+        assert!(!wait_to_reopen(3, || false), "nobody needs it: no waiting");
     }
 
     /// A waveform: a second of silence then a second of full-scale sound reads as 50 quiet peaks then 50 loud ones.
@@ -1259,8 +1342,26 @@ mod tests {
                 break;
             }
         }
+        // The output went away and another one took over, at another rate: the sound goes on at that one, in pitch
+        // (the beep comes as long after the jump as before).
+        OUT_RATE.store(44_100, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(60));
+        clip.follow.lock().unwrap().generation = 2;
+        let mut again = Vec::new();
+        for _ in 0..200 {
+            std::thread::sleep(Duration::from_millis(5));
+            if let Ok(mut b) = clip.buf.lock() {
+                again.extend(b.drain(..));
+            }
+            if again.len() >= 44_100 / 2 * 2 {
+                break;
+            }
+        }
         clip.quit.store(true, Ordering::Relaxed);
         t.join().unwrap();
+        let starts = |s: &[f32], rate: f64| s.chunks(2).position(|f| f[0].abs() > 0.1).expect("beep heard") as f64 / rate;
+        let (was, now) = (starts(&samples, 48_000.0), starts(&again, 44_100.0));
+        assert!((was - now).abs() < 0.003, "the beep comes after {now:.4} s on the new output, {was:.4} s on the old one");
         let first_loud = samples.chunks(2).position(|f| f[0].abs() > 0.1).expect("beep heard");
         let at = first_loud as f64 / 48_000.0;
         assert!((at - 0.1).abs() < 0.02, "beep at {at:.3} s after the jump, expected 0.100");

@@ -6,6 +6,10 @@
 #[path = "../src/media/video/mod.rs"]
 mod video;
 
+#[allow(dead_code)]
+#[path = "../src/sound_link.rs"]
+mod sound_link;
+
 /// What the video code needs from `crate::media` (image sequences).
 #[allow(dead_code)]
 #[path = "../src/media"]
