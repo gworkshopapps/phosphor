@@ -211,8 +211,8 @@ impl PhosphorApp {
             .collect();
         crate::recovery::Snapshot {
             comp: Some(comp),
-            dock: to_text(&self.dock).map(serde_json::Value::String),
-            detached: self.detached.clone(),
+            dock: to_text(self.own_panels().0).map(serde_json::Value::String),
+            detached: self.own_panels().1.to_vec(),
             outputs,
             session: st.net.running(),
             audio_open: st.audio.is_open() && !st.audio.is_network(),

@@ -298,22 +298,58 @@ impl Composition {
     }
 
     /// Adds a layer on top of the stack.
-    /// Rewrites every media file path (layer sources, clip slots, the media bin), e.g. to make a
-    /// project portable or to resolve it against a new folder.
+    /// Rewrites every file path the project holds (see `file_paths`; kept clip pictures too), e.g. to make a project
+    /// portable or to resolve it against a new folder. Fields with no file are left alone.
     pub fn map_paths(&mut self, mut f: impl FnMut(&str) -> String) {
-        let spec = |s: &mut SourceSpec, f: &mut dyn FnMut(&str) -> String| {
-            if let SourceSpec::Image { path: Some(p), .. } | SourceSpec::Movie { path: Some(p), .. } = s {
+        self.each_path(&mut |p, _| {
+            if !p.is_empty() {
                 *p = f(p);
             }
-        };
+        });
+    }
+
+    /// Every field that names a file on this computer (`true` = only a clip's kept picture: the show goes on without).
+    /// A new setting with a file in it goes in here: Export Show, packed shows and Find Missing Media all go by it.
+    fn each_path(&mut self, f: &mut dyn FnMut(&mut String, bool)) {
+        fn spec(s: &mut SourceSpec, f: &mut dyn FnMut(&mut String, bool)) {
+            match s {
+                SourceSpec::Image { path: Some(p), .. } | SourceSpec::Movie { path: Some(p), .. } => f(p, false),
+                // A 3D model shown as points: a live source with the file as its address.
+                SourceSpec::Live { format, url, .. } if format == shaders::MODEL_POINTS => f(url, false),
+                _ => {}
+            }
+        }
         for l in &mut self.layers {
-            spec(&mut l.source, &mut f);
+            spec(&mut l.source, f);
             for c in &mut l.clips {
-                spec(&mut c.source, &mut f);
+                spec(&mut c.source, f);
+                f(&mut c.thumb, true);
             }
         }
         for m in &mut self.media_bin {
-            m.path = f(&m.path);
+            f(&mut m.path, false);
+        }
+        for o in &mut self.outputs {
+            f(&mut o.background, false);
+            f(&mut o.stage_photo, false);
+            for m in o.mapping.surfaces.iter_mut().filter_map(|s| s.model.as_mut()) {
+                f(&mut m.path, false);
+            }
+        }
+        if let Some(s) = &mut self.timeline.sound {
+            f(&mut s.path, false);
+        }
+        for d in self.modulators.iter_mut().filter_map(|m| m.data.as_mut()) {
+            if let super::DataKind::Table { path, .. } = &mut d.kind {
+                f(path, false);
+            }
+        }
+        for look in &mut self.lasers.looks {
+            f(&mut look.onion, false);
+            for s in &mut look.shapes {
+                f(&mut s.file, false);
+                f(&mut s.image, false);
+            }
         }
     }
 
@@ -322,16 +358,26 @@ impl Composition {
         self.layers.iter().flat_map(|l| std::iter::once(&l.source).chain(l.clips.iter().map(|c| &c.source)))
     }
 
-    /// Every media file the project uses (sources, clips, media bin), sorted, no repeats.
+    /// Every file the project needs (sources, clips, media bin, output backgrounds and stage photos, 3D models, the
+    /// timeline's sound, tables, laser files), sorted, no repeats.
     pub fn media_paths(&self) -> Vec<String> {
-        let mut paths: Vec<String> = self
-            .sources()
-            .filter_map(|s| match s {
-                SourceSpec::Image { path: Some(p), .. } | SourceSpec::Movie { path: Some(p), .. } => Some(p.clone()),
-                _ => None,
-            })
-            .chain(self.media_bin.iter().map(|m| m.path.clone()))
-            .collect();
+        self.paths_where(false)
+    }
+
+    /// The pictures kept for clips' cells in the grid.
+    pub fn clip_pictures(&self) -> Vec<String> {
+        self.paths_where(true)
+    }
+
+    fn paths_where(&self, kept_picture: bool) -> Vec<String> {
+        // (Asked for when a project is opened, packed or exported, not while it plays: a copy is fine, and there's
+        // one list of the fields to keep right.)
+        let mut paths = Vec::new();
+        self.clone().each_path(&mut |p, kept| {
+            if kept == kept_picture && !p.is_empty() {
+                paths.push(p.clone());
+            }
+        });
         paths.sort();
         paths.dedup();
         paths
@@ -538,11 +584,10 @@ impl Composition {
             return Err("that venue has no outputs".into());
         }
         let keep: Vec<u64> = self.outputs.iter().map(|o| o.id).collect();
-        for (i, o) in outputs.iter_mut().enumerate() {
-            o.id = match keep.get(i) {
-                Some(id) => *id,
-                None => self.new_id(),
-            };
+        // (All of them first: a slice can show another output, by its id.)
+        let ids: std::collections::HashMap<u64, u64> = outputs.iter().enumerate().map(|(i, o)| (o.id, keep.get(i).copied().unwrap_or_else(|| self.new_id()))).collect();
+        for o in &mut outputs {
+            o.id = ids[&o.id];
             let m = &mut o.mapping;
             let mut fresh = std::collections::HashMap::new();
             let old: Vec<u64> = m.surfaces.iter().map(|s| s.id).chain(m.masks.iter().map(|k| k.id)).chain(m.groups.iter().map(|g| g.id)).collect();
@@ -558,6 +603,9 @@ impl Composition {
             for s in &mut m.surfaces {
                 renew(&mut s.id);
                 renew_opt(&mut s.group);
+                if let Some(new) = s.layer.and_then(|l| ids.get(&l)) {
+                    s.layer = Some(*new);
+                }
             }
             for k in &mut m.masks {
                 renew(&mut k.id);

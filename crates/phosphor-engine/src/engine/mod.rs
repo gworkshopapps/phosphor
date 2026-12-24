@@ -295,6 +295,15 @@ pub struct FrameInfo {
 }
 
 /// A flipped or delayed output's extra pictures (`Engine::finish_outputs`).
+/// A frozen output's picture as it was, so Blackout and the master fade still reach it.
+struct Held {
+    picture: Option<Target>,
+    /// The fade that was in it when it was frozen.
+    fade: f32,
+    /// The part of it that shows now (1 = all).
+    shown: f32,
+}
+
 #[derive(Default)]
 struct OutputExtra {
     scratch: Option<Target>,
@@ -356,6 +365,9 @@ pub struct Engine {
     output_targets: HashMap<u64, Option<Target>>,
     /// Outputs that are flipped or delayed: drawn here first, then mirrored / held back into `output_targets`.
     output_extra: HashMap<u64, OutputExtra>,
+    held_outputs: HashMap<u64, Held>,
+    /// The master fade (blackout included) of the frame before.
+    last_fade: f32,
     /// Look fade: the program as it was when a new look loaded (`fade_in_next`), faded out over the new mix
     /// (started at, seconds). Only held while a fade runs.
     look_hold: Option<Target>,
@@ -436,6 +448,8 @@ impl Engine {
             gpu_watch: Default::default(),
             output_targets: HashMap::new(),
             output_extra: HashMap::new(),
+            held_outputs: HashMap::new(),
+            last_fade: 1.0,
             look_hold: None,
             look_mix: None,
             look_fade: None,
@@ -765,12 +779,30 @@ impl Engine {
         u.opacity = fade;
         passes.push(Pass { entry: "fs_finalize", target: output_view.clone(), tex0: master.clone(), tex1: None, tex2: None, uniforms: u, mesh: None, bufs: Vec::new() });
 
+        // (What frozen outputs froze with.)
+        let fade_before = std::mem::replace(&mut self.last_fade, fade);
+
         // Each output: its own size and mapping surfaces.
         for o in comp.outputs.iter().filter(|o| o.enabled) {
-            // Frozen: its last picture stays (nothing drawn into it).
-            if o.frozen && self.output_targets.get(&o.id).is_some_and(|t| t.is_some()) {
+            // Frozen: its last picture stays, dimmed as Blackout and the master fade go below where they were.
+            if let Some(Some(out)) = self.output_targets.get(&o.id).filter(|_| o.frozen) {
+                let show = |target: &Target, src: &Target, opacity: f32| {
+                    let u = Uniforms { resolution: [target.width as f32, target.height as f32], opacity, ..Uniforms::with_params(&[]) };
+                    Pass { entry: "fs_finalize", target: target.view.clone(), tex0: src.view.clone(), tex1: None, tex2: None, uniforms: u, mesh: None, bufs: Vec::new() }
+                };
+                let held = self.held_outputs.entry(o.id).or_insert_with(|| Held { picture: None, fade: fade_before, shown: 1.0 });
+                let part = if held.fade > 0.001 { (fade / held.fade).clamp(0.0, 1.0) } else { 1.0 };
+                if part != held.shown {
+                    if held.picture.is_none() {
+                        Target::ensure(&mut held.picture, &device, "frozen output", out.width, out.height);
+                        passes.push(show(held.picture.as_ref().unwrap(), out, 1.0));
+                    }
+                    passes.push(show(out, held.picture.as_ref().unwrap(), part));
+                    held.shown = part;
+                }
                 continue;
             }
+            self.held_outputs.remove(&o.id);
             // Its mapping, or the comp it shows as its program (one full-size slice).
             let (ow, oh) = o.size((w, h));
             let (ow, oh) = (ow.clamp(16, most), oh.clamp(16, most));
@@ -830,6 +862,8 @@ impl Engine {
                 } else {
                     (view.clone(), s.blend)
                 };
+                // (Another output's picture has the master fade in it already.)
+                let fade = if s.layer.is_some_and(|id| id != o.id && comp.outputs.iter().any(|x| x.id == id)) { 1.0 } else { fade };
                 // A layer's, group's or comp's own picture (black while it's off); the mix if it's gone.
                 let src = match s.layer {
                     Some(id) if comp.layers.iter().any(|l| l.id == id) || comp.group(id).is_some() || comp.comp(id).is_some() => feeds.get(&id).cloned().unwrap_or_else(|| self.gpu.blank.clone()),
@@ -963,6 +997,7 @@ impl Engine {
         self.finish_outputs(comp, &device, &mut passes);
         self.output_targets.retain(|id, _| comp.outputs.iter().any(|o| o.id == *id && o.enabled));
         self.output_extra.retain(|id, _| comp.outputs.iter().any(|o| o.id == *id && o.enabled));
+        self.held_outputs.retain(|id, _| comp.outputs.iter().any(|o| o.id == *id && o.enabled));
         // (A deleted output's background picture goes with it; a switched-off output keeps its own.)
         self.output_backgrounds.retain(|id, _| comp.outputs.iter().any(|o| o.id == *id));
         // Preview windows showing one output (after its mapping).

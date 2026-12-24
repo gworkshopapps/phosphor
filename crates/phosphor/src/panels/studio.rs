@@ -488,7 +488,8 @@ fn canvases(ui: &mut egui::Ui, st: &mut State) {
         super::output::grid_toggle(ui, &mut o.grid);
         crate::ui::icon_toggle(ui, &mut o.mapping.test_pattern, icon::CHECKERBOARD).on_hover_text("Slice test pattern: a test pattern inside every slice instead of its picture (checks each slice's own alignment)");
         stage_photo_menu(ui, o);
-        align_menu(ui, o, *selected_surface);
+        let (w, h) = o.size(canvas);
+        align_menu(ui, o, *selected_surface, w as f32 / h.max(1) as f32);
         if crate::ui::icon_toggle(ui, &mut edit_on_output, icon::MONITOR_PLAY).on_hover_text("Edit on the output (E): the handles show on the output window itself").changed() {
             output.lock().unwrap().entry(oid).or_default().edit_mapping = edit_on_output;
         }
@@ -727,7 +728,7 @@ fn canvases(ui: &mut egui::Ui, st: &mut State) {
 }
 
 /// Align: line the selected slices and masks up (one alone: with the output), or space three or more evenly.
-fn align_menu(ui: &mut egui::Ui, o: &mut phosphor_engine::OutputConfig, selected: Option<u64>) {
+fn align_menu(ui: &mut egui::Ui, o: &mut phosphor_engine::OutputConfig, selected: Option<u64>, aspect: f32) {
     use phosphor_engine::mapping::Align;
     let ids = super::mapping_points::selected_slices(ui.ctx(), selected);
     ui.add_enabled_ui(!ids.is_empty(), |ui| {
@@ -739,7 +740,7 @@ fn align_menu(ui: &mut egui::Ui, o: &mut phosphor_engine::OutputConfig, selected
                 }
                 let few = matches!(a, Align::DistributeX | Align::DistributeY) && ids.len() < 3;
                 if ui.add_enabled_ui(!few, |ui| crate::ui::command(ui, a.name())).inner.on_disabled_hover_text("Select three or more").clicked() {
-                    o.mapping.align(&ids, a);
+                    o.mapping.align(&ids, a, aspect);
                     ui.close();
                 }
             }

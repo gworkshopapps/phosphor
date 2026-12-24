@@ -23,6 +23,9 @@ pub(crate) enum Guarded {
     /// A project file (File › Open, Open Recent, the Projects window, the Finder); `true` = from the Projects
     /// window, which comes back when the file couldn't be opened (so another can be picked).
     OpenFile(String, bool),
+    /// The project of a packed show (or a Trace drawing) that was just unpacked: (its file, who sent it).
+    #[cfg(not(target_arch = "wasm32"))]
+    Unpacked(std::path::PathBuf, Option<String>),
     /// A project file picked in the browser: (its name, the project).
     #[cfg(target_arch = "wasm32")]
     Picked(String, Box<Composition>),
@@ -68,6 +71,8 @@ fn question(g: &Guarded, showing: usize, edited: bool) -> (String, String, &'sta
         Guarded::Template(k) => replaced(format!("New project from \"{}\"?", phosphor_engine::TEMPLATES.get(*k).map_or("", |t| t.0)), "New project"),
         Guarded::FromAccount(_, name, _) => replaced(format!("Open \"{name}\" from your account?"), "Open"),
         Guarded::OpenFile(path, _) => replaced(format!("Open \"{}\"?", std::path::Path::new(path).file_stem().map_or(path.as_str().into(), |n| n.to_string_lossy())), "Open"),
+        #[cfg(not(target_arch = "wasm32"))]
+        Guarded::Unpacked(path, _) => replaced(format!("Open \"{}\"?", path.file_stem().map_or_else(Default::default, |n| n.to_string_lossy())), "Open"),
         #[cfg(target_arch = "wasm32")]
         Guarded::Picked(name, _) => replaced(format!("Open \"{}\"?", name.trim_end_matches(".phosphor")), "Open"),
     }
@@ -79,6 +84,8 @@ fn needs_asking(g: &Guarded, showing: usize, edited: bool) -> bool {
         Guarded::Quit => showing > 0 || edited,
         Guarded::OutputsOff => showing > 0,
         Guarded::NewProject | Guarded::Import | Guarded::Template(_) | Guarded::FromAccount(..) | Guarded::OpenFile(..) => showing > 0 || edited,
+        #[cfg(not(target_arch = "wasm32"))]
+        Guarded::Unpacked(..) => showing > 0 || edited,
         #[cfg(target_arch = "wasm32")]
         Guarded::Picked(..) => showing > 0 || edited,
     }
@@ -123,6 +130,13 @@ impl PhosphorApp {
     /// Each frame: the answer to a question `guard` asked (yes = it's done now; no = it's dropped).
     pub(crate) fn guard_answers(&mut self, ctx: &egui::Context) {
         self.save_before_quit(ctx);
+        // (Not while another question waits: its answer would be taken for this one's.)
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.guarded.is_none()
+            && let Some((project, from)) = self.state.packs.take_unpacked()
+        {
+            self.guard(ctx, Guarded::Unpacked(project, from));
+        }
         self.unsaved_from_last_time(ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.ask_safe_start(ctx);
@@ -263,6 +277,8 @@ impl PhosphorApp {
                     st.projects.open = true;
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Guarded::Unpacked(project, from) => crate::panels::open_unpacked(st, &project, from.as_deref()),
             #[cfg(target_arch = "wasm32")]
             Guarded::Picked(name, comp) => {
                 let newer = comp.made_by_newer();
@@ -286,6 +302,8 @@ mod tests {
         assert!(needs_asking(&Guarded::Quit, 1, false));
         assert!(needs_asking(&Guarded::Quit, 0, true), "quitting with unsaved changes asks to save (owner, 2026-12-05)");
         assert!(!needs_asking(&Guarded::Quit, 0, false));
+        #[cfg(not(target_arch = "wasm32"))]
+        assert!(needs_asking(&Guarded::Unpacked("/shows/Club/project.phosphor".into(), None), 0, true), "a packed show too");
         for g in [Guarded::NewProject, Guarded::Import, Guarded::Template(0), Guarded::OpenFile("/shows/Club.phosphor".into(), false)] {
             assert!(!needs_asking(&g, 0, false), "a saved project with no output open is replaced at once");
             assert!(needs_asking(&g, 0, true), "unsaved edits");

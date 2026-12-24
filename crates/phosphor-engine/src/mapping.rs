@@ -981,7 +981,42 @@ impl Mesh {
         // The new column sits half way through cell `i`, so new column c maps back to old (c, or c - 0.5 past i).
         let old = |c: u32| if c <= i { c as f32 } else if c == i + 1 { i as f32 + 0.5 } else { c as f32 - 1.0 };
         let input = self.input_at(self.cols + 1, self.rows, |c, j| (old(c) / self.cols as f32, j as f32 / self.rows as f32));
-        Some(Self { cols: self.cols + 1, rows: self.rows, points, input, handles: Vec::new() })
+        let mut more = Self { cols: self.cols + 1, rows: self.rows, points, input, handles: Vec::new() };
+        more.keep_curves(self, 0, i, old);
+        Some(more)
+    }
+
+    /// After a column (`d` 0) or row (`d` 1) was put in cell `split` of `was`: every point goes on in the direction
+    /// the old curve had there (a cell half as long = half the direction), so curves bent by hand stay. `old` = where
+    /// a new column / row was on the old grid. Nothing bent by hand: the automatic curves do.
+    fn keep_curves(&mut self, was: &Mesh, d: usize, split: u32, old: impl Fn(u32) -> f32) {
+        if was.handles.is_empty() {
+            return;
+        }
+        for k in 0..self.points.len() {
+            let (i, j) = self.grid_pos(k);
+            let new = [i, j];
+            let mut at = [i as f32, j as f32];
+            at[d] = old(new[d]);
+            for (dir, cells) in [(0, was.cols as f32), (1, was.rows as f32)] {
+                // The old curve's direction there, per cell of the old grid.
+                let (mut a, mut b) = (at, at);
+                let step = 0.01;
+                (a[dir], b[dir]) = ((at[dir] - step).max(0.0), (at[dir] + step).min(cells));
+                let eval = |p: [f32; 2]| was.eval(p[0] / was.cols as f32, p[1] / was.rows as f32);
+                let (pa, pb) = (eval(a), eval(b));
+                let n = (b[dir] - a[dir]).max(1e-6);
+                // (The points either side of the new one end a whole cell and a half one: in between.)
+                let len = match new[d] {
+                    _ if dir != d => 1.0,
+                    c if c == split + 1 => 0.5,
+                    c if (c == split && c > 0) || (c == split + 2 && split + 1 < [was.cols, was.rows][d]) => 0.75,
+                    c if c == split || c == split + 2 => 0.5,
+                    _ => 1.0,
+                };
+                self.set_direction(k, dir, [(pb[0] - pa[0]) / n * len, (pb[1] - pa[1]) / n * len]);
+            }
+        }
     }
 
     /// One more row of points, through the middle of the cells below row `j`.
@@ -1002,7 +1037,9 @@ impl Mesh {
         }
         let old = |r: u32| if r <= j { r as f32 } else if r == j + 1 { j as f32 + 0.5 } else { r as f32 - 1.0 };
         let input = self.input_at(self.cols, self.rows + 1, |c, r| (c as f32 / self.cols as f32, old(r) / self.rows as f32));
-        Some(Self { cols: self.cols, rows: self.rows + 1, points, input, handles: Vec::new() })
+        let mut more = Self { cols: self.cols, rows: self.rows + 1, points, input, handles: Vec::new() };
+        more.keep_curves(self, 1, j, old);
+        Some(more)
     }
 
     /// Without column `i` (an inner one: the outer edges stay).
@@ -1750,6 +1787,7 @@ impl Surface {
     pub fn copy_look_from(&mut self, other: &Surface) {
         self.opacity = other.opacity;
         self.feather = other.feather;
+        self.feather_mod = other.feather_mod.clone();
         self.edges = other.edges;
         self.blend_gamma = other.blend_gamma;
         self.color = other.color.clone();
@@ -1830,10 +1868,29 @@ impl Surface {
                 let mid = |a: [f32; 2], b: [f32; 2]| [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
                 self.line = Some(Line { points: vec![mid(c[0], c[3]), mid(c[1], c[2])], width: 0.06 });
                 self.mesh = None;
+                self.model = None;
             }
         } else {
             self.line = None;
         }
+    }
+
+    /// The whole output, straight: its corners in the output's corners, a mesh back to its regular grid, curved edges
+    /// straight, and no Transform moving it off again. A line or 3D slice has no corners and a locked one stays: false.
+    pub fn fill_output(&mut self) -> bool {
+        if self.locked || self.line.is_some() || self.model.is_some() {
+            return false;
+        }
+        self.corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        if let Some(m) = &mut self.mesh {
+            let input = std::mem::take(&mut m.input);
+            *m = Mesh { input, ..Mesh::from_corners(&self.corners, m.cols, m.rows) };
+        }
+        if self.bend.is_some() {
+            self.bend = Some(Bend::default());
+        }
+        self.transform = ShapeTransform { scale_linked: self.transform.scale_linked, ..Default::default() };
+        true
     }
 
     /// Turns mesh warp on (grid laid onto the current corners) or off (back to the corners).
@@ -2243,13 +2300,59 @@ pub fn quad_to_square(corners: &[[f32; 2]; 4]) -> Option<[f32; 9]> {
 
 /// Where a point of the slice's own square (s, t) lands on the output: through its warp, or its corner-pin.
 pub fn surface_to_output(s: &Surface, p: [f32; 2]) -> [f32; 2] {
-    if let Some(m) = &s.mesh {
-        return m.eval(p[0], p[1]);
+    if s.mesh.is_some() || s.bend.is_some() {
+        // A warp ends at its edge: past it, straight on from there.
+        let q = p.map(|v| v.clamp(0.0, 1.0));
+        let at = s.warp_at(q[0], q[1]);
+        if q == p {
+            return at;
+        }
+        let j = warp_slope(s, q);
+        let d = [p[0] - q[0], p[1] - q[1]];
+        return [at[0] + j[0][0] * d[0] + j[1][0] * d[1], at[1] + j[0][1] * d[0] + j[1][1] * d[1]];
     }
     let h = square_to_quad(&s.corners);
     let w = h[6] * p[0] + h[7] * p[1] + h[8];
     let w = if w.abs() < 1e-9 { 1e-9 } else { w };
     [(h[0] * p[0] + h[1] * p[1] + h[2]) / w, (h[3] * p[0] + h[4] * p[1] + h[5]) / w]
+}
+
+/// How far a warped slice's point moves on the output per step along its own s and t, at (s, t).
+fn warp_slope(s: &Surface, q: [f32; 2]) -> [[f32; 2]; 2] {
+    [0, 1].map(|d| {
+        let (mut a, mut b) = (q, q);
+        (a[d], b[d]) = ((q[d] - 0.002).max(0.0), (q[d] + 0.002).min(1.0));
+        let (pa, pb, n) = (s.warp_at(a[0], a[1]), s.warp_at(b[0], b[1]), b[d] - a[d]);
+        [(pb[0] - pa[0]) / n, (pb[1] - pa[1]) / n]
+    })
+}
+
+/// The other way for a warped slice: the point of its own square that lands on `p` (from the corners' answer, stepped
+/// closer along the warp).
+fn warped_from_output(s: &Surface, p: [f32; 2]) -> [f32; 2] {
+    let corners = s.mesh.as_ref().map_or(s.corners, |m| m.corners());
+    let mut st = output_to_surface(&corners, p).unwrap_or([0.5, 0.5]);
+    let off = |st: [f32; 2]| {
+        let o = surface_to_output(s, st);
+        [p[0] - o[0], p[1] - o[1]]
+    };
+    let far = |e: [f32; 2]| e[0].hypot(e[1]);
+    for _ in 0..24 {
+        let e = off(st);
+        if far(e) < 1e-6 {
+            break;
+        }
+        let [a, b] = warp_slope(s, st.map(|v| v.clamp(0.0, 1.0)));
+        let det = a[0] * b[1] - b[0] * a[1];
+        if det.abs() < 1e-9 {
+            break;
+        }
+        let step = [(e[0] * b[1] - e[1] * b[0]) / det, (e[1] * a[0] - e[0] * a[1]) / det];
+        // (Half a step while a whole one overshoots.)
+        let Some(next) = [1.0, 0.5, 0.25, 0.1].iter().map(|k| [st[0] + step[0] * k, st[1] + step[1] * k]).find(|n| far(off(*n)) < far(e)) else { break };
+        st = next;
+    }
+    st
 }
 
 /// A mask point on the output (attached masks follow their slice; a missing slice leaves points as they are).
@@ -2260,13 +2363,11 @@ pub fn mask_to_output(surfaces: &[Surface], m: &Mask, p: [f32; 2]) -> [f32; 2] {
     }
 }
 
-/// The other way: an output point into the mask's own space (a warped slice is read through its outer corners).
+/// The other way: an output point into the mask's own space.
 pub fn output_to_mask(surfaces: &[Surface], m: &Mask, p: [f32; 2]) -> [f32; 2] {
     match m.attached.and_then(|id| surfaces.iter().find(|s| s.id == id)) {
-        Some(s) => {
-            let corners = s.mesh.as_ref().map_or(s.corners, |mesh| mesh.corners());
-            output_to_surface(&corners, p).unwrap_or(p)
-        }
+        Some(s) if s.mesh.is_some() || s.bend.is_some() => warped_from_output(s, p),
+        Some(s) => output_to_surface(&s.corners, p).unwrap_or(p),
         None => p,
     }
 }

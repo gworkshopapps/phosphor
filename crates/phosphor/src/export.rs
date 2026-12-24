@@ -58,13 +58,11 @@ fn sh(cmd: &mut Command) -> Result<(), String> {
     if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
 }
 
-/// Windows (and other folder installs): copies the folder Phosphor.exe runs from into `dest/<name>/`, the exe
+/// Windows (and other folder installs): copies the folder Phosphor.exe runs from into `dest/<name>/` ("<name> 2" when there's one:
+/// what's there already is never touched), the exe
 /// renamed to "<name>.exe" (update leftovers skipped). Returns (folder, its Show folder).
 fn copy_folder_app(src_dir: &Path, exe: &Path, dest: &Path, name: &str) -> Result<(PathBuf, PathBuf), String> {
-    let out = dest.join(name);
-    if out.exists() {
-        std::fs::remove_dir_all(&out).map_err(|e| format!("couldn't replace {}: {e}", out.display()))?;
-    }
+    let out = crate::pack::free_path(dest, name, "");
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let ext = exe.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
     for entry in std::fs::read_dir(src_dir).map_err(|e| e.to_string())?.flatten() {
@@ -81,14 +79,12 @@ fn copy_folder_app(src_dir: &Path, exe: &Path, dest: &Path, name: &str) -> Resul
 }
 
 fn run(req: Request, p: &Shared) -> Result<(), String> {
-    let name = if req.name.trim().is_empty() { "Show".to_string() } else { req.name.trim().to_string() };
+    let name = crate::pack::file_name(&req.name);
     step(p, "Copying Phosphor…");
     let (app, show) = if cfg!(target_os = "macos") {
         let src = own_bundle()?;
-        let app = req.dest.join(format!("{name}.app"));
-        if app.exists() {
-            std::fs::remove_dir_all(&app).map_err(|e| format!("couldn't replace {}: {e}", app.display()))?;
-        }
+        // (Never over one that's there: named Phosphor and put in Applications, it was Phosphor itself.)
+        let app = crate::pack::free_path(&req.dest, &name, "app");
         sh(crate::os::command("ditto").arg(&src).arg(&app))?;
         let show = app.join("Contents/Resources/Show");
         (app, show)
@@ -149,13 +145,12 @@ fn run(req: Request, p: &Shared) -> Result<(), String> {
     let mut zip = None;
     if req.zip {
         step(p, "Zipping…");
-        let z = req.dest.join(format!("{name}.zip"));
-        let _ = std::fs::remove_file(&z);
+        let z = crate::pack::free_path(&req.dest, &name, "zip");
         if cfg!(target_os = "macos") {
             sh(crate::os::command("ditto").args(["-c", "-k", "--sequesterRsrc", "--keepParent"]).arg(&app).arg(&z))?;
         } else {
             // Windows' tar writes zips (-a picks the format from the name).
-            sh(crate::os::command("tar").arg("-a").arg("-c").arg("-f").arg(&z).arg("-C").arg(&req.dest).arg(&name))?;
+            sh(crate::os::command("tar").arg("-a").arg("-c").arg("-f").arg(&z).arg("-C").arg(&req.dest).arg(app.file_name().unwrap_or_default()))?;
         }
         zip = Some(z);
     }
@@ -210,7 +205,10 @@ pub fn plan(comp: &Composition) -> Plan {
         }
         name
     };
-    for path in comp.media_paths() {
+    // (A clip's kept picture that's gone isn't missing media: its cell shows the source.)
+    let pictures = comp.clip_pictures().into_iter().filter(|p| Path::new(p).is_file());
+    let mut done = HashSet::new();
+    for path in comp.media_paths().into_iter().chain(pictures).filter(|p| done.insert(p.clone())) {
         // An image sequence: all its frames into a folder of their own.
         if crate::media::sequence::is_sequence(&path) {
             let frames = crate::media::sequence::members(&path);
@@ -315,6 +313,67 @@ mod tests {
         assert_eq!(std::fs::read_to_string(out.join("Club Night.exe")).unwrap(), "exe");
         assert!(out.join("avcodec-62.dll").is_file());
         assert!(!out.join("Phosphor.exe").exists() && !out.join("Phosphor.exe.old").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A folder with the show's name is somebody's: it stays as it is.
+    #[test]
+    fn an_export_never_replaces_a_folder_thats_there() {
+        let root = std::env::temp_dir().join(format!("phosphor-export-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (install, dest) = (root.join("install"), root.join("out"));
+        std::fs::create_dir_all(&install).unwrap();
+        std::fs::create_dir_all(dest.join("Club Night")).unwrap();
+        std::fs::write(install.join("Phosphor.exe"), "exe").unwrap();
+        std::fs::write(dest.join("Club Night/own.mov"), "mine").unwrap();
+        let (out, _) = super::copy_folder_app(&install, &install.join("Phosphor.exe"), &dest, "Club Night").unwrap();
+        assert_eq!(out, dest.join("Club Night 2"));
+        assert_eq!(std::fs::read_to_string(dest.join("Club Night/own.mov")).unwrap(), "mine");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Everything a project needs goes with it, or is said to be missing.
+    #[test]
+    fn a_show_carries_every_file_it_needs() {
+        use phosphor_engine as pe;
+        let root = std::env::temp_dir().join(format!("phosphor-export-all-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let file = |name: &str| {
+            std::fs::write(root.join(name), name).unwrap();
+            root.join(name).to_string_lossy().into_owned()
+        };
+        let mut comp = pe::Composition::default();
+        comp.ensure_outputs();
+        comp.outputs[0].background = file("back.png");
+        comp.outputs[0].stage_photo = root.join("gone.jpg").to_string_lossy().into_owned();
+        comp.outputs[0].mapping.surfaces.push(pe::Surface { id: 9, model: Some(pe::mapping::Model3d { path: file("stage.obj"), ..Default::default() }), ..Default::default() });
+        comp.timeline.sound = Some(pe::SoundTrack { path: file("song.wav"), ..Default::default() });
+        let mut look = pe::LaserLook { onion: file("onion.png"), ..Default::default() };
+        look.shapes.push(pe::LaserShape { file: file("logo.ild"), image: file("trace.png"), ..Default::default() });
+        comp.lasers.looks.push(look);
+        let mut l = pe::LayerState { id: 1, source: crate::models::source(&file("points.obj")), ..Default::default() };
+        l.clips.push(pe::Clip { id: 2, thumb: file("kept.png"), ..Default::default() });
+        l.clips.push(pe::Clip { id: 3, thumb: "/gone/kept.png".into(), ..Default::default() });
+        comp.layers.push(l);
+        comp.modulators.push(pe::Modulator { id: 4, data: Some(pe::DataFeed { kind: pe::DataKind::Table { path: file("table.csv"), column: 0, seconds: 1.0 }, ..Default::default() }), ..Default::default() });
+        let plan = super::plan(&comp);
+        let names: Vec<String> = plan.files.iter().map(|(f, _)| f.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        for want in ["back.png", "stage.obj", "song.wav", "onion.png", "logo.ild", "trace.png", "points.obj", "kept.png", "table.csv"] {
+            assert!(names.iter().any(|n| n == want), "{want} isn't packed: {names:?}");
+        }
+        assert_eq!(plan.missing.len(), 1, "{:?}", plan.missing);
+        plan.point_at_copies(&mut comp);
+        assert_eq!(comp.outputs[0].background, "media/back.png");
+        assert_eq!(comp.timeline.sound.as_ref().unwrap().path, "media/song.wav");
+        // Opened from its folder: only fields with a file in them get the folder's path.
+        comp.map_paths(|p| format!("/show/{p}"));
+        assert_eq!(comp.layers[0].clips[0].thumb, "/show/media/kept.png");
+        assert_eq!(comp.lasers.looks[0].shapes[0].file, "/show/media/logo.ild");
+        assert!(comp.outputs[0].mapping.surfaces[0].model.as_ref().unwrap().path.ends_with("media/stage.obj"));
+        comp.outputs[0].background.clear();
+        comp.map_paths(|p| format!("/show/{p}"));
+        assert_eq!(comp.outputs[0].background, "");
         let _ = std::fs::remove_dir_all(&root);
     }
 

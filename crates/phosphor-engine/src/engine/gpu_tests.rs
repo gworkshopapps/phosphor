@@ -235,6 +235,60 @@ fn outputs_freeze_delay_and_flip() {
     assert!(near(l, 0.0) && near(r, 1.0), "flipped: left {l} right {r}");
 }
 
+/// "Every output fades to black (and back when it's off)": a frozen one too, and it comes back as it was.
+#[test]
+fn blackout_and_the_master_fade_reach_a_frozen_output() {
+    let Some(mut engine) = test_engine() else { return };
+    let mut comp = Composition { width: 32, height: 16, next_id: 100, ..Default::default() };
+    comp.layers.push(LayerState { id: 1, source: SourceSpec::Generator("solid".into()), generator_values: vec![0.8; 3], ..Default::default() });
+    let out = comp.add_output();
+    let red = |engine: &mut Engine, comp: &Composition| {
+        engine.render(comp, 0.0, &ModInputs::default());
+        engine.read_output_of(out).expect("output").2[0] as f32 / 255.0
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 0.03;
+    assert!(near(red(&mut engine, &comp), 0.8));
+    comp.outputs[0].frozen = true;
+    comp.layers[0].generator_values = vec![0.3; 3];
+    assert!(near(red(&mut engine, &comp), 0.8), "frozen");
+    comp.blackout = 1.0;
+    assert!(near(red(&mut engine, &comp), 0.0), "blacked out");
+    comp.blackout = 0.0;
+    comp.master_fade = 0.5;
+    assert!(near(red(&mut engine, &comp), 0.4), "half faded");
+    comp.master_fade = 1.0;
+    assert!(near(red(&mut engine, &comp), 0.8), "back as it was frozen");
+    // Frozen while half faded: that's its picture; never brighter than it was.
+    comp.outputs[0].frozen = false;
+    comp.master_fade = 0.5;
+    assert!(near(red(&mut engine, &comp), 0.15), "live again");
+    comp.outputs[0].frozen = true;
+    red(&mut engine, &comp);
+    comp.master_fade = 0.25;
+    assert!(near(red(&mut engine, &comp), 0.075));
+    comp.master_fade = 1.0;
+    assert!(near(red(&mut engine, &comp), 0.15));
+}
+
+/// "Another output showing exactly this one": also half way through a fade.
+#[test]
+fn an_output_showing_another_one_fades_once() {
+    let Some(mut engine) = test_engine() else { return };
+    let mut comp = Composition { width: 32, height: 16, next_id: 100, master_fade: 0.5, ..Default::default() };
+    comp.layers.push(LayerState { id: 1, source: SourceSpec::Generator("solid".into()), generator_values: vec![0.8; 3], ..Default::default() });
+    let (a, b) = (comp.add_output(), comp.add_output());
+    let m = &mut comp.output_mut(b).unwrap().mapping;
+    m.enabled = true;
+    m.surfaces.push(crate::Surface { id: 50, layer: Some(a), corners: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], ..Default::default() });
+    engine.render(&comp, 0.0, &ModInputs::default());
+    let mut red = |id| {
+        let (w, h, px) = engine.read_output_of(id).expect("output");
+        px[((h / 2 * w + w / 2) * 4) as usize] as i32
+    };
+    let (x, y) = (red(a), red(b));
+    assert!((x - 102).abs() < 6 && (x - y).abs() < 4, "original {x}, copy {y}");
+}
+
 /// The playing clip's own effects run on its layer, then the layer's: one invert = 80%, two = back to 20%.
 #[test]
 fn a_clips_effects_run_before_the_layers() {

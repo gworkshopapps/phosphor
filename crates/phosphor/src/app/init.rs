@@ -622,6 +622,8 @@ impl PhosphorApp {
         {
             app.show_tab(*tab);
         }
+        // (Before an exported show's own lock: that one plays with the layout it was exported with.)
+        app.start_locked();
         #[cfg(not(target_arch = "wasm32"))]
         if app.bench.is_none() && crate::show::bundled().is_some() {
             app.show_start = Some(0);

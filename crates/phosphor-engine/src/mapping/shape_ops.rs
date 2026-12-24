@@ -74,6 +74,14 @@ fn surface_points(s: &mut Surface) -> Vec<&mut [f32; 2]> {
     s.corners.iter_mut().chain(s.mesh.iter_mut().flat_map(|m| m.points.iter_mut())).chain(s.line.iter_mut().flat_map(|l| l.points.iter_mut())).collect()
 }
 
+/// Scales the slice's curve handles (offsets) by `k`: a mesh's bent points and curved edges.
+fn scale_curves(s: &mut Surface, k: [f32; 2]) {
+    let edges = s.bend.iter_mut().flat_map(|b| b.handles.iter_mut().flatten());
+    for h in edges.chain(s.mesh.iter_mut().flat_map(|m| m.handles.iter_mut().flatten())) {
+        *h = [h[0] * k[0], h[1] * k[1]];
+    }
+}
+
 /// The points that make the slice's shape as you see it (mesh / line / corners).
 fn shown_points(s: &Surface) -> Vec<[f32; 2]> {
     match (&s.line, &s.mesh) {
@@ -118,10 +126,14 @@ impl Mapping {
         }
     }
 
-    /// The box of slice or mask `id` where it shows (`aspect` = the output's width per height).
+    /// The box of slice or mask `id` where it shows, a slice's Transform included (`aspect` = the output's width per
+    /// height).
     pub fn shape_box(&self, id: u64, aspect: f32) -> Option<ShapeBox> {
         if let Some(s) = self.surfaces.iter().find(|s| s.id == id && s.model.is_none()) {
-            return bounds(shown_points(s).into_iter());
+            let mut c = s.clone();
+            let t = std::mem::take(&mut c.transform);
+            t.apply(&mut c, &crate::ModInputs::default(), aspect);
+            return bounds(shown_points(&c).into_iter());
         }
         self.mask_shown(id, aspect).and_then(|p| bounds(p.into_iter()))
     }
@@ -141,6 +153,14 @@ impl Mapping {
                 return false;
             }
             surface_points(s).into_iter().for_each(map);
+            scale_curves(s, [sx, sy]);
+            // Its Transform works round its middle: moved so the box is where it was asked for.
+            if !s.transform.is_identity()
+                && let Some(now) = self.shape_box(id, aspect)
+                && let Some(s) = self.surfaces.iter_mut().find(|s| s.id == id)
+            {
+                s.translate(to[0] - now[0], to[1] - now[1]);
+            }
             return true;
         }
         if self.masks.iter().any(|m| m.id == id && !m.locked) {
@@ -161,7 +181,9 @@ impl Mapping {
     /// Mirrors slice or (free) mask `id` in its own box: left-right (`across`) or top-bottom. A slice's picture stays
     /// the right way round (only its shape flips). True when it changed.
     pub fn mirror_shape(&mut self, id: u64, across: bool, aspect: f32) -> bool {
-        let Some(b) = self.shape_box(id, aspect) else { return false };
+        // (A slice in its own shape's box: its Transform works round the same middle.)
+        let own = self.surfaces.iter().find(|s| s.id == id && s.model.is_none()).and_then(|s| bounds(shown_points(s).into_iter()));
+        let Some(b) = own.or_else(|| self.shape_box(id, aspect)) else { return false };
         let flip = |p: &mut [f32; 2]| {
             if across {
                 p[0] = 2.0 * b[0] + b[2] - p[0];
@@ -177,16 +199,32 @@ impl Mapping {
             // Corners back in their places (top-left first, clockwise), so the picture isn't mirrored with it.
             s.corners = if across { [s.corners[1], s.corners[0], s.corners[3], s.corners[2]] } else { [s.corners[3], s.corners[2], s.corners[1], s.corners[0]] };
             if let Some(m) = &mut s.mesh {
-                let (c, r) = (m.cols as usize, m.rows as usize);
-                if c * r == m.points.len() {
-                    let old = m.points.clone();
-                    for y in 0..r {
-                        for x in 0..c {
-                            let (sx, sy) = if across { (c - 1 - x, y) } else { (x, r - 1 - y) };
-                            m.points[y * c + x] = old[sy * c + sx];
-                        }
-                    }
+                // (cols × rows cells have one more point each way.)
+                let (c, r) = (m.cols as usize + 1, m.rows as usize + 1);
+                let from = |k: usize| if across { k / c * c + (c - 1 - k % c) } else { (r - 1 - k / c) * c + k % c };
+                fn turned<T: Copy>(old: &[T], n: usize, from: impl Fn(usize) -> usize) -> Vec<T> {
+                    if old.len() == n { (0..n).map(|k| old[from(k)]).collect() } else { old.to_vec() }
                 }
+                m.points = turned(&m.points, c * r, from);
+                m.input = turned(&m.input, c * r, from);
+                m.handles = turned(&m.handles, c * r, from);
+                for p in &mut m.input {
+                    let d = if across { 0 } else { 1 };
+                    p[d] = 1.0 - p[d];
+                }
+                // A curve across and one down, both mirrored and (one of them) run the other way.
+                for [along, down] in &mut m.handles {
+                    along[1] = -along[1];
+                    down[0] = -down[0];
+                }
+            }
+            if let Some(b) = &mut s.bend {
+                let [top, right, bottom, left] = b.handles;
+                b.handles = if across { [top, left, bottom, right] } else { [bottom, right, top, left] }.map(|[p, q]| [q, p].map(|h| if across { [-h[0], h[1]] } else { [h[0], -h[1]] }));
+            }
+            // A line's picture runs along it: still left to right.
+            if let Some(l) = s.line.as_mut().filter(|_| across) {
+                l.points.reverse();
             }
             return true;
         }

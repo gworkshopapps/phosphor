@@ -47,19 +47,14 @@ fn bbox(points: &[[f32; 2]]) -> Option<Bx> {
 }
 
 impl Mapping {
-    /// The box of slice or mask `id`, if it can be moved by the align tools.
-    fn align_box(&self, id: u64) -> Option<Bx> {
+    /// The box of slice or mask `id` where it shows, if it can be moved by the align tools.
+    fn align_box(&self, id: u64, aspect: f32) -> Option<Bx> {
         if let Some(s) = self.surfaces.iter().find(|s| s.id == id && !s.locked) {
             if s.model.is_some() {
                 let c = s.center();
                 return Some([c[0], c[1], c[0], c[1]]);
             }
-            let pts: Vec<[f32; 2]> = match (&s.line, &s.mesh) {
-                (Some(l), _) => l.points.clone(),
-                (None, Some(m)) => m.points.clone(),
-                _ => s.corners.to_vec(),
-            };
-            return bbox(&pts);
+            return self.shape_box(id, aspect).map(|[x, y, w, h]| [x, y, x + w, y + h]);
         }
         self.masks.iter().find(|m| m.id == id && m.attached.is_none() && !m.locked).and_then(|m| bbox(&m.points))
     }
@@ -75,9 +70,9 @@ impl Mapping {
         }
     }
 
-    /// Lines up slices and masks `ids` (see `Align`). Returns how many moved.
-    pub fn align(&mut self, ids: &[u64], how: Align) -> usize {
-        let items: Vec<(u64, Bx)> = ids.iter().filter_map(|id| self.align_box(*id).map(|b| (*id, b))).collect();
+    /// Lines up slices and masks `ids` (see `Align`; `aspect` = the output's width per height). Returns how many moved.
+    pub fn align(&mut self, ids: &[u64], how: Align, aspect: f32) -> usize {
+        let items: Vec<(u64, Bx)> = ids.iter().filter_map(|id| self.align_box(*id, aspect).map(|b| (*id, b))).collect();
         if items.is_empty() {
             return 0;
         }
@@ -150,10 +145,10 @@ mod tests {
     fn one_slice_lines_up_with_the_output() {
         let mut m = Mapping::default();
         m.surfaces.push(quad(1, 0.1, 0.2, 0.2, 0.2));
-        m.align(&[1], Align::CenterOutput);
+        m.align(&[1], Align::CenterOutput, 1.0);
         let p = left_top(&m, 1);
         assert!((p[0] - 0.4).abs() < 1e-6 && (p[1] - 0.4).abs() < 1e-6, "{p:?}");
-        m.align(&[1], Align::Right);
+        m.align(&[1], Align::Right, 1.0);
         assert!((left_top(&m, 1)[0] - 0.8).abs() < 1e-6);
     }
 
@@ -163,9 +158,9 @@ mod tests {
         m.surfaces.push(quad(1, 0.0, 0.1, 0.1, 0.1));
         m.surfaces.push(quad(2, 0.2, 0.3, 0.2, 0.1));
         m.surfaces.push(quad(3, 0.9, 0.5, 0.1, 0.1));
-        m.align(&[1, 2, 3], Align::Top);
+        m.align(&[1, 2, 3], Align::Top, 1.0);
         assert!([1, 2, 3].iter().all(|id| (left_top(&m, *id)[1] - 0.1).abs() < 1e-6));
-        m.align(&[1, 2, 3], Align::DistributeX);
+        m.align(&[1, 2, 3], Align::DistributeX, 1.0);
         // Sizes 0.1 + 0.2 + 0.1 inside 0..1: gaps of 0.3.
         assert!((left_top(&m, 2)[0] - 0.4).abs() < 1e-6, "{:?}", left_top(&m, 2));
         assert!((left_top(&m, 3)[0] - 0.9).abs() < 1e-6 && left_top(&m, 1)[0].abs() < 1e-6, "the ends stay");
@@ -177,6 +172,6 @@ mod tests {
         let mut s = quad(1, 0.1, 0.1, 0.1, 0.1);
         s.locked = true;
         m.surfaces.push(s);
-        assert_eq!(m.align(&[1], Align::CenterOutput), 0);
+        assert_eq!(m.align(&[1], Align::CenterOutput, 1.0), 0);
     }
 }

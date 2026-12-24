@@ -115,6 +115,11 @@ impl State {
         self.offline = Some(Offline { fps, frames: (secs * fps as f64).round().max(1.0) as u64, done: 0, late: 0, start: now, saved, waiting: None, finished: None });
     }
 
+    /// The stream's settings as the user left them (while a timeline is rendered, the stream runs with the render's).
+    pub(crate) fn own_stream_settings(&self) -> &StreamSettings {
+        self.offline.as_ref().map_or(&self.stream.settings, |o| &o.saved.0)
+    }
+
     /// Every frame: once the last frame is in (and the encoder has it all), finishes the file and puts it in the
     /// media bin.
     pub(crate) fn run_offline(&mut self) {

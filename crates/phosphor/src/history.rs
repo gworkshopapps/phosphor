@@ -174,17 +174,12 @@ fn playing_changed(a: &phosphor_engine::LayerState, b: &phosphor_engine::LayerSt
     a.active_clip != b.active_clip || !same_source(&a.source, &b.source) || a.clip_effects_from != b.clip_effects_from
 }
 
-/// The same thing on the layer, live text's own words aside: a clock or a counter rewrites its text by itself,
-/// and that is not something else playing.
+/// The same thing on the layer. A text layer whose words, font or color changed is still that text: typing in it is
+/// an edit (its own step, "Edited"), and a clock or a counter rewriting its words isn't something else playing.
 fn same_source(a: &phosphor_engine::SourceSpec, b: &phosphor_engine::SourceSpec) -> bool {
-    use phosphor_engine::{LiveText, SourceSpec::Text};
+    use phosphor_engine::SourceSpec::Text;
     match (a, b) {
-        (Text(x), Text(y)) if x.live != LiveText::Off && x.live == y.live => {
-            let mut y = y.clone();
-            y.text.clone_from(&x.text);
-            y.live_start = x.live_start;
-            *x == y
-        }
+        (Text(_), Text(_)) => true,
         _ => a == b,
     }
 }
@@ -604,6 +599,31 @@ mod tests {
         settle(&mut h, &comp);
         assert_eq!(h.steps(), 1);
         set_undo_playback(false);
+    }
+
+    /// Typing in a text layer is an edit: a step of its own, and the project counts as edited.
+    #[test]
+    fn text_layer_edits_can_be_undone() {
+        set_undo_playback(false);
+        let mut h = History::default();
+        let mut comp = Composition::default();
+        let id = comp.add_layer().id;
+        let style = |text: &str| phosphor_engine::SourceSpec::Text(phosphor_engine::TextStyle { text: text.into(), ..Default::default() });
+        comp.layer_mut(id).unwrap().source = style("Doors 9 PM");
+        let mut t = 0.0;
+        let mut settle = |h: &mut History, comp: &Composition| {
+            for _ in 0..8 {
+                t += 0.1;
+                h.track(comp, t, false);
+            }
+        };
+        settle(&mut h, &comp);
+        let before = h.generation();
+        comp.layer_mut(id).unwrap().source = style("Doors 10 PM");
+        settle(&mut h, &comp);
+        assert_eq!(h.steps(), 1);
+        assert_ne!(h.generation(), before, "it counts as edited");
+        assert_eq!(h.undo(&comp).unwrap().layer(id).unwrap().source, style("Doors 9 PM"));
     }
 
     /// Undo never moves the view: folding a group or switching the open comp is not a step, and a step taken back

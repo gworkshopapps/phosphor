@@ -94,6 +94,12 @@ impl State {
 impl PhosphorApp {
     /// Uses the reads that came back. Nothing to do (and the GPU isn't asked) while none are waiting.
     pub(crate) fn run_readbacks(&mut self, ctx: &egui::Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Ok(mut said) = NOT_SAVED.try_lock()
+            && let Some(said) = said.take()
+        {
+            self.state.notice = Some(crate::ui::notice::problem(said));
+        }
         if self.state.readbacks.waiting.is_empty() {
             return;
         }
@@ -147,34 +153,67 @@ impl PhosphorApp {
     }
 }
 
+/// Snapshots that couldn't be written, said by `run_readbacks`.
+#[cfg(not(target_arch = "wasm32"))]
+static NOT_SAVED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 /// Writes a picture as a PNG on a thread of its own (a 4K PNG takes a moment to make).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn save_png(path: std::path::PathBuf, w: u32, h: u32, rgba: Vec<u8>) {
     std::thread::spawn(move || {
         if let Err(e) = image::save_buffer(&path, &rgba, w, h, image::ColorType::Rgba8) {
             log::warn!("snapshot {}: {e}", path.display());
+            *NOT_SAVED.lock().unwrap() = Some(format!("Couldn't save the picture to {}: {e}", path.display()));
         }
     });
 }
 
-/// The layer's thumbnail (`f`), saved next to the settings (clip thumbnails/<clip id>.png) as the clip's picture.
+/// The layer's thumbnail (`f`), saved next to the settings (clip thumbnails/<a number from the
+/// picture>.png: clip numbers are the same in every project, so they never name the file) as the clip's picture.
 #[cfg(not(target_arch = "wasm32"))]
 fn keep_clip_picture(st: &mut State, clip: u64, f: &CapturedFrame) -> Result<(), String> {
     let dir = crate::show::storage_dir().ok_or("no settings folder")?.join("clip thumbnails");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let c = st.comp.layers.iter_mut().flat_map(|l| l.clips.iter_mut()).find(|c| c.id == clip).ok_or("that clip is gone")?;
-    let path = dir.join(format!("{}.png", c.id));
+    let path = dir.join(picture_name(&f.rgba));
     // (A thumbnail is small: a millisecond or two to make.)
     image::save_buffer(&path, &f.rgba, f.width, f.height, image::ExtendedColorType::Rgba8).map_err(|e| e.to_string())?;
     c.thumb = path.to_string_lossy().to_string();
-    // The same file gets a new picture: drop the old one from the cache.
     st.thumbs.forget(&c.thumb);
     Ok(())
+}
+
+/// A file name that belongs to this picture alone.
+#[cfg(not(target_arch = "wasm32"))]
+fn picture_name(rgba: &[u8]) -> String {
+    let hash = rgba.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3));
+    format!("p{hash:016x}.png")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two shows' clips with the same number keep two pictures.
+    #[test]
+    fn a_kept_picture_has_a_file_of_its_own() {
+        assert_ne!(picture_name(&[1, 2, 3, 255]), picture_name(&[3, 2, 1, 255]));
+        assert_eq!(picture_name(&[1, 2, 3, 255]), picture_name(&[1, 2, 3, 255]));
+    }
+
+    #[test]
+    fn a_picture_that_cant_be_saved_says_so() {
+        save_png("/no/such/folder/x.png".into(), 1, 1, vec![0; 4]);
+        let mut said = None;
+        for _ in 0..200 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            said = NOT_SAVED.lock().unwrap().take();
+            if said.is_some() {
+                break;
+            }
+        }
+        assert!(said.is_some_and(|s| s.contains("/no/such/folder/x.png")));
+    }
 
     fn frame(tag: u64) -> CapturedFrame {
         CapturedFrame { tag, width: 1, height: 1, rgba: vec![255, 0, 0, 255] }

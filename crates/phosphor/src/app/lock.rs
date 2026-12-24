@@ -41,6 +41,23 @@ pub fn allowed_when_locked(a: &crate::menu::Action) -> bool {
 }
 
 impl PhosphorApp {
+    /// The panels as they are, or as they were before locking: what the settings and the recovery snapshot keep, so
+    /// unlocking after a restart brings them back.
+    pub(crate) fn own_panels(&self) -> (&egui_dock::DockState<crate::panels::Tab>, &[crate::panels::Tab]) {
+        match &self.lock.saved {
+            Some((dock, detached)) if self.lock.active => (dock, detached),
+            _ => (&self.dock, &self.detached),
+        }
+    }
+
+    /// Opened locked: the player's panels, with the ones that were stored kept for unlocking.
+    pub(crate) fn start_locked(&mut self) {
+        if self.lock.active {
+            let password = std::mem::take(&mut self.lock.password);
+            self.lock_now(password);
+        }
+    }
+
     pub(crate) fn lock_now(&mut self, password: String) {
         self.lock.active = true;
         self.state.controls_locked = true;

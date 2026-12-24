@@ -63,13 +63,13 @@ impl PhosphorApp {
             self.egui_ctx.memory(|m| eframe::set_value(storage, KEY_EGUI_MEMORY, m));
         }
         storage.set_string(KEY_STACK_RETIRED, "1".into());
-        if let Some(text) = to_text(&self.dock) {
+        if let Some(text) = to_text(self.own_panels().0) {
             storage.set_string(KEY_DOCK, text);
         }
         if let Some(text) = to_text(&self.layouts) {
             storage.set_string(KEY_LAYOUTS, text);
         }
-        if let Ok(json) = serde_json::to_string(&self.state.stream.settings) {
+        if let Ok(json) = serde_json::to_string(self.state.own_stream_settings()) {
             storage.set_string(KEY_STREAM, json);
         }
         if let Ok(json) = serde_json::to_string(&self.state.recorder_settings()) {
@@ -78,7 +78,7 @@ impl PhosphorApp {
         if let Ok(json) = serde_json::to_string(&Tab::ALL[..]) {
             storage.set_string(KEY_KNOWN_TABS, json);
         }
-        if let Ok(json) = serde_json::to_string(&self.detached) {
+        if let Ok(json) = serde_json::to_string(self.own_panels().1) {
             storage.set_string(KEY_DETACHED, json);
         }
         if let Ok(json) = serde_json::to_string(&self.state.explorer.favorites) {

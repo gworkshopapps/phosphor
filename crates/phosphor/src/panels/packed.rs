@@ -23,6 +23,15 @@ pub struct Packs {
     password: String,
     /// An accepted offer whose download was refused for its password: asked again.
     retry: Option<Offer>,
+    /// Unpacked, to be opened: (the project, who sent it). The app opens it, asking first when that would replace
+    /// unsaved edits or a showing project (`take_unpacked`).
+    unpacked: Option<(PathBuf, Option<String>)>,
+}
+
+impl Packs {
+    pub fn take_unpacked(&mut self) -> Option<(PathBuf, Option<String>)> {
+        self.unpacked.take()
+    }
 }
 
 /// A packed show chosen to open: where it unpacks (beside it unless another folder is picked), then the unpacking.
@@ -268,8 +277,15 @@ fn opening_window(ctx: &egui::Context, st: &mut State) {
     }
 }
 
-/// Opens a project that was just unpacked (and loads the user shaders it brought).
+/// A project was just unpacked: said where it is (it stays there when opening it is answered with no), and handed to
+/// the app to open.
 fn finish_open(st: &mut State, project: &Path, from: Option<&str>) {
+    st.notice = Some(format!("Its files are in {}", project.parent().unwrap_or(project).display()));
+    st.packs.unpacked = Some((project.to_path_buf(), from.map(str::to_string)));
+}
+
+/// Opens a project that was unpacked (and loads the user shaders it brought).
+pub(crate) fn open_unpacked(st: &mut State, project: &Path, from: Option<&str>) {
     if st.open_project_file(&project.to_string_lossy()) {
         crate::explorer::load_new_user_shaders(st);
         let folder = project.parent().unwrap_or(project).display();
