@@ -22,6 +22,18 @@ pub struct Player {
 pub const SESSION_SERVICE: &str = "_http._tcp.local.";
 const OSC_SERVICE: &str = "_osc._udp.local.";
 
+/// Whether this run may look around the network by itself. `PHOSPHOR_NO_NETWORK_SEARCH=1` (test runs) keeps it quiet:
+/// nothing is announced or searched for, so macOS has no "find devices on local networks" question to leave open.
+pub fn may_search() -> bool {
+    static MAY: OnceLock<bool> = OnceLock::new();
+    *MAY.get_or_init(|| std::env::var_os("PHOSPHOR_NO_NETWORK_SEARCH").is_none())
+}
+
+/// THE way to Bonjour, for announcing and for listening (None = not in this run, or it couldn't start).
+pub fn bonjour() -> Option<mdns_sd::ServiceDaemon> {
+    may_search().then(mdns_sd::ServiceDaemon::new)?.ok()
+}
+
 /// This computer's name for people ("Studio Mac") and for Bonjour hosts ("Studio-Mac").
 fn computer_names() -> &'static (String, String) {
     static N: OnceLock<(String, String)> = OnceLock::new();
@@ -61,7 +73,7 @@ type Heard = Arc<Mutex<BTreeMap<String, (String, String, u16, String)>>>;
 /// Listens for Phosphors on `service` (a thread of its own) into `out`, leaving this one out.
 fn listen(service: &'static str, out: Heard) {
     let _ = std::thread::Builder::new().name("phosphor-discovery".into()).spawn(move || {
-        let Ok(daemon) = mdns_sd::ServiceDaemon::new() else { return };
+        let Some(daemon) = bonjour() else { return };
         let Ok(events) = daemon.browse(service) else { return };
         let suffix = format!(".{service}");
         let me = format!("{}{suffix}", identity().0);

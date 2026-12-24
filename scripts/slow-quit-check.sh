@@ -18,7 +18,7 @@ BIN="${1:-dist/Phosphor.app/Contents/MacOS/phosphor}"
 
 PROFILE="slowquit$$"
 FOLDER="$HOME/Library/Application Support/Phosphor-Profile-$PROFILE"
-PHOSPHOR_NO_UPDATE_CHECK=1 PHOSPHOR_PROFILE="$PROFILE" PHOSPHOR_TEST_SLOW_QUIT=45 "$BIN" >/dev/null 2>&1 &
+PHOSPHOR_NO_UPDATE_CHECK=1 PHOSPHOR_NO_NETWORK_SEARCH=1 PHOSPHOR_PROFILE="$PROFILE" PHOSPHOR_TEST_SLOW_QUIT=45 "$BIN" >/dev/null 2>&1 &
 PID=$!
 disown 2>/dev/null || true
 

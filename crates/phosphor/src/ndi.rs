@@ -406,7 +406,7 @@ pub fn sources() -> Vec<String> {
     static LIST: OnceLock<Arc<std::sync::Mutex<Vec<String>>>> = OnceLock::new();
     let list = LIST.get_or_init(|| {
         let list = Arc::new(std::sync::Mutex::new(Vec::new()));
-        if let Some(r) = lib().and_then(|l| l.recv.as_ref()) {
+        if let Some(r) = lib().filter(|_| crate::control::discovery::may_search()).and_then(|l| l.recv.as_ref()) {
             let out = list.clone();
             let _ = std::thread::Builder::new().name("phosphor-ndi-find".into()).spawn(move || {
                 let create = FindCreate { show_local_sources: true, p_groups: std::ptr::null(), p_extra_ips: std::ptr::null() };

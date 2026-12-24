@@ -119,7 +119,7 @@ impl Backend {
         }
         // Zeroconf, so controllers can pick "Phosphor" from a list instead of typing an IP.
         if let Some(ip) = ip
-            && let Ok(daemon) = mdns_sd::ServiceDaemon::new()
+            && let Some(daemon) = super::discovery::bonjour()
         {
             // One name per computer ("Phosphor on Studio Mac"), so several Phosphors on a network can be told apart.
             let (name, host) = super::discovery::identity();

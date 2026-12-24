@@ -6,7 +6,7 @@ BIN=${1:-dist/Phosphor.app/Contents/MacOS/Phosphor}
 T=$(command -v timeout || command -v gtimeout || true)
 run() {
   H=$(mktemp -d)
-  OUT=$(HOME=$H ${T:+$T 180} "$BIN" --bench 7 --tab all 2>&1)
+  OUT=$(PHOSPHOR_NO_NETWORK_SEARCH=1 HOME=$H ${T:+$T 180} "$BIN" --bench 7 --tab all 2>&1)
   rm -rf "$H"
   TABS=$(printf '%s\n' "$OUT" | grep -c '^TAB ')
   TOTAL=$(printf '%s\n' "$OUT" | sed -n 's/^TAB_TOTAL //p')

@@ -1070,6 +1070,10 @@ impl Clip {
 /// Opens the output stream on its own thread (cpal streams stay on the thread that made them). It closes
 /// itself a couple of seconds after the last clip with sound goes away.
 fn ensure_output() {
+    // (Never from tests: a real output would set its own rate under a test that plays at another.)
+    if cfg!(test) {
+        return;
+    }
     if OUTPUT_RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }

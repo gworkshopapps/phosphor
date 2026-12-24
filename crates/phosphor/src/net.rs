@@ -709,7 +709,7 @@ impl NetSession {
         // Bonjour: phones on the Wi-Fi can type phosphor.local instead of the address; other Phosphors find this
         // Session by its name and `app=phosphor` (to send it a show). (Not from tests: nothing goes on the network.)
         self.mdns = crate::control::local_ip().filter(|_| !cfg!(test)).and_then(|ip| {
-            let daemon = mdns_sd::ServiceDaemon::new().ok()?;
+            let daemon = crate::control::discovery::bonjour()?;
             let name = crate::control::discovery::identity().0;
             let info = mdns_sd::ServiceInfo::new(crate::control::discovery::SESSION_SERVICE, &name, "phosphor.local.", ip.as_str(), self.port, crate::control::discovery::properties()).ok()?;
             daemon.register(info).ok()?;

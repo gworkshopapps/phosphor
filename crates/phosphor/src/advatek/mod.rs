@@ -165,6 +165,9 @@ pub struct Found {
 /// Polls out of each adapter (its network's broadcast, and everyone's) and collects answers for `wait`. Blocks:
 /// run it on a thread of its own.
 pub fn discover(adapters: &[Adapter], wait: Duration) -> Found {
+    if !crate::control::discovery::may_search() {
+        return Found::default();
+    }
     let poll = poll_packet();
     let mut sockets: Vec<UdpSocket> = Vec::new();
     // Answers come back to port 49150 (and some boxes answer the poll's own port): listen on both.
