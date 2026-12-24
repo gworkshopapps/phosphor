@@ -57,14 +57,17 @@ impl PhosphorApp {
             crate::ui::field(ui, "Name", |ui| {
                 let r = ui.text_edit_singleline(&mut draft.0);
                 // (Asked before the focus is taken back: Enter lets go of the field, and it never read as let go.)
-                save = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !draft.0.trim().is_empty();
+                save = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !draft.0.trim().is_empty() && !built_in(draft.0.trim());
                 r.request_focus();
             });
             crate::ui::toggle(ui, &mut draft.1, "Open with this layout when Phosphor starts");
             if self.layouts.saved.iter().any(|l| l.name == draft.0.trim()) {
                 crate::ui::hint(ui, "Replaces the saved layout with this name.");
             }
-            match crate::ui::answers(ui, &crate::ui::Answers { main: Some("Save"), cancel: Some("Cancel"), main_off: draft.0.trim().is_empty(), ..Default::default() }) {
+            if built_in(draft.0.trim()) {
+                crate::ui::hint(ui, "One of Phosphor's own layouts has this name: pick another.");
+            }
+            match crate::ui::answers(ui, &crate::ui::Answers { main: Some("Save"), cancel: Some("Cancel"), main_off: draft.0.trim().is_empty() || built_in(draft.0.trim()), ..Default::default() }) {
                 Some(crate::ui::Answer::Main) => save = true,
                 Some(_) => cancel = true,
                 None => {}
@@ -92,8 +95,7 @@ impl PhosphorApp {
 
     /// Opens a new Monitor panel as a floating window and returns its number.
     pub(crate) fn add_monitor(&mut self) -> u8 {
-        let used: Vec<u8> = self.dock.iter_all_tabs().filter_map(|(_, t)| if let Tab::Monitor(n) = t { Some(*n) } else { None }).collect();
-        let n = (1..=99).find(|n| !used.contains(n) && !self.detached.contains(&Tab::Monitor(*n))).unwrap_or(99);
+        let n = free_monitor(self.dock.iter_all_tabs().map(|(_, t)| *t).chain(self.detached.iter().copied()).chain(self.workspace_docks.values().flat_map(|(d, t)| d.iter_all_tabs().map(|(_, t)| *t).chain(t.iter().copied()))));
         self.state.monitors.entry(n).or_default();
         self.dock.add_window(vec![Tab::Monitor(n)]);
         n
@@ -115,17 +117,9 @@ impl PhosphorApp {
 
     /// Page `page` was deleted: its panel closes and the panels of the pages after it follow their page down.
     pub(crate) fn my_panel_gone(&mut self, page: usize) {
-        let gone = Tab::MyPanel(page.min(255) as u8);
-        if let Some(path) = self.dock.find_tab(&gone) {
-            self.dock.remove_tab(path);
-        }
-        self.detached.retain(|t| *t != gone);
-        for t in self.detached.iter_mut().chain(self.dock.iter_all_tabs_mut().map(|(_, t)| t)) {
-            if let Tab::MyPanel(n) = t
-                && *n as usize > page
-            {
-                *n -= 1;
-            }
+        page_gone(&mut self.dock, &mut self.detached, page);
+        for (dock, detached) in self.workspace_docks.values_mut() {
+            page_gone(dock, detached, page);
         }
     }
 
@@ -319,6 +313,31 @@ pub(crate) struct Layouts {
     pub startup: Option<String>,
 }
 
+fn built_in(name: &str) -> bool {
+    LAYOUTS.iter().any(|(n, _)| *n == name)
+}
+
+/// The first preview window number no area uses (two areas with one number shared its picture).
+fn free_monitor(open: impl Iterator<Item = Tab>) -> u8 {
+    let used: Vec<u8> = open.filter_map(|t| if let Tab::Monitor(n) = t { Some(n) } else { None }).collect();
+    (1..=99).find(|n| !used.contains(n)).unwrap_or(99)
+}
+
+fn page_gone(dock: &mut DockState<Tab>, detached: &mut Vec<Tab>, page: usize) {
+    let gone = Tab::MyPanel(page.min(255) as u8);
+    if let Some(path) = dock.find_tab(&gone) {
+        dock.remove_tab(path);
+    }
+    detached.retain(|t| *t != gone);
+    for t in detached.iter_mut().chain(dock.iter_all_tabs_mut().map(|(_, t)| t)) {
+        if let Tab::MyPanel(n) = t
+            && *n as usize > page
+        {
+            *n -= 1;
+        }
+    }
+}
+
 impl Layouts {
     pub fn names(&self) -> Vec<String> {
         LAYOUTS.iter().map(|(n, _)| n.to_string()).chain(self.saved.iter().map(|l| l.name.clone())).collect()
@@ -486,4 +505,19 @@ mod area_tests {
 /// A recent project as its menus name it: the file's name (the whole path when it has none).
 pub(crate) fn recent_name(path: &str) -> String {
     std::path::Path::new(path).file_name().map_or(path.to_string(), |n| n.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+
+    #[test]
+    fn preview_windows_and_pages_are_counted_in_every_area() {
+        assert_eq!(free_monitor([Tab::Monitor(1), Tab::Layers, Tab::Monitor(3)].into_iter()), 2);
+        let mut dock = DockState::new(vec![Tab::MyPanel(0), Tab::MyPanel(1), Tab::MyPanel(2)]);
+        let mut detached = vec![Tab::MyPanel(3)];
+        page_gone(&mut dock, &mut detached, 1);
+        assert_eq!(dock.iter_all_tabs().map(|(_, t)| *t).collect::<Vec<_>>(), [Tab::MyPanel(0), Tab::MyPanel(1)]);
+        assert_eq!(detached, [Tab::MyPanel(2)]);
+    }
 }

@@ -130,6 +130,7 @@ impl PhosphorApp {
     /// Each frame: the answer to a question `guard` asked (yes = it's done now; no = it's dropped).
     pub(crate) fn guard_answers(&mut self, ctx: &egui::Context) {
         self.save_before_quit(ctx);
+        self.finish_save_and_quit(ctx);
         // (Not while another question waits: its answer would be taken for this one's.)
         #[cfg(not(target_arch = "wasm32"))]
         if self.guarded.is_none()
@@ -166,6 +167,26 @@ impl PhosphorApp {
         }
     }
 
+    /// "Save and quit": quits once the file is written. A save that failed says so and Phosphor stays open.
+    fn finish_save_and_quit(&mut self, ctx: &egui::Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.quit_when_saved {
+            if self.state.project_saver.busy() {
+                ctx.request_repaint();
+                return;
+            }
+            self.quit_when_saved = false;
+            if self.state.edited() {
+                crate::update::stay_open();
+                return;
+            }
+            self.quit_confirmed = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = ctx;
+    }
+
     /// "Save changes before quitting?" while it's asked: Save (and quit), Quit without saving, Cancel. A project with
     /// no file yet: Save… asks where (quit again afterwards).
     fn save_before_quit(&mut self, ctx: &egui::Context) {
@@ -191,10 +212,8 @@ impl PhosphorApp {
         ctx.data_mut(|d| d.remove::<usize>(egui::Id::new(SAVE_ASK)));
         if save {
             if name.is_some() {
-                // (The save thread finishes before the process ends: `on_exit` waits for it.)
                 self.state.save_project();
-                self.quit_confirmed = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.quit_when_saved = true;
             } else {
                 self.state.save_project_as();
                 #[cfg(not(target_arch = "wasm32"))]

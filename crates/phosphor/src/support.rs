@@ -608,9 +608,29 @@ pub fn snapshot_text(st: &mut State) -> String {
         out.push('\n');
     }
     out.push_str("\n== Project ==\n");
-    out.push_str(&serde_json::to_string_pretty(&st.comp).unwrap_or_else(|e| format!("(couldn't write the project: {e})")));
+    out.push_str(&project_text(&st.comp));
     out.push('\n');
     out
+}
+
+/// The project as text, without the passwords in it (projectors; a camera or stream address with a name and password).
+fn project_text(comp: &phosphor_engine::Composition) -> String {
+    let mut comp = comp.clone();
+    for o in &mut comp.outputs {
+        if let Some(p) = &mut o.projector {
+            p.password.clear();
+        }
+    }
+    let text = serde_json::to_string_pretty(&comp).unwrap_or_else(|e| format!("(couldn't write the project: {e})"));
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(i) = rest.find("://") {
+        let (before, after) = rest.split_at(i + 3);
+        out.push_str(before);
+        let host = after.find(['/', '"', ' ', '\n', '?']).unwrap_or(after.len());
+        rest = after[..host].rfind('@').map_or(after, |at| &after[at + 1..]);
+    }
+    out + rest
 }
 
 /// The last `n` meaningful lines of a session log: timestamps shortened, plumbing lines left out.
@@ -812,5 +832,21 @@ mod tests {
             super::without_names("14:58:26 skipped a GPU error: Validation Error Caused by: In Device::create_texture, label = 'Rings.mov' Dimension X value 16384 exceeds the limit of 8192"),
             "14:58:26 skipped a GPU error: Validation Error Caused by: In Device::create_texture, label = '…' Dimension X value 16384 exceeds the limit of 8192"
         );
+    }
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn a_snapshot_holds_no_password() {
+        let mut c = phosphor_engine::Composition::default();
+        c.ensure_outputs();
+        c.outputs[0].projector = Some(phosphor_engine::Projector { host: "10.0.0.9".into(), password: "x9y".into() });
+        c.add_layer().source = phosphor_engine::SourceSpec::Live { name: "Cam".into(), format: "url".into(), url: "rtsp://me:x9y@10.0.0.4/live".into() };
+        let t = project_text(&c);
+        assert!(!t.contains("x9y") && t.contains("rtsp://10.0.0.4/live"), "{t}");
+        assert!(serde_json::from_str::<serde_json::Value>(&t).is_ok());
     }
 }

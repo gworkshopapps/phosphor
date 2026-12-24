@@ -177,6 +177,60 @@ impl StreamSettings {
         }
     }
 
+    fn hap(&self) -> bool {
+        self.destination == Destination::File && !matches!(self.file_format, FileFormat::Auto | FileFormat::Hevc)
+    }
+
+    /// A .mov that isn't Hap is ProRes, which has its own fixed rate.
+    fn prores(&self) -> bool {
+        self.destination == Destination::File && self.file_format == FileFormat::Auto && self.file_path.trim().to_lowercase().ends_with(".mov")
+    }
+
+    /// Sound goes in (Hap movies are silent).
+    pub fn uses_sound(&self) -> bool {
+        !self.hap()
+    }
+
+    /// The Size setting counts (Hap is written at the canvas size).
+    pub fn uses_size(&self) -> bool {
+        !self.hap()
+    }
+
+    pub fn uses_bitrate(&self) -> bool {
+        !self.hap() && !self.prores()
+    }
+
+    /// Never over an earlier take: files that are there already get the next free name ("take 2.mp4").
+    pub fn next_take(&mut self) {
+        if self.destination == Destination::File {
+            if !self.file_path.trim().is_empty() {
+                let free = free_name(&self.recorded_path());
+                if free != self.recorded_path() {
+                    self.file_path = free;
+                }
+            }
+        } else if self.copy_enabled && !self.copy_path.trim().is_empty() {
+            self.copy_path = free_name(self.copy_path.trim());
+        }
+    }
+
+    /// Text without the stream keys and what's in the addresses after the host (they can hold a key or a password too).
+    pub fn hide_secrets(&self, text: &str) -> String {
+        let mut out = text.to_string();
+        let mut urls = vec![self.target().1];
+        urls.extend(self.extra_targets().into_iter().filter(|(f, _)| *f != "mp4").map(|(_, u)| u));
+        urls.extend([&self.rtmp_url, &self.second_url, &self.srt_url, &self.whip_url].map(|u| u.trim().to_string()));
+        urls.retain(|u| u.contains("://"));
+        urls.sort_by_key(|u| std::cmp::Reverse(u.len()));
+        for u in urls {
+            out = out.replace(&u, &shown_address(&u));
+        }
+        for key in [self.stream_key.trim(), self.second_key.trim()].into_iter().filter(|k| k.len() > 2) {
+            out = out.replace(key, "(key)");
+        }
+        out
+    }
+
     /// An RTMP address for a live destination with these credentials (None for SRT / file).
     fn rtmp_target(dest: Destination, url: &str, key: &str, secure: bool) -> Option<String> {
         Some(match dest {
@@ -225,6 +279,38 @@ impl StreamSettings {
             Destination::File => (vec!["-movflags".into(), "+faststart".into()], self.file_path.clone()),
         }
     }
+}
+
+/// `path`, or the first of "name 2", "name 3"… that isn't there yet.
+fn free_name(path: &str) -> String {
+    let p = std::path::Path::new(path);
+    if !p.exists() {
+        return path.to_string();
+    }
+    let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let (base, n) = match stem.rsplit_once(' ').and_then(|(b, n)| Some((b.to_string(), n.parse::<u32>().ok().filter(|n| (2..10_000).contains(n))?))) {
+        Some((b, n)) => (b, n + 1),
+        None => (stem, 2),
+    };
+    (n..).map(|i| p.with_file_name(format!("{base} {i}{ext}"))).find(|p| !p.exists()).map_or(path.to_string(), |p| p.to_string_lossy().to_string())
+}
+
+/// An address as it may be shown: the service, never what comes after it.
+fn shown_address(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else { return url.to_string() };
+    let host = rest.split(['/', '?']).next().unwrap_or_default();
+    // (user:password@host)
+    let host = host.rsplit('@').next().unwrap_or_default();
+    format!("{scheme}://{host}")
+}
+
+/// One destination of FFmpeg's tee. The address is read through its escapes (a Windows path's backslashes went missing).
+fn tee_slave(format: &str, target: &str) -> String {
+    let target = target.replace('\\', "\\\\").replace('\'', "\\'").replace('|', "\\|");
+    // A live one that drops out connects again by itself; the others go on without a gap.
+    let live = if format == "mp4" { "" } else { ":use_fifo=1:fifo_options=attempt_recovery=1\\\\:recover_any_error=1\\\\:recovery_wait_time=2\\\\:drop_pkts_on_overflow=1\\\\:restart_with_keyframe=1\\\\:queue_size=600" };
+    format!("[f={format}:onfail=ignore{live}]{target}")
 }
 
 #[derive(Default)]
@@ -315,6 +401,10 @@ pub struct Streamer {
     pacer: crate::pacing::FramePacer,
     pub frame_size: (u32, u32),
     started: Option<f64>,
+    /// A recording ended by itself, and why (`take_stopped`).
+    stopped: Option<String>,
+    /// When the canvas's size first differed from the running movie's.
+    resize: Option<f64>,
     /// Size the user started streaming at; while set, a dropped network stream reconnects by itself.
     wanted: Option<(u32, u32)>,
     /// Next reconnect attempt (app seconds) and how many in a row so far.
@@ -415,6 +505,8 @@ impl Streamer {
             pacer: Default::default(),
             frame_size: (0, 0),
             started: None,
+            stopped: None,
+            resize: None,
             wanted: None,
             retry_at: None,
             retries: 0,
@@ -427,6 +519,48 @@ impl Streamer {
 
     pub fn running(&self) -> bool {
         self.tx.is_some()
+    }
+
+    /// Running, or a live stream about to connect again.
+    pub fn active(&self) -> bool {
+        self.running() || (self.wanted.is_some() && self.settings.destination != Destination::File)
+    }
+
+    /// Why a recording ended without being asked to, told once.
+    pub fn take_stopped(&mut self) -> Option<String> {
+        self.stopped.take()
+    }
+
+    /// Ends a recording because of something else than Stop.
+    pub fn end_early(&mut self, why: &str) {
+        self.stop();
+        let mut s = self.shared.lock().unwrap();
+        s.status = format!("Recording stopped: {why}");
+        s.error = true;
+        self.stopped = Some(why.to_string());
+    }
+
+    /// The canvas has this size now. The movie can't change size halfway: once a new size has settled, a stream connects
+    /// again with it and a recording ends (it used to go on without pictures).
+    pub fn canvas_size(&mut self, width: u32, height: u32, now: f64) {
+        if !self.running() || (width, height) == self.frame_size {
+            self.resize = None;
+            return;
+        }
+        if now - *self.resize.get_or_insert(now) < 1.0 {
+            return;
+        }
+        self.resize = None;
+        if self.settings.destination == Destination::File {
+            self.end_early("the canvas changed size");
+            return;
+        }
+        let started = self.started;
+        self.close();
+        self.started = started;
+        self.wanted = Some((width, height));
+        self.retries = self.retries.max(1);
+        self.retry_at = Some(now);
     }
 
     /// Frames handed to the encoder so far.
@@ -461,6 +595,8 @@ impl Streamer {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            self.stopped = None;
+            self.resize = None;
             self.start_native(width, height, now)?;
             self.wanted = Some((width, height));
             self.retries = 0;
@@ -490,6 +626,7 @@ impl Streamer {
             return;
         }
         self.retry_at = None;
+        self.settings.next_take();
         let started = self.started;
         #[cfg(not(target_arch = "wasm32"))]
         match self.start_native(w, h, now) {
@@ -565,6 +702,9 @@ impl Streamer {
         let ffmpeg = ffmpeg_path().ok_or_else(ffmpeg_missing)?;
         let s = &self.settings;
         let (fmt, target) = s.target();
+        if s.copy_enabled && s.copy_path.trim().is_empty() && !matches!(s.destination, Destination::File | Destination::Whip) {
+            return Err("Choose a file for the copy first".into());
+        }
         if s.destination == Destination::Whip && !s.whip_url.trim().starts_with("http") {
             return Err("Enter the WHIP address (https://…) from your WebRTC service".into());
         }
@@ -666,10 +806,8 @@ impl Streamer {
         } else {
             // One encode, several outputs: FFmpeg's tee. A destination that drops out doesn't stop the others.
             let main_fmt = fmt.get(1).cloned().unwrap_or_else(|| "flv".into());
-            let mut slaves = vec![format!("[f={main_fmt}:onfail=ignore]{target}")];
-            for (f, url) in &extra {
-                slaves.push(format!("[f={f}:onfail=ignore]{url}"));
-            }
+            let mut slaves = vec![tee_slave(&main_fmt, &target)];
+            slaves.extend(extra.iter().map(|(f, url)| tee_slave(f, url)));
             // tee picks no streams by itself: name them (audio was mapped above when there is some).
             if !has_audio {
                 args.extend(["-map", "0:v"].map(String::from));
@@ -678,7 +816,7 @@ impl Streamer {
             args.push(slaves.join("|"));
         }
 
-        log::debug!("ffmpeg {}", args.join(" "));
+        log::debug!("ffmpeg {}", s.hide_secrets(&args.join(" ")));
         let mut child = crate::os::command(ffmpeg)
             .args(&args)
             .stdin(Stdio::piped())
@@ -694,9 +832,11 @@ impl Streamer {
         let shared = self.shared.clone();
         if let Some(stderr) = stderr {
             let shared = shared.clone();
+            let settings = s.clone();
             std::thread::spawn(move || {
                 use std::io::BufRead;
                 for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+                    let line = settings.hide_secrets(&line);
                     let mut s = shared.lock().unwrap();
                     s.log.push(line);
                     if s.log.len() > 8 {
@@ -754,7 +894,7 @@ impl Streamer {
         let mut sh = self.shared.lock().unwrap();
         // A reconnect keeps the graph (the gap shows); a fresh Start begins a new one.
         let history = if self.retries > 0 { std::mem::take(&mut sh.history) } else { Default::default() };
-        *sh = Shared { status: format!("{} · {}", s.destination.name(), target), history, ..Default::default() };
+        *sh = Shared { status: s.hide_secrets(&format!("{} · {}", s.destination.name(), target)), history, ..Default::default() };
         Ok(())
     }
 
@@ -842,7 +982,12 @@ impl Streamer {
             Err(TrySendError::Full(_)) => self.shared.lock().unwrap().dropped += 1,
             Err(TrySendError::Disconnected(_)) => {
                 self.tx = None;
-                self.started = None;
+                // (A stream connects again: its time goes on.)
+                if self.settings.destination == Destination::File {
+                    self.started = None;
+                    let s = self.shared.lock().unwrap();
+                    self.stopped = Some(s.log.last().cloned().unwrap_or_else(|| s.status.clone()));
+                }
             }
         }
     }
@@ -983,5 +1128,100 @@ mod target_tests {
         assert_eq!(extra[1], ("mp4", "/tmp/c.mp4".to_string()));
         s.destination = Destination::File;
         assert_eq!(s.extra_targets().len(), 1, "no copy of a file recording");
+    }
+
+    #[test]
+    fn a_stream_key_is_never_shown() {
+        let mut s = StreamSettings { destination: Destination::YouTube, stream_key: "secret-1".into(), second_enabled: true, second_key: "secret-2".into(), srt_url: "srt://h:9000?passphrase=secret-3".into(), rtmp_url: "rtmp://u:secret-4@h/app/secret-5".into(), ..Default::default() };
+        for d in [Destination::YouTube, Destination::Twitch, Destination::CustomRtmp, Destination::Srt, Destination::Whip] {
+            s.destination = d;
+            let line = format!("{} · {} | {:?}", d.name(), s.target().1, s.extra_targets());
+            let shown = s.hide_secrets(&line);
+            assert!(!shown.contains("secret"), "{shown}");
+        }
+        s.destination = Destination::YouTube;
+        assert_eq!(s.hide_secrets(&s.target().1), "rtmps://a.rtmps.youtube.com:443");
+    }
+
+    #[test]
+    fn a_new_take_never_replaces_the_last() {
+        let dir = tempfile_dir("takes");
+        let at = |n: &str| dir.join(n).to_string_lossy().to_string();
+        let mut s = StreamSettings { destination: Destination::File, file_path: at("a.mov"), ..Default::default() };
+        s.next_take();
+        assert_eq!(s.file_path, at("a.mov"), "nothing there yet: as typed");
+        for n in ["a.mov", "a 2.mov", "copy.mp4"] {
+            std::fs::write(at(n), "x").unwrap();
+        }
+        s.next_take();
+        assert_eq!(s.file_path, at("a 3.mov"));
+        std::fs::write(at("a 3.mov"), "x").unwrap();
+        s.next_take();
+        assert_eq!(s.file_path, at("a 4.mov"));
+        let mut live = StreamSettings { copy_enabled: true, copy_path: at("copy.mp4"), ..Default::default() };
+        live.next_take();
+        assert_eq!(live.copy_path, at("copy 2.mp4"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn tempfile_dir(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("phosphor-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn running(settings: StreamSettings) -> (Streamer, std::sync::mpsc::Receiver<Msg>) {
+        let mut s = Streamer::new(settings);
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        s.tx = Some(tx);
+        s.frame_size = (640, 360);
+        s.wanted = Some((640, 360));
+        s.started = Some(0.0);
+        (s, rx)
+    }
+
+    /// The canvas got another size: the badge said REC while no picture came in any more.
+    #[test]
+    fn a_new_canvas_size_ends_a_recording_and_reconnects_a_stream() {
+        let (mut file, _rx) = running(StreamSettings { destination: Destination::File, ..Default::default() });
+        file.canvas_size(640, 360, 1.0);
+        file.canvas_size(1280, 720, 2.0);
+        assert!(file.running(), "still being dragged");
+        file.canvas_size(640, 360, 2.5);
+        file.canvas_size(1280, 720, 4.0);
+        file.canvas_size(1280, 720, 5.1);
+        assert!(!file.running() && file.status().1);
+        assert!(file.take_stopped().is_some() && file.take_stopped().is_none(), "told once");
+        let (mut live, _rx) = running(StreamSettings::default());
+        live.canvas_size(1280, 720, 2.0);
+        live.canvas_size(1280, 720, 3.1);
+        assert!(!live.running() && live.active());
+        assert_eq!((live.wanted, live.started), (Some((1280, 720)), Some(0.0)));
+    }
+
+    /// The disk filled up: the button went back to Record without a word.
+    #[test]
+    fn a_recording_that_fails_says_so() {
+        let (mut r, rx) = running(StreamSettings { destination: Destination::File, ..Default::default() });
+        r.shared.lock().unwrap().log.push("No space left on device".into());
+        drop(rx);
+        r.push(640, 360, vec![]);
+        assert_eq!(r.take_stopped().as_deref(), Some("No space left on device"));
+    }
+
+    #[test]
+    fn hap_says_what_it_leaves_out() {
+        for f in FileFormat::ALL {
+            let s = StreamSettings { destination: Destination::File, file_format: f, ..Default::default() };
+            assert_eq!(s.uses_sound(), f.hap().is_none(), "{f:?}");
+        }
+        let mov = StreamSettings { destination: Destination::File, file_path: "x.MOV".into(), ..Default::default() };
+        assert!(mov.uses_sound() && !mov.uses_bitrate());
+    }
+
+    #[test]
+    fn a_copys_path_goes_through_the_tee_whole() {
+        assert_eq!(tee_slave("mp4", r"C:\Shows\a|b.mp4"), r"[f=mp4:onfail=ignore]C:\\Shows\\a\|b.mp4");
+        assert!(tee_slave("flv", "rtmp://h/k").contains("attempt_recovery=1"));
     }
 }

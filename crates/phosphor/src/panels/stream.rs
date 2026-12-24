@@ -21,7 +21,7 @@ pub(crate) fn stream(ui: &mut egui::Ui, st: &mut State) {
     let State { stream, notice, stream_audio_devices, .. } = st;
     #[cfg(not(target_os = "macos"))]
     let _ = stream_audio_devices;
-    let running = stream.running();
+    let running = stream.active();
     ui.add_enabled_ui(!running, |ui| {
         let s = &mut stream.settings;
         crate::ui::field(ui, "Destination", |ui| {
@@ -44,6 +44,10 @@ pub(crate) fn stream(ui: &mut egui::Ui, st: &mut State) {
                         crate::ui::text_field(ui, &mut s.second_url, "rtmp://…", Some(160.0));
                     }
                     crate::ui::password_field(ui, &mut s.second_key, "stream key", 160.0);
+                    // (With YouTube or Twitch as the main one, the switch is beside its key.)
+                    if s.second_destination != Destination::CustomRtmp && !matches!(s.destination, Destination::YouTube | Destination::Twitch) {
+                        secure_toggle(ui, &mut s.secure);
+                    }
                 }
             });
             ui.horizontal(|ui| {
@@ -59,7 +63,7 @@ pub(crate) fn stream(ui: &mut egui::Ui, st: &mut State) {
                     // (Leaves room for the Secure toggle beside it.)
                     let w = (ui.available_width() - 136.0).clamp(120.0, 260.0);
                     crate::ui::password_field(ui, &mut s.stream_key, "", w);
-                    crate::ui::toggle(ui, &mut s.secure, "Secure (RTMPS)").on_hover_text("Encrypted ingest (rtmps://, port 443): what YouTube and Twitch recommend; turn off only if a network blocks it");
+                    secure_toggle(ui, &mut s.secure);
                 });
             }
             Destination::CustomRtmp => {
@@ -94,19 +98,22 @@ pub(crate) fn stream(ui: &mut egui::Ui, st: &mut State) {
                 });
                 crate::ui::field(ui, "Format", |ui| {
                     choice_combo(ui, "record_format", &mut s.file_format, 200.0, false);
-                    if s.file_format != crate::stream::FileFormat::Auto {
-                        help(ui, "Hap is encoded by Phosphor at the full canvas size; the movie plays back with almost no CPU in Phosphor, VDMX, Resolume and MadMapper.");
+                    if !s.uses_sound() {
+                        help(ui, "Hap is encoded by Phosphor at the full canvas size, without sound; the movie plays back with almost no CPU in Phosphor, VDMX, Resolume and MadMapper.");
                     }
                 });
             }
         }
         crate::ui::field(ui, "Size", |ui| {
-            let current = if s.height == 0 { format!("Canvas ({cw}×{ch})") } else { format!("{}p", s.height) };
-            crate::ui::dropdown(ui, "stream_size", 120.0).selected_text(current).show_ui(ui, |ui| {
-                crate::ui::pick_value(ui, &mut s.height, 0, format!("Canvas ({cw}×{ch})"));
-                for h in [720, 1080, 1440, 2160] {
-                    crate::ui::pick_value(ui, &mut s.height, h, format!("{h}p"));
-                }
+            let sized = s.uses_size();
+            let current = if s.height == 0 || !sized { format!("Canvas ({cw}×{ch})") } else { format!("{}p", s.height) };
+            ui.add_enabled_ui(sized, |ui| {
+                crate::ui::dropdown(ui, "stream_size", 120.0).selected_text(current).show_ui(ui, |ui| {
+                    crate::ui::pick_value(ui, &mut s.height, 0, format!("Canvas ({cw}×{ch})"));
+                    for h in [720, 1080, 1440, 2160] {
+                        crate::ui::pick_value(ui, &mut s.height, h, format!("{h}p"));
+                    }
+                });
             });
             ui.label("fps");
             crate::ui::dropdown(ui, "stream_fps", 60.0).selected_text(s.fps.to_string()).show_ui(ui, |ui| {
@@ -116,11 +123,20 @@ pub(crate) fn stream(ui: &mut egui::Ui, st: &mut State) {
             });
         });
         let mut kbps = s.kbps as f32;
-        if ui.horizontal(|ui| Level::range(&mut kbps, 1000.0, 30000.0, "Bitrate (kbps)").default(6000.0).log().width(320.0).show(ui)).inner.changed() {
-            s.kbps = kbps.round() as u32;
-        }
+        let rated = s.uses_bitrate();
+        ui.horizontal(|ui| {
+            if ui.add_enabled_ui(rated, |ui| Level::range(&mut kbps, 1000.0, 30000.0, "Bitrate (kbps)").default(6000.0).log().width(320.0).show(ui)).inner.changed() {
+                s.kbps = kbps.round() as u32;
+            }
+            if !rated {
+                crate::ui::hint(ui, "set by the format");
+            } else if s.destination == Destination::File && s.file_format == crate::stream::FileFormat::Hevc {
+                help(ui, "HEVC is written at 60% of this: it looks the same in a smaller file.");
+            }
+        });
+        let sound = s.uses_sound();
         #[cfg(target_os = "macos")]
-        crate::ui::field(ui, "Audio", |ui| {
+        ui.add_enabled_ui(sound, |ui| crate::ui::field(ui, "Audio", |ui| {
             let current = if s.audio_device < 0 {
                 "None".to_string()
             } else {
@@ -135,10 +151,10 @@ pub(crate) fn stream(ui: &mut egui::Ui, st: &mut State) {
             if crate::ui::command(ui, icon::ARROWS_CLOCKWISE).on_hover_text("Scan audio devices (mic, interface, BlackHole loopback)").clicked() {
                 *stream_audio_devices = crate::stream::list_audio_devices();
             }
-        });
+        }));
         crate::ui::toolbar(ui, |ui| {
             #[cfg(not(target_arch = "wasm32"))]
-            toggle(ui, &mut s.program_sound, label(icon::FILM_STRIP, "Movie sound")).on_hover_text("Phosphor's own sound (the movies playing) in the stream or recording, mixed with the audio device above when one is chosen");
+            ui.add_enabled_ui(sound, |ui| toggle(ui, &mut s.program_sound, label(icon::FILM_STRIP, "Movie sound")).on_hover_text("Phosphor's own sound (the movies playing) in the stream or recording, mixed with the audio device above when one is chosen"));
             #[cfg(target_os = "macos")]
             help(ui, "Hardware H.264 via VideoToolbox. For the DJ's music in the stream, pick a loopback device (BlackHole) or your interface as Audio. Movie sound adds the sound of the movies playing in Phosphor (both mix together).");
             // Elsewhere: what this computer encodes with, and the sound there is (a capture device is the Mac's only).
@@ -199,6 +215,10 @@ pub(crate) fn stream(ui: &mut egui::Ui, st: &mut State) {
     more_recorders(ui, st, &sources, now);
 }
 
+fn secure_toggle(ui: &mut egui::Ui, secure: &mut bool) {
+    crate::ui::toggle(ui, secure, "Secure (RTMPS)").on_hover_text("Encrypted ingest (rtmps://, port 443): what YouTube and Twitch recommend; turn off only if a network blocks it");
+}
+
 /// More recorders: each records its own source (the program, a layer, group or comp) to its own file, all at once.
 fn more_recorders(ui: &mut egui::Ui, st: &mut State, sources: &[(u64, String)], now: f64) {
     use crate::app::recorders::MAX;
@@ -249,7 +269,7 @@ fn more_recorders(ui: &mut egui::Ui, st: &mut State, sources: &[(u64, String)], 
                 }
             });
             let (status, error, ..) = r.status();
-            if running && !status.is_empty() {
+            if (running || error) && !status.is_empty() {
                 ui.colored_label(if error { WARN } else { crate::theme::weak() }, status);
             }
         });

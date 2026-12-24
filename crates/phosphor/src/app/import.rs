@@ -123,7 +123,7 @@ impl State {
             msg.push_str(&format!(" Advanced Output: {}, {}, {}.", crate::ui::plural(outs, "{0} output", "{0} outputs"), crate::ui::plural(slices, "{0} slice", "{0} slices"), crate::ui::plural(masks, "{0} mask", "{0} masks")));
         }
         if skipped > 0 {
-            msg.push_str(&format!(" {skipped} clips without a media file (generators, audio, Resolume sources) were left out."));
+            msg.push_str(&format!(" {skipped} clips with nothing Phosphor can play (sound only, Resolume's own sources) were left out."));
         }
         let (stand_ins, left) = crate::import::looks::report(&imp.file.looks, &imp.file.master);
         if !stand_ins.is_empty() {
@@ -164,6 +164,10 @@ impl State {
         if !done.stand_ins.is_empty() {
             msg.push_str(&format!(" Drawn by a built-in generator instead: {}.", done.stand_ins.join(", ")));
         }
+        let left = done.left_out.saturating_sub(file.cues + file.mappings);
+        if left > 0 {
+            msg.push_str(&format!(" {left} surfaces of a kind Phosphor doesn't have were left out."));
+        }
         if done.faded > 0 {
             msg.push_str(&format!(" {} slices were faded out when it was saved (MadMapper's cues bring them up): raise their opacity in Mapping.", done.faded));
         }
@@ -199,7 +203,8 @@ impl State {
                 }
                 m
             });
-            let mut found = Vec::new();
+            let sequences: Vec<&String> = missing.iter().filter(|p| crate::media::sequence::is_sequence(p)).collect();
+            let mut found: Vec<(String, String)> = Vec::new();
             let mut stack = vec![folder];
             while let Some(dir) = stack.pop() {
                 let Ok(entries) = std::fs::read_dir(&dir) else { continue };
@@ -210,6 +215,12 @@ impl State {
                     }
                     if path.is_dir() {
                         stack.push(path);
+                    } else if let Some(old) = path.file_name().and_then(|n| sequences.iter().find(|s| crate::media::sequence::is_frame(crate::media::file_name(s), &n.to_string_lossy()))) {
+                        // An image sequence: any of its frames says which folder it's in now.
+                        let new = path.with_file_name(crate::media::file_name(old)).to_string_lossy().to_string();
+                        if !found.iter().any(|(o, n)| o == *old && *n == new) {
+                            found.push((old.to_string(), new));
+                        }
                     } else if let Some(olds) = path.file_name().and_then(|n| wanted.get(&n.to_string_lossy().to_lowercase())) {
                         for old in olds {
                             found.push((old.clone(), path.to_string_lossy().to_string()));
@@ -217,7 +228,7 @@ impl State {
                     }
                 }
             }
-            let _ = tx.send((found, missing.len()));
+            let _ = tx.send((best_finds(found), missing.len()));
         });
     }
 
@@ -233,6 +244,21 @@ impl State {
         drop(old);
         self.notice = Some(format!("Found {} of {} missing files.", map.len(), total));
     }
+}
+
+/// One find per missing file: of several with the same name, the one whose folders are the most like the old ones.
+fn best_finds(found: Vec<(String, String)>) -> Vec<(String, String)> {
+    let parts = |p: &str| p.split(['/', '\\']).filter(|s| !s.is_empty()).map(str::to_lowercase).rev().collect::<Vec<_>>();
+    let alike = |a: &str, b: &str| parts(a).iter().zip(&parts(b)).take_while(|(x, y)| x == y).count();
+    let mut best: Vec<(String, String)> = Vec::new();
+    for (old, new) in found {
+        match best.iter_mut().find(|(o, _)| *o == old) {
+            Some(b) if alike(&old, &new) > alike(&old, &b.1) => b.1 = new,
+            Some(_) => {}
+            None => best.push((old, new)),
+        }
+    }
+    best
 }
 
 impl PhosphorApp {
@@ -294,7 +320,7 @@ impl PhosphorApp {
         let (mut new, mut add, mut cancel) = (false, false, false);
         crate::ui::dialog(ctx, format!("{} Import from MadMapper", icon::DOWNLOAD_SIMPLE)).open(&mut open).resizable(true).default_width(460.0).show(ctx, |ui| {
             ui.label(egui::RichText::new(&file.name).strong());
-            let [slices, groups, masks, lines, fixtures, _] = file.counts();
+            let [slices, groups, masks, lines, fixtures, others] = file.counts();
             crate::ui::counts(
                 ui,
                 &[
@@ -331,6 +357,9 @@ impl PhosphorApp {
             if fixtures > 0 {
                 left.push(if fixtures == 1 { "1 LED fixture".to_string() } else { format!("{fixtures} LED fixtures") });
             }
+            if others > 0 {
+                left.push(crate::ui::plural(others, "{0} surface of another kind", "{0} surfaces of another kind"));
+            }
             if !left.is_empty() {
                 crate::ui::hint(ui, format!("Not brought in: {}.", left.join(", ")));
             }
@@ -353,5 +382,18 @@ impl PhosphorApp {
         } else if cancel || !open {
             self.state.mad_import = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod relink_tests {
+    use super::*;
+
+    #[test]
+    fn two_missing_files_with_one_name_each_get_their_own() {
+        let f = |o: &str, n: &str| (o.to_string(), n.to_string());
+        let found = vec![f("/old/A/loop.mov", "/new/B/loop.mov"), f("/old/B/loop.mov", "/new/B/loop.mov"), f("/old/A/loop.mov", "/new/A/loop.mov"), f("/old/B/loop.mov", "/new/A/loop.mov")];
+        assert_eq!(best_finds(found), [f("/old/A/loop.mov", "/new/A/loop.mov"), f("/old/B/loop.mov", "/new/B/loop.mov")]);
+        assert_eq!(best_finds(vec![f(r"D:\\show\\A\\x.mov", "/v/B/x.mov"), f(r"D:\\show\\A\\x.mov", "/v/A/x.mov")])[0].1, "/v/A/x.mov");
     }
 }

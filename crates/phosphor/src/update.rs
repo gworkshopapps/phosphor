@@ -297,7 +297,7 @@ impl Updater {
         self.show.store(self.in_show, std::sync::atomic::Ordering::Relaxed);
         if now >= self.next_check && !cfg!(target_arch = "wasm32") {
             self.next_check = now + CHECK_EVERY;
-            if std::env::var("PHOSPHOR_NO_UPDATE_CHECK").is_err() && matches!(self.status, Status::Idle | Status::UpToDate | Status::Failed(_)) {
+            if std::env::var("PHOSPHOR_NO_UPDATE_CHECK").is_err() && self.looks_again() {
                 self.check(ctx);
             }
         }
@@ -380,6 +380,15 @@ impl Updater {
             ctx.request_repaint();
         }
         self.pop_when_free();
+    }
+
+    /// Time to look for a newer version: not while one is offered or on its way, but one you skipped doesn't hide the next.
+    fn looks_again(&self) -> bool {
+        match &self.status {
+            Status::Idle | Status::UpToDate | Status::Failed(_) => true,
+            Status::Available(r) => r.version == self.skipped,
+            _ => false,
+        }
     }
 
     /// The update is worth a button in the top bar (not skipped, not dismissed as up to date).

@@ -100,3 +100,17 @@ fn two_flashes_end_where_they_began() {
     l.release_clip(1, 0.3, 0.0);
     assert_eq!(l.source, SourceSpec::Generator("plasma".into()));
 }
+
+/// A converted file takes the original's tile (one, not two), with its settings, star and collections.
+#[test]
+fn a_converted_file_takes_the_originals_place() {
+    let mut c = Composition::default();
+    c.add_media_to("a.mov", "/v/a.mov", Some("Set"));
+    c.media_bin[0].favorite = true;
+    c.add_layer().source = SourceSpec::Movie { name: "a.mov".into(), path: Some("/v/a.mov".into()) };
+    c.swap_media("/v/a.mov", "/v/a_hap.mov", "a_hap.mov");
+    assert_eq!(c.media_bin.len(), 1);
+    let m = &c.media_bin[0];
+    assert_eq!((m.name.as_str(), m.path.as_str(), m.favorite, m.collections.len()), ("a_hap.mov", "/v/a_hap.mov", true, 1));
+    assert_eq!(c.media_paths(), ["/v/a_hap.mov"]);
+}

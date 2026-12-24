@@ -147,6 +147,8 @@ const KEY_PROJECT_PATH: &str = "project_path";
 /// the user quit without saving (the saved file opens next time), "" = saved.
 const KEY_QUIT_UNSAVED: &str = "quit_unsaved";
 const KEY_AUTOSAVE: &str = "autosave";
+#[cfg(target_os = "macos")]
+const KEY_VCAM: &str = "virtual_camera";
 /// Backup copies before each save: kept at all, compressed for saves by hand, compressed for autosaves ("1" / "0").
 const KEY_BACKUPS: &str = "backup_copies";
 /// The project file written compressed by Save / by autosave ("1" / "0"; Save's is on for everyone unless switched off).
@@ -988,6 +990,14 @@ impl State {
             self.data = Default::default();
         }
         self.project_opened = true;
+        // (Filled in again from the new project: the old one's name went on its export and its copy in the account.)
+        self.account_ui.name.clear();
+        self.export.name.clear();
+        // (Not the first one: at the start it's the project the recordings were set up in.)
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.opened > 0 {
+            self.recordings_to_program();
+        }
         self.opened += 1;
         self.outputs_on_open();
     }
@@ -1435,8 +1445,13 @@ impl State {
 
     /// Flashes each output's number on its window for a few seconds.
     pub fn identify_outputs(&mut self, now: f64) {
+        let mut any = false;
         for o in self.output.lock().unwrap().values_mut() {
             o.identify_until = now + 3.0;
+            any |= o.open;
+        }
+        if !any {
+            self.notice = Some(crate::ui::notice::problem("No output window is open: open one, and it shows its number"));
         }
     }
 
@@ -1527,6 +1542,8 @@ pub struct PhosphorApp {
     /// A show-ending action waiting for its "are you sure?" (`guard`), and a quit that has had its yes.
     guarded: Option<guard::Guarded>,
     quit_confirmed: bool,
+    /// "Save and quit": waiting for the save to be written.
+    quit_when_saved: bool,
     /// Quit without saving was picked: the saved file opens next time (`KEY_QUIT_UNSAVED`).
     discard_on_quit: bool,
     /// The last run ended with unsaved changes to this file: keep them, or open the saved file (asked at launch).

@@ -140,6 +140,7 @@ impl PhosphorApp {
         let recovering = false;
         // The layout to open with (an exported show's or your startup one): put in its own area once the areas are known.
         let mut opening_layout: Option<(DockState<Tab>, Vec<Tab>)> = None;
+        let mut show_opens = false;
         if !recovering {
             // An exported show opens with the layout it was exported with; otherwise your startup layout.
             #[cfg(not(target_arch = "wasm32"))]
@@ -147,6 +148,8 @@ impl PhosphorApp {
             #[cfg(target_arch = "wasm32")]
             let show_layout: Option<SavedLayout> = None;
             let startup = layouts.startup.as_deref().and_then(|n| layouts.find(n)).and_then(|i| layouts.get(i));
+            // (A show has settings of its own: its first start here is always a first launch.)
+            show_opens = show_layout.is_some();
             opening_layout = show_layout.map(|l| (l.dock, l.detached)).or(startup);
         }
         // The areas, each its own arrangement (2026-10-19): the first launch with them starts from the defaults in
@@ -164,19 +167,20 @@ impl PhosphorApp {
                 super::layout::retire_stack(d);
             }
         }
-        let area = if first_areas { 0 } else { stored(KEY_AREA).and_then(|s| s.parse().ok()).unwrap_or(0) };
+        let mut area = if first_areas { 0 } else { stored(KEY_AREA).and_then(|s| s.parse().ok()).unwrap_or(0) };
         // The current area's arrangement is `dock` itself, not a saved copy.
         area_docks.remove(&area);
-        if !first_areas && let Some((d, det)) = opening_layout {
-            match super::areas::area_of_layout(&d, &det).filter(|a| *a != area) {
-                Some(home) => {
-                    area_docks.insert(home, (d, det));
-                }
-                None => {
-                    dock = d;
-                    detached = det;
-                }
+        if (!first_areas || show_opens)
+            && let Some((d, det)) = opening_layout
+        {
+            // Phosphor opens in the layout's own area; the one it was in keeps its arrangement.
+            if let Some(home) = super::areas::area_of_layout(&d, &det).filter(|a| *a != area) {
+                area_docks.insert(area, (dock, detached));
+                area_docks.remove(&home);
+                area = home;
             }
+            dock = d;
+            detached = det;
         }
         let known: Vec<Tab> = stored(KEY_KNOWN_TABS).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         ensure_new_tabs(&mut dock, &known, area);
@@ -397,7 +401,14 @@ impl PhosphorApp {
                 #[cfg(any(target_os = "macos", windows))]
                 ndi: Default::default(),
                 #[cfg(target_os = "macos")]
-                vcam: Default::default(),
+                vcam: {
+                    let mut v = crate::virtual_camera::VirtualCamera::default();
+                    if stored(KEY_VCAM).is_some_and(|s| s == "1") && bench.is_none() && crate::virtual_camera::bundled() {
+                        v.on = true;
+                        crate::virtual_camera::activate();
+                    }
+                    v
+                },
                 #[cfg(windows)]
                 spout: Default::default(),
                 clock: Clock::new(comp_bpm),
@@ -512,6 +523,7 @@ impl PhosphorApp {
             bench_session: bench.is_some(),
             guarded: None,
             quit_confirmed: false,
+            quit_when_saved: false,
             discard_on_quit: false,
             unsaved_at_start: None,
             #[cfg(not(target_arch = "wasm32"))]

@@ -27,6 +27,13 @@ fn split(name: &str) -> Option<(&str, &str, &str)> {
     (digits > 0).then(|| (&stem[..stem.len() - digits], &stem[stem.len() - digits..], ext))
 }
 
+/// Is `name` one of the pictures of a sequence's pattern ("frame_%04d.png")?
+pub fn is_frame(pattern: &str, name: &str) -> bool {
+    let Some((prefix, rest)) = pattern.split_once("%0") else { return false };
+    let Some((width, ext)) = rest.split_once("d.") else { return false };
+    split(name).is_some_and(|(p, d, x)| p == prefix && x == ext && width.parse() == Ok(d.len()))
+}
+
 /// The numbered pictures among `names` (one folder's files) that make sequences: (pattern file name, members).
 /// Only picture files, at least `MIN_FRAMES` with the same prefix, digit count and extension.
 pub fn find(names: &[String], is_picture: impl Fn(&str) -> bool) -> Vec<(String, Vec<String>)> {

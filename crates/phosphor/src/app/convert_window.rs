@@ -21,7 +21,8 @@ pub(crate) struct ConvertUi {
     pub progress: Option<crate::convert::Shared>,
     /// Use the converted file in place of the original in this project when done.
     pub swap: bool,
-    swapped: bool,
+    /// Every conversion that's going, whether its window is open or not: (original, use the new file in its place, how far).
+    jobs: Vec<(String, bool, crate::convert::Shared)>,
     /// The finished file's size, read once (not from the disk every frame: it may be on a slow drive).
     done_size: Option<u64>,
     /// The folder the new file goes in (`convert::default_dir` until you pick another).
@@ -31,7 +32,52 @@ pub(crate) struct ConvertUi {
 impl ConvertUi {
     /// Opens the window for one file.
     pub fn open_for(&mut self, path: &str, name: &str) {
-        *self = ConvertUi { open: true, src: path.to_string(), name: name.to_string(), probe: Some(crate::convert::probe(path)), swap: true, dest: crate::convert::default_dir(path), ..Default::default() };
+        // The one it's working on (or just finished): its progress, not a new start.
+        if self.src == path && self.progress.is_some() && self.jobs.iter().any(|j| j.0 == path) {
+            self.open = true;
+            return;
+        }
+        let jobs = std::mem::take(&mut self.jobs);
+        *self = ConvertUi { open: true, jobs, src: path.to_string(), name: name.to_string(), probe: Some(crate::convert::probe(path)), swap: true, dest: crate::convert::default_dir(path), ..Default::default() };
+    }
+}
+
+impl ConvertUi {
+    /// The conversions that just finished: (original, new file, use it in place of the original).
+    fn take_finished(&mut self) -> Vec<(String, String, bool)> {
+        // (The switch counts until it's done.)
+        if let Some(j) = self.jobs.iter_mut().find(|j| j.0 == self.src) {
+            j.1 = self.swap;
+        }
+        let mut done = Vec::new();
+        self.jobs.retain(|(src, swap, p)| {
+            let p = p.lock().unwrap();
+            if p.finished && p.error.is_none() {
+                done.push((src.clone(), p.output.clone(), *swap));
+            }
+            !p.finished
+        });
+        done
+    }
+}
+
+impl super::State {
+    /// Converted files go into the media bin (and in place of the original when asked), also with the window closed.
+    /// Every frame.
+    pub(crate) fn run_conversions(&mut self) {
+        if self.convert.jobs.is_empty() {
+            return;
+        }
+        for (src, out, swap) in self.convert.take_finished() {
+            let name = std::path::Path::new(&out).file_name().map_or(out.clone(), |n| n.to_string_lossy().into_owned());
+            if swap {
+                self.comp.swap_media(&src, &out, &name);
+                self.notice = Some(format!("Converted: this project now uses {name}"));
+            } else {
+                self.comp.add_media(&name, &out);
+                self.notice = Some(format!("Converted: {name} is in the media bin"));
+            }
+        }
     }
 }
 
@@ -49,7 +95,6 @@ impl PhosphorApp {
             return;
         }
         let mut open = true;
-        let mut done_output: Option<String> = None;
         let mut pick_dest = false;
         crate::ui::dialog(ctx, format!("{} Convert", icon::FILM_STRIP)).open(&mut open).resizable(false).default_width(WIDTH).show(ctx, |ui| {
             // One width, and every row keeps its place whatever is picked: the window changed size with each format
@@ -115,15 +160,16 @@ impl PhosphorApp {
                 None => {}
             };
             // (Its line is always there, empty when it doesn't apply, so the window doesn't jump.)
-            let silent = probe.has_audio && matches!(c.format, Format::Hap | Format::HapAlpha);
+            let silent = probe.has_audio && c.format.hap().is_some();
             ui.add_sized([WIDTH, 16.0], egui::Label::new(RichText::new(if silent { "Hap has no sound: the converted file will be silent." } else { "" }).color(theme::WARN)));
             crate::ui::toggle(ui, &mut c.swap, "Use the converted file in this project (in place of the original)");
             ui.add_space(6.0);
             match progress {
                 None => {
                     if crate::ui::answers(ui, &crate::ui::Answers { main: Some("Convert"), note: Some("The original stays as it is."), ..Default::default() }).is_some() {
-                        c.progress = Some(crate::convert::start(crate::convert::Job { src: c.src.clone(), dir: c.dest.clone(), format: c.format, quality: c.quality, size: c.size, probe: probe.clone() }));
-                        c.swapped = false;
+                        let job = crate::convert::start(crate::convert::Job { src: c.src.clone(), dir: c.dest.clone(), format: c.format, quality: c.quality, size: c.size, probe: probe.clone() });
+                        c.jobs.push((c.src.clone(), c.swap, job.clone()));
+                        c.progress = Some(job);
                         c.done_size = None;
                     }
                 }
@@ -142,10 +188,6 @@ impl PhosphorApp {
                         let size = *c.done_size.get_or_insert_with(|| std::fs::metadata(&p.output).map_or(0, |m| m.len()));
                         ui.label(RichText::new(format!("{} Done: {}", icon::CHECK_CIRCLE, mb(size))).color(theme::accent()));
                         crate::ui::hint(ui, &p.output);
-                        if !c.swapped {
-                            c.swapped = true;
-                            done_output = Some(p.output.clone());
-                        }
                         match crate::ui::answers(ui, &crate::ui::Answers { main: Some("Show the file"), other: Some("Convert another way"), ..Default::default() }) {
                             Some(crate::ui::Answer::Main) => crate::os::reveal(&p.output),
                             Some(_) => c.progress = None,
@@ -161,27 +203,20 @@ impl PhosphorApp {
         if pick_dest {
             self.state.dialogs.pick_folder(crate::dialogs::Purpose::ConvertFolder);
         }
-        // Add the new file to the media bin; use it in place of the original when asked.
-        if let Some(out) = done_output {
-            let st = &mut self.state;
-            let name = std::path::Path::new(&out).file_name().map_or(out.clone(), |n| n.to_string_lossy().into_owned());
-            st.comp.add_media(&name, &out);
-            if st.convert.swap {
-                let src = st.convert.src.clone();
-                st.comp.map_paths(|p| if p == src { out.clone() } else { p.to_string() });
-                // Keep what the original remembered (settings, collections).
-                if let Some(old) = st.comp.media_bin.iter().find(|m| m.path == src).cloned()
-                    && let Some(new) = st.comp.media_bin.iter_mut().find(|m| m.path == out)
-                {
-                    new.settings = old.settings;
-                    new.muted = old.muted;
-                    new.collections = old.collections;
-                    new.favorite = old.favorite;
-                }
-                st.notice = Some(format!("Converted: this project now uses {name}"));
-            } else {
-                st.notice = Some(format!("Converted: {name} is in the media bin"));
-            }
-        }
+    }
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+
+    #[test]
+    fn a_conversion_finished_behind_a_closed_window_still_counts() {
+        let job = |src: &str, out: &str, finished: bool| (src.to_string(), true, crate::convert::Shared::new(std::sync::Mutex::new(crate::convert::Progress { finished, output: out.into(), ..Default::default() })));
+        let mut c = ConvertUi { src: "/b.mov".into(), swap: false, jobs: vec![job("/a.mov", "/a_hap.mov", true), job("/b.mov", "/b_hap.mov", false)], ..Default::default() };
+        assert_eq!(c.take_finished(), [("/a.mov".to_string(), "/a_hap.mov".to_string(), true)]);
+        assert!(c.take_finished().is_empty(), "once");
+        c.jobs[0].2.lock().unwrap().finished = true;
+        assert_eq!(c.take_finished(), [("/b.mov".to_string(), "/b_hap.mov".to_string(), false)], "the switch as it is now");
     }
 }

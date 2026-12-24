@@ -24,11 +24,17 @@ impl State {
     /// Starts or stops recorder `i`; a finished recording goes into the media bin.
     pub(crate) fn recorder_toggle(&mut self, i: usize, now: f64) {
         let (w, h) = (self.comp.width, self.comp.height);
+        let gone = self.recorders.get(i).is_some_and(|r| !r.running() && self.source_gone(r.settings.source));
         let Some(r) = self.recorders.get_mut(i) else { return };
+        if gone {
+            self.notice = Some(crate::ui::notice::problem(super::recording::SOURCE_GONE));
+            return;
+        }
         if !r.running() {
             r.settings.destination = Destination::File;
             r.mute_audio = true;
-            self.notice = r.start(w, h, now).err();
+            r.settings.next_take();
+            self.notice = r.start(w, h, now).err().map(crate::ui::notice::problem);
             return;
         }
         r.stop();

@@ -26,7 +26,7 @@ impl Format {
     pub const ALL: [Format; 7] = [Format::Hap, Format::HapAlpha, Format::HapQ, Format::HapQAlpha, Format::HapR, Format::ProRes, Format::H264Keyframes];
 
     /// The Hap flavour, for the Hap formats.
-    fn hap(self) -> Option<crate::media::video::hap_encode::HapKind> {
+    pub fn hap(self) -> Option<crate::media::video::hap_encode::HapKind> {
         use crate::media::video::hap_encode::HapKind;
         match self {
             Format::Hap => Some(HapKind::Hap),
@@ -345,16 +345,17 @@ fn read_errors(stderr: Option<std::process::ChildStderr>) -> std::thread::JoinHa
 fn run(job: &Job, out: &str, s: &Shared) -> Result<(), String> {
     let ffmpeg = crate::stream::ffmpeg_path().ok_or_else(crate::stream::ffmpeg_missing)?;
     let (w, h) = job.size.apply(job.probe.width, job.probe.height);
-    let total = (job.probe.seconds * job.probe.fps).max(1.0);
     let scale = format!("scale={w}:{h}:flags=lanczos");
     match job.format {
         Format::Hap | Format::HapAlpha | Format::HapQ | Format::HapQAlpha | Format::HapR => {
             // Decode with ffmpeg to RGBA frames, encode them with Phosphor's Hap encoder.
             let kind = job.format.hap().unwrap_or(crate::media::video::hap_encode::HapKind::Hap);
+            // (A whole number of frames a second: 23.976 becomes 24 with a frame shown twice now and then, never faster.)
             let fps = job.probe.fps.round().max(1.0) as u32;
+            let total = (job.probe.seconds * fps as f64).max(1.0);
             let mut child = Ffmpeg(
                 crate::os::command(&ffmpeg)
-                    .args(["-hide_banner", "-loglevel", "error", "-i", &job.src, "-an", "-vf", &scale, "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+                    .args(["-hide_banner", "-loglevel", "error", "-i", &job.src, "-an", "-vf", &scale, "-r", &fps.to_string(), "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
                     .stdout(Stdio::piped())
                     .stderr(Stdio::null())
                     .spawn()
@@ -369,9 +370,12 @@ fn run(job: &Job, out: &str, s: &Shared) -> Result<(), String> {
                 n += 1;
                 s.lock().unwrap().done = (n as f64 / total).min(0.99) as f32;
             }
-            let _ = child.0.wait();
+            let ended = child.0.wait();
             if n == 0 {
                 return Err("no frames could be read from this file".into());
+            }
+            if ended.is_ok_and(|e| !e.success()) || (n as f64) < total * 0.5 {
+                return Err(format!("the file couldn't be read past {:.0} s: it may be damaged", n as f64 / fps as f64));
             }
             writer.finish()
         }

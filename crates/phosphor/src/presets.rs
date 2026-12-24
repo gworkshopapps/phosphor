@@ -195,7 +195,7 @@ pub fn merge_from_account(account: &str) -> usize {
     for (_, s) in stores.iter_mut() {
         s.refresh();
     }
-    let missing = missing_from(account, &|kind, name| stores.iter().any(|(k, s)| *k == kind && s.user.iter().any(|p| p.name == name)));
+    let missing = missing_from(account, &|kind, name| stores.iter().any(|(k, s)| *k == kind && s.user.iter().any(|p| safe(&p.name) == safe(name))));
     let mut added = 0;
     for (kind, name, json) in missing {
         if let Some((_, store)) = stores.iter_mut().find(|(k, _)| *k == kind)

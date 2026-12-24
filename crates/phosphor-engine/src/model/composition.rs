@@ -852,6 +852,20 @@ impl Composition {
         true
     }
 
+    /// A converted file takes the original's place everywhere; its tile in the bin keeps its settings, collections and star.
+    pub fn swap_media(&mut self, from: &str, to: &str, name: &str) {
+        self.media_bin.retain(|m| m.path != to);
+        self.map_paths(|p| if p == from { to.to_string() } else { p.to_string() });
+        match self.media_bin.iter_mut().find(|m| m.path == to) {
+            // (A name of your own stays.)
+            Some(m) if from.ends_with(m.name.as_str()) => m.name = name.to_string(),
+            Some(_) => {}
+            None => {
+                self.add_media(name, to);
+            }
+        }
+    }
+
     /// `add_media`, also putting the file in `collection` (the one the Media panel shows) when there is one, even if
     /// the file was already in the bin.
     pub fn add_media_to(&mut self, name: &str, path: &str, collection: Option<&str>) {

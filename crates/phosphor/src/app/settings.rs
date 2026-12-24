@@ -98,6 +98,8 @@ impl PhosphorApp {
         storage.set_string(KEY_PROJECT_PATH, self.state.project_path.clone().unwrap_or_default());
         let how = if self.discard_on_quit { "discard" } else if self.state.edited() && self.state.project_path.is_some() { "1" } else { "" };
         storage.set_string(KEY_QUIT_UNSAVED, how.into());
+        #[cfg(target_os = "macos")]
+        storage.set_string(KEY_VCAM, if self.state.vcam.on { "1" } else { "0" }.into());
         storage.set_string(KEY_AUTOSAVE, if self.state.autosave { "1" } else { "0" }.into());
         storage.set_string(KEY_HELP_ICONS, if crate::ui::help_icons() { "1" } else { "0" }.into());
         storage.set_string(KEY_SLIDERS_JUMP, if crate::ui::sliders_jump() { "1" } else { "0" }.into());

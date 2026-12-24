@@ -48,6 +48,10 @@ impl PhosphorApp {
                         open_tab = Some(crate::panels::Tab::Stream);
                     }
                 }
+                let recording = st.recorders.iter().filter(|r| r.running()).count();
+                if recording > 0 && crate::ui::state_badge(ui, format!("{} REC ×{recording}", icon::RECORD), LIVE).on_hover_text("More recorders running: click to open their panel").clicked() {
+                    open_tab = Some(crate::panels::Tab::Stream);
+                }
                 if st.comp.blackout > 0.0
                     && crate::ui::state_badge(ui, format!("{} BLACKOUT", icon::MOON), LIVE).on_hover_text("Every output is fading or faded to black: click to bring the show back").clicked()
                 {

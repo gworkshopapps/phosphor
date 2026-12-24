@@ -43,6 +43,7 @@ impl PhosphorApp {
             .iter()
             .copied()
             .chain((0..pages.min(255)).map(|p| Tab::MyPanel(p as u8)))
+            .chain(self.state.monitors.keys().map(|n| Tab::Monitor(*n)))
             .filter(|t| !here.iter().any(|(h, ..)| h == t) && !detached.contains(t))
             .collect();
         crate::ui::floating(ctx, format!("{} Panels", icon::SQUARES_FOUR)).open(&mut open).default_pos(egui::pos2(40.0, 70.0)).default_width(320.0).resizable(true).tight().show(ctx, |ui| {

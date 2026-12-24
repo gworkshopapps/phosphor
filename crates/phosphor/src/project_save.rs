@@ -160,6 +160,11 @@ impl ProjectSaver {
         Some(path.clone())
     }
 
+    /// A save is still being written.
+    pub fn busy(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     /// Waits up to `limit` for every save handed over to be written (quit, bench). False when time ran out.
     pub fn finish(&mut self, limit: Duration) -> bool {
         let Some((tx, rx, handle)) = self.worker.take() else { return true };
