@@ -743,7 +743,7 @@ impl Streamer {
         self.frame_size = (width, height);
         self.pacer.reset(now);
         self.begun = web_time::Instant::now();
-        self.timeline.begin(now);
+        self.timeline.begin(0.0);
         self.started = Some(now);
         let name = self.settings.file_format.name().trim_end_matches(" (.mov)").trim_end_matches(" (.mov, better color)");
         *self.shared.lock().unwrap() = Shared { status: format!("Recording {name} · {path}"), ..Default::default() };
@@ -943,7 +943,7 @@ impl Streamer {
         self.frame_size = (width, height);
         self.pacer.reset(now);
         self.begun = begun;
-        self.timeline.begin(now);
+        self.timeline.begin(0.0);
         if let Some(feed) = &self.program_feed {
             feed.begin(begun);
         }
@@ -1012,8 +1012,8 @@ impl Streamer {
         self.keep_alive(now);
         let due = self.running() && self.pacer.due(now, self.settings.fps);
         if due {
-            self.timeline.first(now, self.begun.elapsed().as_secs_f64());
-            self.timeline.frame(now, self.settings.fps);
+            // (By the sound's clock, not the show's: see `Timeline`.)
+            self.timeline.frame(self.begun.elapsed().as_secs_f64(), self.settings.fps);
         }
         due
     }
@@ -1164,7 +1164,8 @@ mod record_tests {
     use super::*;
 
     /// Flashes and beeps made at the same moment are at the same moment in the movie, also with a busy start and a
-    /// show that stands still for a moment (the picture ran 0.2 to 0.4 s ahead, 2026-12-24).
+    /// show that stands still for a moment (the picture ran 0.2 to 0.4 s ahead, 2026-12-24). The show's own clock jumps
+    /// while Phosphor starts: pictures nobody lost aren't made up for.
     #[test]
     fn picture_and_sound_of_a_recording_are_together() {
         let Some(ffmpeg) = ffmpeg_path() else { return };
@@ -1184,7 +1185,8 @@ mod record_tests {
                 std::thread::sleep(std::time::Duration::from_millis(400));
                 now = clock.elapsed().as_secs_f64();
             }
-            if s.frame_due(now) {
+            let show = if now - from < 0.2 { now } else { now + 2.9 };
+            if s.frame_due(show) {
                 s.push(w, h, vec![if on(now) { 255 } else { 0 }; (w * h * 4) as usize]);
             }
             let upto = (now * 48_000.0) as usize;
@@ -1205,6 +1207,8 @@ mod record_tests {
         let beeps: Vec<f64> = (50..loud.len()).filter(|&i| loud[i] && !loud[i - 50..i].contains(&true)).map(|i| i as f64 / 1000.0).collect();
         let _ = std::fs::remove_file(&path);
         assert!(flashes.len() >= 4 && beeps.len() >= 4, "flashes {flashes:?}, beeps {beeps:?}, {:?}", s.status());
+        let (picture, heard) = (gray.len() as f64 / 30.0, sound.len() as f64 / 48_000.0);
+        assert!((picture - heard).abs() < 0.3, "{picture:.2} s of picture, {heard:.2} s of sound");
         for f in &flashes {
             let off = beeps.iter().map(|b| b - f).min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap();
             assert!(off.abs() < 0.07, "at {f:.2} s the sound is {:.0} ms off (flashes {flashes:.2?}, beeps {beeps:.2?})", off * 1000.0);
