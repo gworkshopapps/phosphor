@@ -104,11 +104,15 @@ impl PhosphorApp {
                 Purpose::LaserFile(shape) => {
                     if let (Some(p), Some(s)) = (paths.first(), self.state.comp.lasers.shape_mut(shape)) {
                         s.file = p.to_string_lossy().into_owned();
+                        #[cfg(not(target_arch = "wasm32"))]
+                        self.state.lasers.forget_file(&s.file);
                     }
                 }
                 Purpose::LaserImage(shape) => {
                     if let (Some(p), Some(s)) = (paths.first(), self.state.comp.lasers.shape_mut(shape)) {
                         s.image = p.to_string_lossy().into_owned();
+                        #[cfg(not(target_arch = "wasm32"))]
+                        self.state.lasers.forget_file(&s.image);
                     }
                 }
                 Purpose::LaserOnion(look) => {

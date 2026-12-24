@@ -11,7 +11,7 @@ use super::*;
 pub(super) enum SliceAct {
     /// Group these slices / masks (the Studio gives the new group its id).
     Group(Vec<u64>),
-    Duplicate(u64),
+    Duplicate(Vec<u64>),
     /// A new mask on this slice (it moves and warps with it).
     MaskOn(u64),
     /// Delete slices or masks by id.
@@ -32,6 +32,8 @@ enum Edit {
     /// Rows dropped on another slice / mask row: into its layout / group, just before it.
     NextTo(Vec<u64>, u64),
     GroupTo(u64, Option<u64>),
+    /// How these slices land on the ones under them.
+    Blend(Vec<u64>, phosphor_engine::mapping::SliceBlend),
     /// Delete a group / layout and everything in it.
     DeleteGroup(u64),
 }
@@ -55,6 +57,7 @@ pub(super) fn slice_rows(ui: &mut egui::Ui, mapping: &mut Mapping, selected: &mu
                 }
             }
             Edit::SlicesTo(ids, to) => mapping.move_to_group(&ids, to),
+            Edit::Blend(ids, b) => mapping.surfaces.iter_mut().filter(|s| ids.contains(&s.id)).for_each(|s| s.blend = b),
             Edit::NextTo(ids, target) => mapping.move_next_to(&ids, target),
             Edit::GroupTo(g, to) => {
                 mapping.move_group(g, to);
@@ -268,7 +271,7 @@ fn level(ui: &mut egui::Ui, mapping: &mut Mapping, parent: Option<u64>, depth: u
             }
         });
         row_clicks(ui, &r, id, &name, &picked, selected, edits);
-        row_menu(&r, id, &name, s.group, &picked, &groups_now, Some(&mut s.blend), acts, edits);
+        row_menu(&r, id, &name, s.group, &picked, &groups_now, Some(s.blend), acts, edits);
         if solo != was_solo {
             if solo {
                 mapping.solo.push(id);
@@ -369,17 +372,17 @@ fn row_clicks(ui: &egui::Ui, r: &egui::Response, id: u64, name: &str, picked: &[
 
 /// The right-click menu of a slice or mask row (on the whole selection when the row is part of it).
 #[allow(clippy::too_many_arguments)]
-fn row_menu(r: &egui::Response, id: u64, name: &str, group: Option<u64>, picked: &[u64], groups: &[(u64, String, usize)], mut blend: Option<&mut phosphor_engine::mapping::SliceBlend>, acts: &mut Vec<SliceAct>, edits: &mut Vec<Edit>) {
+fn row_menu(r: &egui::Response, id: u64, name: &str, group: Option<u64>, picked: &[u64], groups: &[(u64, String, usize)], blend: Option<phosphor_engine::mapping::SliceBlend>, acts: &mut Vec<SliceAct>, edits: &mut Vec<Edit>) {
     let these: Vec<u64> = if picked.contains(&id) { picked.to_vec() } else { vec![id] };
     let slice = blend.is_some();
     r.right_menu(|ui| {
         crate::ui::rename_item(ui, ("slice_name", id), name);
         // How a slice lands on the ones under it.
-        if let Some(blend) = blend.as_deref_mut() {
+        if let Some(blend) = blend {
             ui.menu_button(label(icon::CIRCLES_THREE, &format!("Blend: {}", blend.name())), |ui| {
                 for b in phosphor_engine::mapping::SliceBlend::ALL {
-                    if crate::ui::pick_item(ui, *blend == b, b.name()).clicked() {
-                        *blend = b;
+                    if crate::ui::pick_item(ui, blend == b, b.name()).clicked() {
+                        edits.push(Edit::Blend(these.clone(), b));
                         ui.close();
                     }
                 }
@@ -399,7 +402,7 @@ fn row_menu(r: &egui::Response, id: u64, name: &str, group: Option<u64>, picked:
             ui.close();
         }
         if crate::ui::command(ui, label(icon::COPY, "Duplicate")).clicked() {
-            acts.push(SliceAct::Duplicate(id));
+            acts.push(SliceAct::Duplicate(these.clone()));
             ui.close();
         }
         if crate::ui::danger_button(ui, label(icon::TRASH, "Delete")).clicked() {

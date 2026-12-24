@@ -48,7 +48,7 @@ impl Identify {
 pub fn frame(dmx: &DmxSettings, id: u64, mode: Mode, secs: f64) -> BTreeMap<u16, [u8; 512]> {
     let mut out = BTreeMap::new();
     // Dark first, then the lit one on top (two fixtures may share channels, like overlapping universes).
-    let mut lights: Vec<&Fixture> = dmx.fixtures.iter().filter(|f| f.enabled && f.shape != FixtureShape::MovingHead).collect();
+    let mut lights: Vec<&Fixture> = dmx.fixtures.iter().filter(|f| (f.enabled || f.id == id) && f.shape != FixtureShape::MovingHead).collect();
     lights.sort_by_key(|f| f.id == id);
     for f in lights {
         let n = f.pixel_count();
@@ -103,5 +103,12 @@ mod tests {
         assert_eq!(id.showing(), Some((1, Mode::Flash)), "the other button switches over");
         id.toggle(1, Mode::Flash);
         assert!(id.showing().is_none(), "pressed again: off");
+    }
+
+    #[test]
+    fn a_light_thats_off_can_be_found_too() {
+        let mut dmx = rig();
+        dmx.fixtures[1].enabled = false;
+        assert!(frame(&dmx, 2, Mode::Flash, 0.0)[&1][30..60].iter().all(|v| *v == 255));
     }
 }

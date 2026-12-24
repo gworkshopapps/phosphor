@@ -44,12 +44,21 @@ fn press_again(key: egui::Key, name: &str, fullscreen: bool, editing: bool) -> S
     format!("Output \"{name}\": press {} again {what}", if key == egui::Key::Escape { "Esc" } else { key.name() })
 }
 
+/// The display an output fills now (`filling`) to remember as its screen: none while it still fills the one its
+/// "Forget this screen" was pressed on.
+fn screen_to_remember(filling: Option<u32>, forgot: &mut Option<u32>) -> Option<u32> {
+    if *forgot != filling {
+        *forgot = None;
+    }
+    filling.filter(|_| forgot.is_none())
+}
+
 impl PhosphorApp {
     /// An output filling a display (F, double-click, the right-click menu) is remembered in the project as that
     /// output's screen, so it goes back there when its window reopens or the project is opened again.
     pub(crate) fn remember_output_screens(&mut self) {
         let displays = &self.state.displays;
-        let filled: Vec<(u64, u32)> = self.state.output.lock().unwrap().iter().filter(|(_, o)| o.fullscreen && o.place.is_none()).filter_map(|(id, o)| o.display.map(|d| (*id, d))).collect();
+        let filled: Vec<(u64, u32)> = self.state.output.lock().unwrap().iter_mut().filter_map(|(id, o)| screen_to_remember(o.display.filter(|_| o.fullscreen && o.place.is_none()), &mut o.forgot).map(|d| (*id, d))).collect();
         for (id, did) in filled {
             let Some(d) = displays.iter().find(|d| d.id == did) else { continue };
             let key = crate::screens::screen_key(displays, d);
@@ -488,8 +497,8 @@ impl PhosphorApp {
                     ui.painter().text(c + egui::vec2(0.0, rect.height() * 0.28), egui::Align2::CENTER_CENTER, &out.name, egui::FontId::proportional(28.0), Color32::WHITE);
                 }
                 if out.edit_mapping {
-                    let OutputShared { mapping, selected_surface, mapping_changed, .. } = &mut *out;
-                    if panels::mapping_handles(ui, frame, mapping, selected_surface, true) {
+                    let OutputShared { mapping, selected_surface, mapping_changed, flip, .. } = &mut *out;
+                    if panels::mapping_handles(ui, panels::flipped(frame, *flip), mapping, selected_surface, true) {
                         *mapping_changed = true;
                     }
                     // Undo / Redo right here: on a projector there's no menu bar to reach for after a bad drag.
@@ -572,5 +581,19 @@ mod tests {
         assert!(!pressed_twice(&mut armed, Key::E, 11.2), "another key starts over");
         assert!(!pressed_twice(&mut armed, Key::E, 13.0), "too slow: starts over");
         assert!(pressed_twice(&mut armed, Key::E, 13.5));
+    }
+
+    /// "Forget this screen" holds while the window still fills it, and the next screen filled is remembered again.
+    #[test]
+    fn a_forgotten_screen_stays_forgotten() {
+        use super::screen_to_remember;
+        let mut forgot = None;
+        assert_eq!(screen_to_remember(Some(3), &mut forgot), Some(3));
+        forgot = Some(3);
+        assert_eq!(screen_to_remember(Some(3), &mut forgot), None);
+        assert_eq!(screen_to_remember(Some(4), &mut forgot), Some(4), "moved to another one");
+        forgot = Some(3);
+        assert_eq!(screen_to_remember(None, &mut forgot), None);
+        assert_eq!(screen_to_remember(Some(3), &mut forgot), Some(3), "left it and came back");
     }
 }

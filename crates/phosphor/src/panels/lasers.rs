@@ -108,7 +108,7 @@ fn projectors(ui: &mut egui::Ui, st: &mut State) {
                     }
                     crate::ui::pick_value(ui, &mut p.device, String::new(), "(none)");
                 });
-                let look_name = looks.iter().find(|(id, _)| *id == p.look).or(looks.first()).map_or("(no look yet)".to_string(), |l| l.1.clone());
+                let look_name = look_name(&looks, p.look);
                 crate::ui::dropdown(ui, ("laser_look", p.id), 140.0).selected_text(look_name).show_ui(ui, |ui| {
                     for (id, name) in &looks {
                         crate::ui::pick_value(ui, &mut p.look, *id, name);
@@ -560,4 +560,28 @@ fn shape_list(ui: &mut egui::Ui, st: &mut State, picked: &mut Picked) {
     }
     #[cfg(target_arch = "wasm32")]
     let _ = (choose_file, choose_image);
+}
+
+/// The name of the look a projector shows (0 = the first one). A deleted look leaves its lasers dark, and this says so:
+/// nothing nobody picked ever starts coming out of a laser.
+pub(super) fn look_name(looks: &[(u64, String)], id: u64) -> String {
+    match looks.iter().find(|l| l.0 == id) {
+        Some(l) => l.1.clone(),
+        None if id != 0 => "(removed look)".into(),
+        None => looks.first().map_or_else(|| "(no look yet)".into(), |l| l.1.clone()),
+    }
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+
+    #[test]
+    fn a_deleted_look_is_named_as_gone() {
+        let looks = [(4, "Star".to_string()), (5, "Wave".to_string())];
+        assert_eq!(look_name(&looks, 5), "Wave");
+        assert_eq!(look_name(&looks, 0), "Star", "0 = the first one");
+        assert_eq!(look_name(&looks, 9), "(removed look)");
+        assert_eq!(look_name(&[], 0), "(no look yet)");
+    }
 }

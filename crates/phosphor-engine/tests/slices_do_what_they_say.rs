@@ -171,3 +171,32 @@ fn a_venue_keeps_an_output_that_shows_another_one() {
     assert_ne!(b.outputs[0].id, first);
     assert_eq!(b.outputs[1].mapping.surfaces[0].layer, Some(b.outputs[0].id));
 }
+
+/// The Soft edges button gives each side its own edge and leaves the plain one at 0: the blend curve still shapes them.
+#[test]
+fn the_blend_curve_is_there_for_soft_sides() {
+    use phosphor_engine::mapping::SliceShape;
+    let mut s = slice(1);
+    assert!(!s.has_soft_edge());
+    s.edges = Some([0.0, 0.2, 0.0, 0.0]);
+    assert!(s.has_soft_edge());
+    s.shape = SliceShape::Ellipse;
+    assert!(!s.sides_apply() && !s.has_soft_edge(), "an ellipse has no sides");
+    s.feather = 0.1;
+    assert!(s.has_soft_edge());
+}
+
+#[test]
+fn filling_the_output_works_on_a_mesh_and_not_on_a_locked_slice() {
+    let mut s = slice(1);
+    s.mesh = Some(Mesh::from_corners(&s.corners, 3, 3));
+    s.transform.x = 0.2;
+    assert!(s.fill_output());
+    s.sync_corners();
+    assert_eq!(s.corners, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+    assert!(s.transform.is_identity());
+    let mut l = slice(2);
+    l.locked = true;
+    assert!(!l.fill_output());
+    assert_eq!(l.corners, slice(2).corners);
+}

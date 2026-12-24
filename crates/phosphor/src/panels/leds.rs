@@ -344,10 +344,10 @@ fn custom_channel_name(f: &Fixture, role: phosphor_engine::Role) -> String {
     }
 }
 
-/// The first universe / channel after the last fixture, so new fixtures don't overlap (the first fixture starts on
+/// The first universe / channel after the highest one in use, so new fixtures don't overlap (the first fixture starts on
 /// the protocol's first universe: 1 for sACN, 0 otherwise).
 pub(crate) fn next_free(dmx: &phosphor_engine::DmxSettings) -> (u16, u16) {
-    dmx.fixtures.last().map_or((dmx.protocol.first_universe(), 1), |f| f.next_free())
+    dmx.fixtures.iter().map(|f| f.next_free()).max().unwrap_or((dmx.protocol.first_universe(), 1))
 }
 
 /// What's being sent: one universe's 512 channels as a grid (brighter = higher), value on hover. Only copied while
@@ -422,6 +422,7 @@ fn dmx_recorder(ui: &mut egui::Ui, st: &mut State) {
             }
         } else if crate::ui::command_if(ui, has_take && !r.is_recording(), label(icon::PLAY, "Play")).on_hover_text("Send the take to the lights instead of the picture").clicked() {
             r.play(now);
+            st.comp.dmx.enabled = true;
         }
         crate::ui::toggle(ui, &mut r.looping, "Loop");
         if let Some(t) = &r.take {
@@ -449,5 +450,18 @@ mod first_universe_tests {
         assert_eq!(super::next_free(&dmx), (0, 1));
         dmx.fixtures.push(Fixture { universe: 4, channel: 1, ..Default::default() });
         assert_eq!(super::next_free(&dmx).0, 4, "after a fixture: where it ends, whatever the protocol");
+    }
+}
+
+#[cfg(test)]
+mod next_free_tests {
+    use super::*;
+    use phosphor_engine::{DmxSettings, Fixture};
+
+    #[test]
+    fn a_new_fixture_goes_after_the_highest_one() {
+        let at = |universe: u16| Fixture { cols: 10, universe, channel: 1, ..Default::default() };
+        let dmx = DmxSettings { fixtures: vec![at(5), at(0)], ..Default::default() };
+        assert_eq!(next_free(&dmx), at(5).next_free());
     }
 }

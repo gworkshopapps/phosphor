@@ -19,20 +19,22 @@ pub(crate) fn shape_section(ui: &mut egui::Ui, mapping: &mut Mapping, id: u64, s
     let Some(b) = mapping.shape_box(id, aspect) else { return None };
     let mut v = [b[0] * w, b[1] * h, b[2] * w, b[3] * h];
     let mut changed = false;
-    crate::ui::toolbar(ui, |ui| {
+    // (Locked: its points stay where they are.)
+    let locked = mapping.surfaces.iter().any(|s| s.id == id && s.locked) || mapping.masks.iter().any(|m| m.id == id && m.locked);
+    ui.add_enabled_ui(!locked, |ui| crate::ui::toolbar(ui, |ui| {
         for (k, name) in ["X", "Y", "W", "H"].into_iter().enumerate() {
             let r = ui.add(egui::DragValue::new(&mut v[k]).speed(0.5).fixed_decimals(0).prefix(format!("{name} ")).suffix(" px"));
             changed |= r.changed();
         }
-    });
+    }));
     if changed {
         mapping.set_shape_box(id, [v[0] / w, v[1] / h, v[2].max(1.0) / w, v[3].max(1.0) / h], aspect);
     }
     crate::ui::toolbar(ui, |ui| {
-        if crate::ui::small_command(ui, label(icon::ARROWS_LEFT_RIGHT, "Mirror")).on_hover_text("Flip the shape left to right (a slice's picture stays the right way round)").clicked() {
+        if ui.add_enabled_ui(!locked, |ui| crate::ui::small_command(ui, label(icon::ARROWS_LEFT_RIGHT, "Mirror"))).inner.on_hover_text("Flip the shape left to right (a slice's picture stays the right way round)").clicked() {
             mapping.mirror_shape(id, true, aspect);
         }
-        if crate::ui::small_command(ui, label(icon::ARROWS_DOWN_UP, "Mirror")).on_hover_text("Flip the shape top to bottom").clicked() {
+        if ui.add_enabled_ui(!locked, |ui| crate::ui::small_command(ui, label(icon::ARROWS_DOWN_UP, "Mirror"))).inner.on_hover_text("Flip the shape top to bottom").clicked() {
             mapping.mirror_shape(id, false, aspect);
         }
         if is_mask {

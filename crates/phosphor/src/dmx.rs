@@ -61,11 +61,15 @@ impl DmxOut {
     pub fn has_points(&self) -> bool {
         self.points_for.is_some()
     }
-    /// True when a frame should be sampled for the lights now.
-    pub fn frame_due(&mut self, now: f64, s: &DmxSettings) -> bool {
-        if !s.enabled || s.fixtures.iter().all(|f| !f.enabled) {
+    /// True when a frame should go to the lights now. `ready` = something other than the picture goes out (a recorded
+    /// take, a scan, one light being found): that needs no fixture that's on.
+    pub fn frame_due(&mut self, now: f64, s: &DmxSettings, ready: bool) -> bool {
+        if !s.enabled || (!ready && s.fixtures.iter().all(|f| !f.enabled)) {
             self.socket = None;
             self.usb = None;
+            // Nothing goes out: the panel's count and the monitor say so.
+            self.universes = 0;
+            self.sent.clear();
             return false;
         }
         self.pacer.due(now, s.fps.clamp(1.0, 120.0) as u32)
@@ -386,6 +390,18 @@ mod tests {
 
 #[cfg(test)]
 mod monitor_tests {
+    #[test]
+    fn a_take_plays_without_any_fixture() {
+        let mut out = super::DmxOut::default();
+        let s = phosphor_engine::DmxSettings { enabled: true, fixtures: Vec::new(), ..Default::default() };
+        out.universes = 3;
+        out.sent.insert(1, [9; 512]);
+        assert!(!out.frame_due(1.0, &s, false), "nothing to light");
+        assert!(out.universes == 0 && out.sent.is_empty(), "and the panel says nothing goes out");
+        assert!(out.frame_due(2.0, &s, true), "a recorded take needs no fixture");
+        assert!(!out.frame_due(3.0, &phosphor_engine::DmxSettings { enabled: false, ..s }, true), "Send off: nothing");
+    }
+
     #[test]
     fn the_monitor_sees_what_was_sent_only_while_open() {
         let s = phosphor_engine::DmxSettings { enabled: true, target: "127.0.0.1".into(), ..Default::default() };

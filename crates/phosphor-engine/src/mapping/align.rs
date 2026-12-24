@@ -70,6 +70,16 @@ impl Mapping {
         }
     }
 
+    /// Moves slices and masks `ids` together. Locked ones stay; a mask riding on a slice goes where its slice goes.
+    pub fn move_shapes(&mut self, ids: &[u64], dx: f32, dy: f32) {
+        for id in ids {
+            let free = self.surfaces.iter().any(|s| s.id == *id && !s.locked) || self.masks.iter().any(|m| m.id == *id && !m.locked && m.attached.is_none());
+            if free {
+                self.align_move(*id, dx, dy);
+            }
+        }
+    }
+
     /// Lines up slices and masks `ids` (see `Align`; `aspect` = the output's width per height). Returns how many moved.
     pub fn align(&mut self, ids: &[u64], how: Align, aspect: f32) -> usize {
         let items: Vec<(u64, Bx)> = ids.iter().filter_map(|id| self.align_box(*id, aspect).map(|b| (*id, b))).collect();

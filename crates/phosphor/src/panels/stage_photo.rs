@@ -49,11 +49,12 @@ pub(crate) fn tree_row(ui: &mut egui::Ui, o: &mut phosphor_engine::OutputConfig,
         *selected_surface = None;
     }
     let r = r.on_hover_text("A photo of the real stage, behind the slices: click to move and size it on the canvas. Never on the output.");
-    let rect = &mut o.stage_photo_rect;
+    let (rect, placed) = (&mut o.stage_photo_rect, &mut o.stage_photo_placed);
     let (id, path_empty) = (o.id, &mut o.stage_photo);
     r.context_menu(|ui| {
         if crate::ui::command(ui, label(icon::ARROWS_OUT, "Fill the output")).clicked() {
             *rect = [0.0, 0.0, 1.0, 1.0];
+            *placed = true;
             ui.close();
         }
         if crate::ui::command(ui, label(icon::FOLDER_OPEN, "Another photo…")).clicked() {
@@ -94,9 +95,13 @@ pub(crate) fn handles(ui: &mut egui::Ui, key: egui::Id, frame: egui::Rect, o: &m
     }
     let photo_aspect = tex.and_then(|t| ui.ctx().tex_manager().read().meta(t).map(|m| m.size[0] as f32 / m.size[1].max(1) as f32));
     if let Some(a) = photo_aspect
-        && o.stage_photo_rect == [0.0, 0.0, 1.0, 1.0]
+        && !o.stage_photo_placed
     {
-        o.stage_photo_rect = fitted(a, frame.width() / frame.height().max(1.0));
+        o.stage_photo_placed = true;
+        // (Moved in a version that didn't note it: left where it is.)
+        if o.stage_photo_rect == [0.0, 0.0, 1.0, 1.0] {
+            o.stage_photo_rect = fitted(a, frame.width() / frame.height().max(1.0));
+        }
     }
     let r = &mut o.stage_photo_rect;
     let shown = on_screen(frame, *r);

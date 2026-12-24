@@ -902,7 +902,7 @@ impl Engine {
                     let aspect = ow as f32 / oh.max(1) as f32;
                     let mut key = m.key();
                     key.push([aspect, 0.0]);
-                    let hash = hash_points(&key, &[m.path.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)), ow, oh]);
+                    let hash = hash_points(&key, &[m.path.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)), ow, oh, mapping::obj_loads()]);
                     let Some(draw) = self.meshes.get(&device, &self.gpu.queue, (o.id, s.id), hash, || m.triangles(aspect)) else { continue };
                     let mut u = Uniforms::with_params(&[]);
                     u.resolution = [ow as f32, oh as f32];
@@ -918,13 +918,13 @@ impl Engine {
                     // Its light (faces shaded, multiplied over the picture) and glowing edges (added on top).
                     let plain = Uniforms { resolution: [ow as f32, oh as f32], ..Uniforms::with_params(&[]) };
                     if m.shade > 0.001 || m.shadows > 0.001 {
-                        let hash = hash_points(key.iter().chain([&[m.shade, m.shadows], &m.light]), &[ow, oh, 1]);
+                        let hash = hash_points(key.iter().chain([&[m.shade, m.shadows], &m.light]), &[ow, oh, 1, mapping::obj_loads()]);
                         if let Some(shade) = self.meshes.get(&device, &self.gpu.queue, (o.id, s.id | 1 << 62), hash, || m.shade_triangles(aspect)) {
                             passes.push(Pass { entry: "fs_mesh_shade_mul", target: tv.clone(), tex0: src.clone(), tex1: None, tex2: None, uniforms: plain, mesh: Some(shade), bufs: Vec::new() });
                         }
                     }
                     if m.edges > 0.0 && m.edge_glow > 0.0 {
-                        let hash = hash_points(key.iter().chain([&[m.edges, 0.0]]), &[ow, oh, 2]);
+                        let hash = hash_points(key.iter().chain([&[m.edges, 0.0]]), &[ow, oh, 2, mapping::obj_loads()]);
                         if let Some(edges) = self.meshes.get(&device, &self.gpu.queue, (o.id, s.id | 1 << 61), hash, || m.edge_triangles(aspect, m.edges, (ow, oh))) {
                             let glow = Uniforms { opacity: m.edge_glow * s.opacity * fade, ..plain };
                             passes.push(Pass { entry: "fs_mesh_glow_add", target: tv.clone(), tex0: src.clone(), tex1: None, tex2: None, uniforms: glow, mesh: Some(edges), bufs: Vec::new() });

@@ -64,7 +64,8 @@ enum TreeAction {
     ShapedSlice(u64, MaskShape),
     /// A line slice drawn by hand on output `.0`.
     DrawnLine(u64, Vec<[f32; 2]>),
-    Duplicate(u64),
+    /// Copies of these slices and masks.
+    Duplicate(Vec<u64>),
     /// A new mask on slice `.1` of output `.0`.
     MaskOn(u64, u64),
     Delete(u64, u64),
@@ -206,7 +207,7 @@ fn tree(ui: &mut egui::Ui, st: &mut State) {
                 use super::slice_tree::SliceAct;
                 match a {
                     SliceAct::Group(ids) => action = Some(TreeAction::Group(o.id, ids)),
-                    SliceAct::Duplicate(id) => action = Some(TreeAction::Duplicate(id)),
+                    SliceAct::Duplicate(ids) => action = Some(TreeAction::Duplicate(ids)),
                     SliceAct::MaskOn(id) => action = Some(TreeAction::MaskOn(o.id, id)),
                     SliceAct::Delete(ids) => action = Some(TreeAction::DeleteMany(o.id, ids)),
                     SliceAct::AddLayout => action = Some(TreeAction::AddLayout(o.id)),
@@ -242,7 +243,7 @@ fn apply_action(ctx: &egui::Context, st: &mut State, action: Option<TreeAction>)
             .or_else(|| before.and_then(|id| o.mapping.surfaces.iter().find(|s| s.id == id).map(|s| s.group).or_else(|| o.mapping.masks.iter().find(|m| m.id == id).map(|m| m.group))).flatten())
             .or_else(|| o.mapping.current_layout())
     });
-    apply(st, action, canvas);
+    apply(ctx, st, action, canvas);
     if let (Some(oid), Some(id)) = (added, st.selected_surface)
         && let Some(o) = st.comp.output_mut(oid)
     {
@@ -268,7 +269,7 @@ fn import_mask_item(ui: &mut egui::Ui) -> bool {
     picked
 }
 
-fn apply(st: &mut State, action: Option<TreeAction>, canvas: (u32, u32)) {
+fn apply(ctx: &egui::Context, st: &mut State, action: Option<TreeAction>, canvas: (u32, u32)) {
     match action {
         Some(TreeAction::ImportMask(oid)) => {
             st.mapping_output = oid;
@@ -353,13 +354,15 @@ fn apply(st: &mut State, action: Option<TreeAction>, canvas: (u32, u32)) {
                 st.selected_surface = Some(id);
             }
         }
-        Some(TreeAction::Duplicate(sid)) => {
-            // (A slice or a mask: the tree and the canvas menu offer it for both.)
-            if let Some(id) = st.comp.duplicate_slice(sid).or_else(|| st.comp.duplicate_mask(sid)) {
-                st.selected_surface = Some(id);
+        Some(TreeAction::Duplicate(ids)) => {
+            // (Slices or masks: the tree and the canvas menu offer it for both.)
+            let copies: Vec<u64> = ids.into_iter().filter_map(|sid| st.comp.duplicate_slice(sid).or_else(|| st.comp.duplicate_mask(sid))).collect();
+            if let Some(last) = copies.last() {
+                st.selected_surface = Some(*last);
+                super::mapping_points::select_slices(ctx, &mut st.selected_surface, copies.clone());
             }
         }
-        Some(TreeAction::Delete(oid, id)) => apply(st, Some(TreeAction::DeleteMany(oid, vec![id])), canvas),
+        Some(TreeAction::Delete(oid, id)) => apply(ctx, st, Some(TreeAction::DeleteMany(oid, vec![id])), canvas),
         Some(TreeAction::DeleteMany(oid, ids)) => {
             if let Some(o) = st.comp.output_mut(oid) {
                 o.mapping.remove_slices(|s| ids.contains(&s.id));
@@ -413,6 +416,8 @@ fn canvases(ui: &mut egui::Ui, st: &mut State) {
     let key = egui::Id::new(("studio_view", oid));
     let mut vs = ViewState::of(ui.ctx(), key);
     let tex = st.output_tex(oid);
+    // The picked slice may show another output's picture (the Input view draws it).
+    let slice_output = st.comp.outputs.iter().find(|o| o.id == oid).and_then(|o| o.mapping.surfaces.iter().find(|s| Some(s.id) == st.selected_surface)).and_then(|s| s.layer).and_then(|id| st.output_tex(id));
     let program = st.texture;
     let canvas = (st.comp.width, st.comp.height);
     let mut edit_on_output = st.output.lock().unwrap().get(&oid).is_some_and(|o| o.edit_mapping);
@@ -721,7 +726,7 @@ fn canvases(ui: &mut egui::Ui, st: &mut State) {
         }
     }
     if let Some(area) = in_area {
-        input_view(ui, area, o, *selected_surface, program, layer_textures, canvas);
+        input_view(ui, area, o, *selected_surface, slice_output.or(program), layer_textures, canvas);
     }
     ui.ctx().data_mut(|d| d.insert_temp(key, vs));
     apply_action(ui.ctx(), st, action);
@@ -842,7 +847,7 @@ fn canvas_menu(ui: &mut egui::Ui, o: &mut phosphor_engine::OutputConfig, selecte
         }
         let flat = s.model.is_none() && s.line.is_none();
         ui.add_enabled_ui(flat, |ui| {
-            ui.menu_button(label(icon::GRID_NINE, "Mesh warp"), |ui| {
+            ui.add_enabled_ui(!s.locked, |ui| ui.menu_button(label(icon::GRID_NINE, "Mesh warp"), |ui| {
                 if crate::ui::pick_item(ui, s.mesh.is_none(), "Off: four corners").clicked() {
                     s.set_mesh(false, 3, 3);
                     ui.close();
@@ -862,7 +867,7 @@ fn canvas_menu(ui: &mut egui::Ui, o: &mut phosphor_engine::OutputConfig, selecte
                         ui.close();
                     }
                 }
-            });
+            }));
             ui.menu_button(label(icon::SHAPES, "Shape"), |ui| {
                 for shape in SliceShape::ALL {
                     if crate::ui::pick_item(ui, s.shape == shape, shape.name()).clicked() {
@@ -871,14 +876,13 @@ fn canvas_menu(ui: &mut egui::Ui, o: &mut phosphor_engine::OutputConfig, selecte
                     }
                 }
             });
-            if crate::ui::command(ui, label(icon::CORNERS_OUT, "Fill the output")).on_hover_text("Corners back to the edges of the output").clicked() {
-                s.mesh = None;
-                s.corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+            if crate::ui::command_if(ui, !s.locked, label(icon::CORNERS_OUT, "Fill the output")).on_hover_text("Corners back to the edges of the output").clicked() {
+                s.fill_output();
                 ui.close();
             }
         });
         let mut bend = s.bend.is_some();
-        if flat && crate::ui::toggle(ui, &mut bend, "Curved edges").on_hover_text("Two handles on each edge bend it; the picture follows").changed() {
+        if flat && !s.locked && crate::ui::toggle(ui, &mut bend, "Curved edges").on_hover_text("Two handles on each edge bend it; the picture follows").changed() {
             s.set_bend(bend);
             ui.close();
         }
@@ -923,7 +927,7 @@ fn canvas_menu(ui: &mut egui::Ui, o: &mut phosphor_engine::OutputConfig, selecte
             ui.close();
         }
         if crate::ui::command(ui, label(icon::COPY, "Duplicate")).clicked() {
-            *action = Some(TreeAction::Duplicate(id));
+            *action = Some(TreeAction::Duplicate(vec![id]));
             ui.close();
         }
         if crate::ui::danger_button(ui, label(icon::TRASH, "Delete")).clicked() {
@@ -937,7 +941,7 @@ fn canvas_menu(ui: &mut egui::Ui, o: &mut phosphor_engine::OutputConfig, selecte
     if let Some((id, name)) = mask_here {
         ui.menu_button(label(icon::SELECTION, &format!("Mask: {}", crate::ui::short_name(&name, 24))), |ui| {
             if crate::ui::command(ui, label(icon::COPY, "Duplicate")).on_hover_text("A copy beside it, selected: drag it, or size it by the box around it").clicked() {
-                *action = Some(TreeAction::Duplicate(id));
+                *action = Some(TreeAction::Duplicate(vec![id]));
                 ui.close();
             }
             if crate::ui::danger_button(ui, label(icon::TRASH, "Delete")).clicked() {
@@ -1125,12 +1129,8 @@ pub(crate) fn properties(ui: &mut egui::Ui, st: &mut State) {
             crate::ui::section(ui, "studio_sec_shape", format!("{} Shape", icon::BOUNDING_BOX), true, |ui| {
                 let Some(s) = o.mapping.surfaces.iter_mut().find(|s| s.id == sid) else { return };
                 crate::ui::toolbar(ui, |ui| {
-                    if crate::ui::small_command(ui, label(icon::CORNERS_OUT, "Fill the output")).on_hover_text("Its corners to the output's corners").clicked() {
-                        s.corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-                        if s.mesh.is_some() {
-                            let (c, r) = s.mesh.as_ref().map_or((3, 3), |m| (m.cols, m.rows));
-                            s.mesh = Some(phosphor_engine::mapping::Mesh::from_corners(&s.corners, c, r));
-                        }
+                    if s.line.is_none() && s.model.is_none() && ui.add_enabled_ui(!s.locked, |ui| crate::ui::small_command(ui, label(icon::CORNERS_OUT, "Fill the output"))).inner.on_hover_text("Its corners to the output's corners").clicked() {
+                        s.fill_output();
                     }
                     if s.line.is_none() && s.model.is_none() && crate::ui::small_command(ui, label(icon::FRAME_CORNERS, "Picture's shape")).on_hover_text("A straight rectangle with the picture's own proportions (no stretching), as tall as the slice is now").clicked() {
                         s.match_picture_shape(canvas, size);

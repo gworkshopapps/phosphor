@@ -26,6 +26,29 @@ pub(crate) fn point_handle(ui: &mut egui::Ui, id: egui::Id, at: egui::Pos2, fram
     r
 }
 
+/// The rect to draw an output's handles over when its picture is mirrored: turned inside out on that axis, so its
+/// right edge is on the left and every point and drag lands mirrored too.
+pub(crate) fn flipped(frame: egui::Rect, [x, y]: [bool; 2]) -> egui::Rect {
+    let (mut a, mut b) = (frame.min, frame.max);
+    if x {
+        std::mem::swap(&mut a.x, &mut b.x);
+    }
+    if y {
+        std::mem::swap(&mut a.y, &mut b.y);
+    }
+    egui::Rect { min: a, max: b }
+}
+
+/// Width per height of the output drawn over `frame` (which may be `flipped`).
+fn frame_aspect(frame: egui::Rect) -> f32 {
+    frame.width().abs() / frame.height().abs().max(1.0)
+}
+
+/// -1 on an axis that's mirrored (`flipped`), else 1.
+fn frame_sign(frame: egui::Rect) -> egui::Vec2 {
+    egui::vec2(if frame.width() < 0.0 { -1.0 } else { 1.0 }, if frame.height() < 0.0 { -1.0 } else { 1.0 })
+}
+
 /// A bezier handle's end: a small hollow dot (points are filled), dragged like a point.
 fn bezier_handle(ui: &mut egui::Ui, id: egui::Id, at: egui::Pos2, frame: egui::Rect, color: Color32, delta: &mut [f32; 2]) -> egui::Response {
     let r = ui.interact(egui::Rect::from_center_size(at, egui::vec2(14.0, 14.0)), id, Sense::drag());
@@ -50,7 +73,9 @@ fn transform_box(ui: &mut egui::Ui, id: egui::Id, frame: egui::Rect, s: &mut imp
     let to_screen = |p: [f32; 2]| egui::pos2(frame.left() + p[0] * frame.width(), frame.top() + p[1] * frame.height());
     let rect = egui::Rect::from_min_max(to_screen(lo), to_screen(hi));
     let faint = color.gamma_multiply(0.45);
-    ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, faint), egui::StrokeKind::Middle);
+    ui.painter().rect_stroke(egui::Rect::from_two_pos(rect.min, rect.max), 0.0, Stroke::new(1.0, faint), egui::StrokeKind::Middle);
+    // (On a mirrored output left is on the right.)
+    let sign = frame_sign(frame);
     let alt = ui.input(|i| i.modifiers.alt);
     let centre = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
     const OUT: f32 = 14.0;
@@ -61,7 +86,7 @@ fn transform_box(ui: &mut egui::Ui, id: egui::Id, frame: egui::Rect, s: &mut imp
     // Never smaller than a sliver (and never turned inside out).
     let factor = |from: f32, to: f32| if from.abs() < 1e-5 { 1.0 } else { (to / from).max(0.01 / from.abs()) };
     // Sides: (screen point, which side: 0 left, 1 right, 2 top, 3 bottom).
-    let (dx, dy) = (egui::vec2(OUT, 0.0), egui::vec2(0.0, OUT));
+    let (dx, dy) = (egui::vec2(OUT * sign.x, 0.0), egui::vec2(0.0, OUT * sign.y));
     let sides = [
         (place(rect.left_center() - dx, rect.left_center() + dx), 0),
         (place(rect.right_center() + dx, rect.right_center() - dx), 1),
@@ -86,7 +111,7 @@ fn transform_box(ui: &mut egui::Ui, id: egui::Id, frame: egui::Rect, s: &mut imp
     let corners = [(rect.left_top(), [-1.0f32, -1.0f32]), (rect.right_top(), [1.0, -1.0]), (rect.right_bottom(), [1.0, 1.0]), (rect.left_bottom(), [-1.0, 1.0])];
     for (k, (at, dir)) in corners.into_iter().enumerate() {
         // (Inside, further in: clear of the slice's own corner handle.)
-        let at = place(at + egui::vec2(dir[0], dir[1]) * (OUT * 0.75), at - egui::vec2(dir[0], dir[1]) * (OUT * 1.5));
+        let at = place(at + egui::vec2(dir[0], dir[1]) * sign * (OUT * 0.75), at - egui::vec2(dir[0], dir[1]) * sign * (OUT * 1.5));
         let mut d = [0.0, 0.0];
         let r = point_handle(ui, id.with(("box_corner", k)), at, frame, faint, true, &mut d);
         if d != [0.0, 0.0] {
@@ -102,8 +127,8 @@ fn transform_box(ui: &mut egui::Ui, id: egui::Id, frame: egui::Rect, s: &mut imp
         r.on_hover_text("Drag to scale evenly (the opposite corner stays) · Alt: from the center");
     }
     // Turn: a round handle above the top, joined to it.
-    let above = rect.center_top() - egui::vec2(0.0, OUT + 22.0);
-    let knob = place(above, rect.center_top() + egui::vec2(0.0, OUT + 22.0));
+    let above = rect.center_top() - egui::vec2(0.0, (OUT + 22.0) * sign.y);
+    let knob = place(above, rect.center_top() + egui::vec2(0.0, (OUT + 22.0) * sign.y));
     let stem = if knob == above { rect.center_top() - dy } else { rect.center_top() + dy };
     ui.painter().line_segment([stem, knob], Stroke::new(1.0, faint));
     let r = ui.interact(egui::Rect::from_center_size(knob, egui::vec2(18.0, 18.0)), id.with("box_turn"), Sense::drag());
@@ -115,9 +140,9 @@ fn transform_box(ui: &mut egui::Ui, id: egui::Id, frame: egui::Rect, s: &mut imp
         let c = to_screen(centre);
         let before = now - r.drag_delta() - c;
         let after = now - c;
-        let turn = after.y.atan2(after.x) - before.y.atan2(before.x);
+        let turn = (after.y.atan2(after.x) - before.y.atan2(before.x)) * sign.x * sign.y;
         if turn.abs() > 1e-5 {
-            s.rotate_about(centre, turn, frame.width() / frame.height().max(1.0));
+            s.rotate_about(centre, turn, frame_aspect(frame));
             changed = true;
         }
     }
@@ -131,7 +156,7 @@ fn now_outline<S: phosphor_engine::mapping::CanvasShape>(ui: &egui::Ui, frame: e
     if t.is_identity() {
         return;
     }
-    t.apply(&mut shape, &crate::ui::mod_inputs(ui), frame.width() / frame.height().max(1.0));
+    t.apply(&mut shape, &crate::ui::mod_inputs(ui), frame_aspect(frame));
     let to_screen = |p: [f32; 2]| egui::pos2(frame.left() + p[0] * frame.width(), frame.top() + p[1] * frame.height());
     let mut line: Vec<egui::Pos2> = outline(&shape).into_iter().map(to_screen).collect();
     if let Some(first) = line.first().copied() {
@@ -197,7 +222,7 @@ pub fn mapping_handles(ui: &mut egui::Ui, frame: egui::Rect, mapping: &mut Mappi
             // A 3D model: a light wireframe of what it covers on the output.
             None if s.model.is_some() => {
                 if let Some(m) = &s.model {
-                    let aspect = frame.width() / frame.height().max(1.0);
+                    let aspect = frame_aspect(frame);
                     let tris = m.wireframe(aspect);
                     let step = (tris.len() / 3 / 600).max(1);
                     for t in tris.chunks_exact(3).step_by(step) {
@@ -330,7 +355,7 @@ pub fn mapping_handles(ui: &mut egui::Ui, frame: egui::Rect, mapping: &mut Mappi
             && let Some(m) = &mut s.model
             && m.calibrating
         {
-            let aspect = frame.width() / frame.height().max(1.0);
+            let aspect = frame_aspect(frame);
             let mesh = phosphor_engine::mapping::obj_mesh(&m.path);
             let mut changed = false;
             if let Ok(mesh) = mesh.as_ref() {
@@ -386,7 +411,7 @@ pub fn mapping_handles(ui: &mut egui::Ui, frame: egui::Rect, mapping: &mut Mappi
     }
     slice_drop(ui, frame, mapping);
     if let Some(d) = group_move {
-        super::mapping_points::move_slices(mapping, &many, d);
+        mapping.move_shapes(&many, d[0], d[1]);
     }
     // Masks: drag points, + between points adds one, right-click a point to delete it, make it a sharp corner or give
     // it bezier handles.
@@ -394,7 +419,7 @@ pub fn mapping_handles(ui: &mut egui::Ui, frame: egui::Rect, mapping: &mut Mappi
     // Attached masks ride on their slice where it shows: moved by its Transform, as the output draws it (they were
     // drawn on the slice's untransformed frame, so the mask on the output sat off from its outline; owner,
     // 2026-12-05).
-    let aspect = frame.width() / frame.height().max(1.0);
+    let aspect = frame_aspect(frame);
     let shown_surfaces: Vec<phosphor_engine::mapping::Surface> = mapping
         .surfaces
         .iter()
@@ -406,10 +431,11 @@ pub fn mapping_handles(ui: &mut egui::Ui, frame: egui::Rect, mapping: &mut Mappi
         })
         .collect();
     let surfaces = &shown_surfaces;
+    let mut masks_move: Option<[f32; 2]> = None;
     for m in mapping.masks.iter_mut().filter(|m| !hidden.contains(&m.id)) {
         let id = ui.id().with(("mask", m.id));
         let color = if m.enabled { MASK_COLOR } else { crate::theme::faint() };
-        let is_selected = *selected == Some(m.id);
+        let is_selected = *selected == Some(m.id) || many.contains(&m.id);
         // Attached masks live in their slice's square: draw and drag them where they land on the output.
         let out: Vec<[f32; 2]> = m.points.iter().map(|p| mask_to_output(surfaces, m, *p)).collect();
         let pts: Vec<egui::Pos2> = out.iter().map(|p| to_screen(*p)).collect();
@@ -431,11 +457,15 @@ pub fn mapping_handles(ui: &mut egui::Ui, frame: egui::Rect, mapping: &mut Mappi
         }
         let mut d = [0.0, 0.0];
         let r = point_handle(ui, id.with("move"), to_screen(centre), frame, color, true, &mut d);
-        if r.clicked() || r.drag_started() {
-            *selected = Some(m.id);
+        if r.clicked() || (r.drag_started() && !many.contains(&m.id)) {
+            super::mapping_points::click_slice(ui.ctx(), selected, m.id, shift);
             touched = true;
         }
-        if d != [0.0, 0.0] {
+        if d != [0.0, 0.0] && many.len() > 1 && many.contains(&m.id) {
+            // One of several picked: they all move (after this loop).
+            masks_move = Some(d);
+            touched = true;
+        } else if d != [0.0, 0.0] {
             let moved: Vec<[f32; 2]> = out.iter().map(|p| output_to_mask(surfaces, m, [p[0] + d[0], p[1] + d[1]])).collect();
             m.points = moved;
             touched = true;
@@ -452,7 +482,7 @@ pub fn mapping_handles(ui: &mut egui::Ui, frame: egui::Rect, mapping: &mut Mappi
             "MASK: hides inside"
         };
         // Only on the picked mask (several masks' words piled up in the middle; owner's test 2026-12-05).
-        if is_selected {
+        if *selected == Some(m.id) {
             let g = ui.painter().layout_no_wrap(what.to_string(), egui::FontId::proportional(10.0), color);
             let at = to_screen(centre) + egui::vec2(-g.size().x / 2.0, 14.0);
             ui.painter().rect_filled(egui::Rect::from_min_size(at, g.size()).expand(2.0), 3.0, Color32::from_black_alpha(190));
@@ -461,7 +491,7 @@ pub fn mapping_handles(ui: &mut egui::Ui, frame: egui::Rect, mapping: &mut Mappi
         r.on_hover_text(format!("{}: drag to move the mask. {}", m.name, if m.invert { "Only the picture inside it shows: everything outside is black." } else { "The picture inside it is blacked out." }));
         // The same transform box as slices: drag a side to stretch, a corner to scale, the knob to turn. It works on
         // the mask as placed on the output, then goes back into an attached mask's slice square.
-        if is_selected && m.points.len() >= 3 {
+        if is_selected && many.len() <= 1 && m.points.len() >= 3 {
             let mut shape = placed.clone();
             if transform_box(ui, id, frame, &mut shape, color) {
                 let points: Vec<[f32; 2]> = shape.points.iter().map(|p| output_to_mask(surfaces, m, *p)).collect();
@@ -567,6 +597,9 @@ pub fn mapping_handles(ui: &mut egui::Ui, frame: egui::Rect, mapping: &mut Mappi
             ui.painter().text(*p + egui::vec2(8.0, -14.0), egui::Align2::LEFT_TOP, &m.name, egui::FontId::proportional(11.0), color);
         }
     }
+    if let Some(d) = masks_move {
+        mapping.move_shapes(&many, d[0], d[1]);
+    }
     touched
 }
 
@@ -608,6 +641,7 @@ pub(crate) fn output_strip(ui: &mut egui::Ui, st: &mut State, height: f32) {
                 let tex = st.output_tex(id);
                 let open = st.output_window_open(id);
                 let selected = st.mapping_output == id;
+                let full = st.output.lock().unwrap().get(&id).is_some_and(|w| w.fullscreen || w.place.is_some());
                 let o = &mut st.comp.outputs[i];
                 // Wide enough for its name and status even when the output is portrait.
                 let pic_w = (height * ow as f32 / oh.max(1) as f32).clamp(height * 0.6, height * 2.4).max(118.0);
@@ -638,7 +672,8 @@ pub(crate) fn output_strip(ui: &mut egui::Ui, st: &mut State, height: f32) {
                 };
                 let name_at = egui::pos2(pic.left() + 2.0, pic.bottom() + 3.0);
                 p.text(name_at, egui::Align2::LEFT_TOP, fit(&o.name, pic_w - 4.0), egui::FontId::proportional(12.0), if selected { accent() } else { Color32::WHITE });
-                let on_screen = !o.screen.is_empty() && crate::screens::find_screen(&displays, &o.screen).is_some();
+                // (Filling that screen now, not just sent there once.)
+                let on_screen = !o.screen.is_empty() && full;
                 let (dot, place) = match (open, on_screen) {
                     (true, true) => (accent(), format!("{} {}", icon::PROJECTOR_SCREEN, o.screen)),
                     (true, false) => (accent(), format!("{} window", icon::APP_WINDOW)),
@@ -838,8 +873,8 @@ pub(crate) fn mapping(ui: &mut egui::Ui, st: &mut State) {
                         if crate::ui::small_danger(ui, icon::TRASH).on_hover_text("Delete surface").clicked() {
                             remove = Some(i);
                         }
-                        if crate::ui::small_command(ui, icon::CORNERS_OUT).on_hover_text("Reset corners to the full output").clicked() {
-                            s.corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+                        if s.line.is_none() && s.model.is_none() && ui.add_enabled_ui(!s.locked, |ui| crate::ui::small_command(ui, icon::CORNERS_OUT)).inner.on_hover_text("Reset corners to the full output").clicked() {
+                            s.fill_output();
                         }
                     });
                 });
@@ -851,8 +886,8 @@ pub(crate) fn mapping(ui: &mut egui::Ui, st: &mut State) {
                 *selected_surface = Some(s.id);
             }
             resp.right_menu(|ui| {
-                if crate::ui::command(ui, label(icon::CORNERS_OUT, "Reset corners")).clicked() {
-                    s.corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+                if s.line.is_none() && s.model.is_none() && crate::ui::command_if(ui, !s.locked, label(icon::CORNERS_OUT, "Reset corners")).clicked() {
+                    s.fill_output();
                     ui.close();
                 }
                 if crate::ui::command(ui, label(icon::COPY, "Duplicate")).clicked() {
@@ -1091,8 +1126,8 @@ fn slice_drop(ui: &mut egui::Ui, frame: egui::Rect, mapping: &Mapping) {
     let carrying = egui::DragAndDrop::has_payload_of_type::<super::MediaDrag>(&ctx)
         || egui::DragAndDrop::has_payload_of_type::<super::SourceDrag>(&ctx)
         || egui::DragAndDrop::has_payload_of_type::<u64>(&ctx);
-    let Some(pos) = ctx.pointer_hover_pos().filter(|p| carrying && frame.contains(*p)) else { return };
-    let at = [(pos.x - frame.left()) / frame.width().max(1.0), (pos.y - frame.top()) / frame.height().max(1.0)];
+    let Some(pos) = ctx.pointer_hover_pos().filter(|p| carrying && egui::Rect::from_two_pos(frame.min, frame.max).contains(*p)) else { return };
+    let at = [(pos.x - frame.left()) / frame.width(), (pos.y - frame.top()) / frame.height()];
     // The topmost slice under the pointer (later slices draw on top).
     let Some(s) = mapping.surfaces.iter().rev().find(|s| s.line.is_none() && s.model.is_none() && s.contains(at)) else { return };
     let to_screen = |p: [f32; 2]| egui::pos2(frame.left() + p[0] * frame.width(), frame.top() + p[1] * frame.height());
@@ -1117,15 +1152,19 @@ fn slice_drop(ui: &mut egui::Ui, frame: egui::Rect, mapping: &Mapping) {
 
 pub(crate) fn surface_settings(ui: &mut egui::Ui, s: &mut phosphor_engine::mapping::Surface, layers: &mut [phosphor_engine::LayerState], groups: &mut [phosphor_engine::LayerGroup], others: &[(u64, String)]) {
     surface_source(ui, s, layers, groups, others);
-    crate::ui::field(ui, "Shape", |ui| {
-        choice_buttons(ui, &mut s.shape, |_, _| {});
-    });
+    // (A line or a 3D model has its own shape.)
+    if s.line.is_none() && s.model.is_none() {
+        crate::ui::field(ui, "Shape", |ui| {
+            choice_buttons(ui, &mut s.shape, |_, _| {});
+        });
+    }
     crate::ui::field(ui, "Blend", |ui| {
         choice_buttons(ui, &mut s.blend, |_, r| {
             r.clone().on_hover_text("How this slice lands on the slices under it (Add: overlaps get brighter)");
         });
     });
-    if s.line.is_none() && s.model.is_none() {
+    // (A mesh is placed by its own points.)
+    if s.line.is_none() && s.model.is_none() && s.mesh.is_none() && !s.locked {
         crate::ui::section_help(ui, ("corner_numbers", s.id), "Corners, by number", Some("Each corner as a share of the output (0–100%); type or drag for a fine move. On the canvas: arrows nudge the selected slice, Shift = 10 px."), false, |ui| {
             for (k, name) in ["Top left", "Top right", "Bottom right", "Bottom left"].iter().enumerate() {
                 crate::ui::toolbar(ui, |ui| {
@@ -1147,26 +1186,28 @@ pub(crate) fn surface_settings(ui: &mut egui::Ui, s: &mut phosphor_engine::mappi
     let sid = s.id;
     shape_transform_editor(ui, &mut s.transform, |part| ControlTarget::SliceTransform { slice: sid, part });
     ui.horizontal(|ui| {
-        if s.edges.is_none() {
+        if s.edges.is_none() || !s.sides_apply() {
             Level::range(&mut s.feather, 0.0, phosphor_engine::mapping::SLICE_FEATHER_MAX, "Soft edge").default(0.0).modulation(&mut s.feather_mod).target(ControlTarget::SliceFeather(sid)).show(ui);
         }
     });
     crate::ui::toolbar(ui, |ui| {
         let mut per_side = s.edges.is_some();
-        if crate::ui::toggle(ui, &mut per_side, "Soft edge per side").on_hover_text("A different soft edge on each side: e.g. only the side that overlaps the next projector").changed() {
+        if s.sides_apply() && crate::ui::toggle(ui, &mut per_side, "Soft edge per side").on_hover_text("A different soft edge on each side: e.g. only the side that overlaps the next projector").changed() {
             s.edges = per_side.then_some([s.feather; 4]);
         }
         // (The light shows locked / not: one label keeps the row still.)
         toggle(ui, &mut s.locked, label(icon::LOCK, "Lock")).on_hover_text("Locked: its points can't be dragged or nudged");
     });
-    if let Some(e) = s.edges.as_mut() {
+    if s.sides_apply()
+        && let Some(e) = s.edges.as_mut()
+    {
         for (k, side) in ["Left", "Right", "Top", "Bottom"].iter().enumerate() {
             ui.horizontal(|ui| {
                 Level::range(&mut e[k], 0.0, 0.5, *side).default(0.0).show(ui);
             });
         }
     }
-    if s.feather > 0.0 {
+    if s.has_soft_edge() {
         ui.horizontal(|ui| {
             Level::range(&mut s.blend_gamma, 0.5, 4.0, "Blend curve").default(1.0).tip("Shape of the soft edge. Where two projectors overlap, about 2.2 usually removes the bright band.").show(ui);
         });
@@ -1294,13 +1335,13 @@ pub(crate) fn surface_settings(ui: &mut egui::Ui, s: &mut phosphor_engine::mappi
             }
         }
     });
-    ui.add_enabled_ui(s.line.is_none(), |ui| crate::ui::toolbar(ui, |ui| {
+    ui.add_enabled_ui(s.line.is_none() && s.model.is_none() && !s.locked, |ui| crate::ui::toolbar(ui, |ui| {
         let mut on = s.mesh.is_some();
         let (mut cols, mut rows) = s.mesh.as_ref().map_or((3, 3), |m| (m.cols, m.rows));
         let mut changed = toggle(ui, &mut on, label(icon::GRID_NINE, "Mesh warp")).on_hover_text("Bend the surface onto curved or uneven objects with a grid of points").changed();
         if on {
-            changed |= guarded!(ui, cols, egui::DragValue::new(&mut cols).range(1..=8).prefix("cols ")).changed();
-            changed |= guarded!(ui, rows, egui::DragValue::new(&mut rows).range(1..=8).prefix("rows ")).changed();
+            changed |= guarded!(ui, cols, egui::DragValue::new(&mut cols).range(1..=16).prefix("cols ")).changed();
+            changed |= guarded!(ui, rows, egui::DragValue::new(&mut rows).range(1..=16).prefix("rows ")).changed();
             if crate::ui::small_command(ui, "Flatten").on_hover_text("Straighten the grid between the four corners").clicked() {
                 s.mesh = Some(phosphor_engine::mapping::Mesh::from_corners(&s.corners, cols, rows));
             }
@@ -1309,7 +1350,7 @@ pub(crate) fn surface_settings(ui: &mut egui::Ui, s: &mut phosphor_engine::mappi
             s.set_mesh(on, cols, rows);
         }
     }));
-    ui.add_enabled_ui(s.line.is_none() && s.model.is_none(), |ui| crate::ui::toolbar(ui, |ui| {
+    ui.add_enabled_ui(s.line.is_none() && s.model.is_none() && !s.locked, |ui| crate::ui::toolbar(ui, |ui| {
         let mut on = s.bend.is_some();
         if toggle(ui, &mut on, label(icon::BEZIER_CURVE, "Curved edges")).on_hover_text("Two handles on each edge bend it (round tables, arches, curved screens); the picture follows").changed() {
             s.set_bend(on);
@@ -1552,5 +1593,42 @@ pub(crate) fn venue_menu(ui: &mut egui::Ui, st: &mut State) {
         },
         Some(SaveAction::Error(e)) => st.notice = Some(crate::ui::notice::failure(e)),
         None => {}
+    }
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+    use phosphor_engine::mapping::{Mesh, Surface};
+
+    fn draw_settings(s: &mut Surface) {
+        let ctx = egui::Context::default();
+        for _ in 0..2 {
+            ctx.run_ui(Default::default(), |ui| surface_settings(ui, s, &mut [], &mut [], &[])).textures_delta.clear();
+        }
+    }
+
+    /// The canvas menu adds columns up to 16; showing the settings used to cut a mesh back to 8.
+    #[test]
+    fn showing_a_big_mesh_leaves_it_alone() {
+        let mut s = Surface { id: 1, ..Default::default() };
+        s.mesh = Some(Mesh::from_corners(&s.corners, 12, 9));
+        let before = s.mesh.clone();
+        draw_settings(&mut s);
+        assert_eq!(s.mesh, before);
+    }
+
+    /// On a mirrored output a point near the left is drawn, and dragged, near the right.
+    #[test]
+    fn handles_are_mirrored_with_the_picture() {
+        let frame = egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(200.0, 100.0));
+        let x_at = |f: egui::Rect, x: f32| f.left() + x * f.width();
+        let f = flipped(frame, [true, false]);
+        assert_eq!((x_at(frame, 0.1), x_at(f, 0.1)), (120.0, 280.0));
+        assert_eq!(f.top(), frame.top());
+        assert_eq!(10.0 / f.width(), -0.05, "a drag to the right moves it left in the picture");
+        assert_eq!(frame_aspect(f), 2.0);
+        assert_eq!(frame_aspect(flipped(frame, [true, true])), 2.0);
+        assert_eq!(flipped(frame, [false, false]), frame);
     }
 }

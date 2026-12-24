@@ -57,7 +57,7 @@ pub fn targets(dmx: &DmxSettings, only: Option<u64>) -> Vec<Target> {
     let mut first = 0;
     dmx.fixtures
         .iter()
-        .filter(|f| f.enabled && f.shape != FixtureShape::MovingHead && only.is_none_or(|id| id == f.id))
+        .filter(|f| f.shape != FixtureShape::MovingHead && only.map_or(f.enabled, |id| id == f.id))
         .map(|f| {
             let t = Target { fixture: f.id, first, count: f.pixel_count() };
             first += t.count;
@@ -69,7 +69,7 @@ pub fn targets(dmx: &DmxSettings, only: Option<u64>) -> Vec<Target> {
 /// The DMX for picture `step`: the scanned lights full white or off, every other LED fixture off.
 pub fn universes(dmx: &DmxSettings, targets: &[Target], step: usize) -> BTreeMap<u16, [u8; 512]> {
     let mut out = BTreeMap::new();
-    for f in dmx.fixtures.iter().filter(|f| f.enabled && f.shape != FixtureShape::MovingHead) {
+    for f in dmx.fixtures.iter().filter(|f| (f.enabled || targets.iter().any(|t| t.fixture == f.id)) && f.shape != FixtureShape::MovingHead) {
         let t = targets.iter().find(|t| t.fixture == f.id);
         let colors: Vec<[u8; 4]> = (0..f.pixel_count()).map(|i| if t.is_some_and(|t| lit(step, t.first + i)) { [255; 4] } else { [0, 0, 0, 255] }).collect();
         // Full white whatever the fixture's brightness and gamma (a dimmed light is harder to see).
@@ -241,6 +241,7 @@ impl LedScanner {
 
     pub fn cancel(&mut self) {
         self.run = None;
+        self.decoding = None;
         self.status = Status::Idle;
     }
 
@@ -447,5 +448,25 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(matches!(s.status, Status::Failed(_)), "a black camera finds nothing: {:?}", s.status);
+    }
+
+    #[test]
+    fn a_picked_light_thats_off_is_scanned() {
+        let dmx = DmxSettings { fixtures: vec![Fixture { id: 1, cols: 5, enabled: false, ..Default::default() }], ..Default::default() };
+        let t = targets(&dmx, Some(1));
+        assert_eq!(t.len(), 1);
+        assert!(targets(&dmx, None).is_empty(), "scanning them all leaves it out");
+        assert!((0..picture_count(5)).any(|s| universes(&dmx, &t, s).values().any(|u| u.contains(&255))));
+    }
+
+    #[test]
+    fn stop_while_working_it_out_stops_it() {
+        let (tx, rx) = mpsc::channel();
+        let mut s = LedScanner { decoding: Some(rx), status: Status::Decoding, ..Default::default() };
+        s.cancel();
+        let _ = tx.send((vec![(1, vec![[0.5, 0.5]])], 1));
+        s.poll();
+        assert!(s.finished.is_none());
+        assert_eq!(s.status, Status::Idle);
     }
 }

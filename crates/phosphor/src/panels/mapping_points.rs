@@ -30,13 +30,6 @@ pub(crate) fn select_slices(ctx: &egui::Context, primary: &mut Option<u64>, ids:
     slices().set(ctx, primary, ids);
 }
 
-/// Moves every selected slice (but locked ones) by `d`.
-pub(crate) fn move_slices(mapping: &mut Mapping, ids: &[u64], d: [f32; 2]) {
-    for s in mapping.surfaces.iter_mut().filter(|s| ids.contains(&s.id) && !s.locked) {
-        s.translate(d[0], d[1]);
-    }
-}
-
 /// (slice id, point index) of the selected point, if any.
 pub(crate) fn selected_point(ctx: &egui::Context) -> Option<(u64, usize)> {
     ctx.data(|d| d.get_temp::<Option<(u64, usize)>>(egui::Id::new(KEY))).flatten()
@@ -75,6 +68,18 @@ pub(crate) fn point_keys(ui: &egui::Ui, mapping: &mut Mapping, selected: Option<
         return;
     }
     let many = selected_slices(ui.ctx(), selected);
+    if mapping.masks.iter().any(|m| Some(m.id) == selected) {
+        // A mask picked (alone or with others): the arrows move it, one output pixel a press.
+        let d = ui.ctx().input(|i| {
+            let step = if i.modifiers.shift { 10.0 } else { 1.0 };
+            let k = |key| i.key_pressed(key) as i32 as f32;
+            [(k(egui::Key::ArrowRight) - k(egui::Key::ArrowLeft)) * step, (k(egui::Key::ArrowDown) - k(egui::Key::ArrowUp)) * step]
+        });
+        if d != [0.0, 0.0] {
+            mapping.move_shapes(&many, d[0] / size.0.max(1) as f32, d[1] / size.1.max(1) as f32);
+        }
+        return;
+    }
     let Some(s) = mapping.surfaces.iter_mut().find(|s| Some(s.id) == selected) else { return };
     let n = point_count(s);
     let mut point = selected_point(ui.ctx()).filter(|(sid, i)| *sid == s.id && *i < n).map(|(_, i)| i);
@@ -106,7 +111,7 @@ pub(crate) fn point_keys(ui: &egui::Ui, mapping: &mut Mapping, selected: Option<
     let (ddx, ddy) = (dx / size.0.max(1) as f32, dy / size.1.max(1) as f32);
     // Several slices selected and no point: they all move.
     if point.is_none() && many.len() > 1 {
-        move_slices(mapping, &many, [ddx, ddy]);
+        mapping.move_shapes(&many, ddx, ddy);
         return;
     }
     let Some(s) = mapping.surfaces.iter_mut().find(|s| Some(s.id) == selected && !s.locked) else { return };
@@ -318,7 +323,7 @@ mod tests {
         }
         m.surfaces[2].locked = true;
         let before: Vec<[f32; 2]> = m.surfaces.iter().map(|s| s.corners[0]).collect();
-        move_slices(&mut m, &selected_slices(&ctx, primary), [0.1, 0.0]);
+        m.move_shapes(&selected_slices(&ctx, primary), 0.1, 0.0);
         assert!((m.surfaces[0].corners[0][0] - before[0][0] - 0.1).abs() < 1e-6);
         assert_eq!(m.surfaces[1].corners[0], before[1], "not selected");
         assert_eq!(m.surfaces[2].corners[0], before[2], "locked");
@@ -457,29 +462,83 @@ mod tests {
     }
 }
 
-/// Properties for several selected slices at once: opacity, blend, on/off and lock for all of them (the first
-/// one's values are shown).
+/// Properties for several selected slices and masks at once: opacity, on/off and lock for all of them, blend for the
+/// slices (the first one's values are shown).
 pub(crate) fn group_settings(ui: &mut egui::Ui, mapping: &mut Mapping, ids: &[u64]) {
-    let Some(first) = mapping.surfaces.iter().find(|s| ids.contains(&s.id)).cloned() else { return };
-    crate::ui::heading_help(ui, format!("{} {} slices selected", icon::SELECTION_ALL, ids.len()), "Changes here apply to all of them · drag one to move them all · arrows nudge them · Shift-click to add or remove one");
-    let all = |mapping: &mut Mapping, f: &dyn Fn(&mut Surface)| mapping.surfaces.iter_mut().filter(|s| ids.contains(&s.id)).for_each(f);
-    let mut on = first.enabled;
+    let slice = mapping.surfaces.iter().find(|s| ids.contains(&s.id)).cloned();
+    let mask = mapping.masks.iter().find(|m| ids.contains(&m.id));
+    let Some((was_on, was_locked, was_opacity)) = slice.as_ref().map(|s| (s.enabled, s.locked, s.opacity)).or(mask.map(|m| (m.enabled, m.locked, m.opacity))) else { return };
+    let slices = mapping.surfaces.iter().filter(|s| ids.contains(&s.id)).count();
+    let masks = mapping.masks.iter().filter(|m| ids.contains(&m.id)).count();
+    let title = match (slices, masks) {
+        (n, 0) => format!("{} {n} slices selected", icon::SELECTION_ALL),
+        (0, m) => format!("{} {m} masks selected", icon::SELECTION_ALL),
+        (n, m) => format!("{} {} slices and masks selected", icon::SELECTION_ALL, n + m),
+    };
+    crate::ui::heading_help(ui, title, "Changes here apply to all of them · drag one to move them all · arrows nudge them · Shift-click to add or remove one");
+    let mut on = was_on;
     if toggle(ui, &mut on, "ON").changed() {
-        all(mapping, &|s| s.enabled = on);
+        set_all(mapping, ids, SetAll::On(on));
     }
-    let mut locked = first.locked;
+    let mut locked = was_locked;
     if toggle(ui, &mut locked, label(icon::LOCK, "Lock")).changed() {
-        all(mapping, &|s| s.locked = locked);
+        set_all(mapping, ids, SetAll::Locked(locked));
     }
-    let mut opacity = first.opacity;
+    let mut opacity = was_opacity;
     if ui.horizontal(|ui| Level::percent(&mut opacity, "Opacity").default(1.0).show(ui)).inner.changed() {
-        all(mapping, &|s| s.opacity = opacity);
+        set_all(mapping, ids, SetAll::Opacity(opacity));
     }
-    let mut blend = first.blend;
-    crate::ui::field(ui, "Blend", |ui| {
-        choice_buttons(ui, &mut blend, |_, _| {});
-    });
-    if blend != first.blend {
-        all(mapping, &|s| s.blend = blend);
+    if let Some(first) = slice {
+        let mut blend = first.blend;
+        crate::ui::field(ui, "Blend", |ui| {
+            choice_buttons(ui, &mut blend, |_, _| {});
+        });
+        if blend != first.blend {
+            mapping.surfaces.iter_mut().filter(|s| ids.contains(&s.id)).for_each(|s| s.blend = blend);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SetAll {
+    On(bool),
+    Locked(bool),
+    Opacity(f32),
+}
+
+/// One setting on every slice and mask in `ids`.
+fn set_all(mapping: &mut Mapping, ids: &[u64], set: SetAll) {
+    let slices = mapping.surfaces.iter_mut().filter(|s| ids.contains(&s.id)).map(|s| (&mut s.enabled, &mut s.locked, &mut s.opacity));
+    let masks = mapping.masks.iter_mut().filter(|m| ids.contains(&m.id)).map(|m| (&mut m.enabled, &mut m.locked, &mut m.opacity));
+    for (on, locked, opacity) in slices.chain(masks) {
+        match set {
+            SetAll::On(v) => *on = v,
+            SetAll::Locked(v) => *locked = v,
+            SetAll::Opacity(v) => *opacity = v,
+        }
+    }
+}
+
+#[cfg(test)]
+mod several_tests {
+    use super::*;
+
+    #[test]
+    fn settings_for_several_reach_masks_too() {
+        let mut m = Mapping::default();
+        m.add_surface(1);
+        m.masks.push(phosphor_engine::mapping::Mask { id: 2, ..Default::default() });
+        m.masks.push(phosphor_engine::mapping::Mask { id: 3, attached: Some(1), ..Default::default() });
+        let (slice, mask, rider) = (m.surfaces[0].corners[0][0], m.masks[0].points[0][0], m.masks[1].points[0][0]);
+        m.move_shapes(&[1, 2, 3], 0.1, 0.0);
+        assert!((m.surfaces[0].corners[0][0] - slice - 0.1).abs() < 1e-6 && (m.masks[0].points[0][0] - mask - 0.1).abs() < 1e-6);
+        assert_eq!(m.masks[1].points[0][0], rider, "it rides on its slice already");
+        set_all(&mut m, &[1, 2], SetAll::On(false));
+        set_all(&mut m, &[1, 2], SetAll::Locked(true));
+        set_all(&mut m, &[1, 2], SetAll::Opacity(0.5));
+        assert!(!m.surfaces[0].enabled && !m.masks[0].enabled && m.masks[1].enabled);
+        assert!(m.surfaces[0].locked && m.masks[0].locked && m.masks[0].opacity == 0.5);
+        m.move_shapes(&[1, 2], 0.1, 0.0);
+        assert!((m.masks[0].points[0][0] - mask - 0.1).abs() < 1e-6, "locked: it stays");
     }
 }

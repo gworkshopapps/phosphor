@@ -322,6 +322,10 @@ pub(crate) fn outputs_list(ui: &mut egui::Ui, st: &mut State) {
                         .on_hover_text(if connected { "Saved with the project; \"All to their screens\" sends it here" } else { "That screen isn't connected right now" });
                     if crate::ui::small_danger(ui, icon::X).on_hover_text("Forget this screen").clicked() {
                         o.screen.clear();
+                        // It may be filling that screen right now: forgotten all the same.
+                        if let Some(w) = st.output.lock().unwrap().get_mut(&id) {
+                            w.forgot = w.display.filter(|_| w.fullscreen);
+                        }
                     }
                 });
             }

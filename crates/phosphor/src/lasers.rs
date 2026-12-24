@@ -159,6 +159,13 @@ impl LaserOut {
         self.reading.lock().unwrap().get(path).cloned().flatten()
     }
 
+    /// A laser file or image was chosen (again): read it anew, whatever came of it before.
+    pub fn forget_file(&mut self, path: &str) {
+        self.reading.lock().unwrap().remove(path);
+        self.files.lock().unwrap().remove(path);
+        self.images.lock().unwrap().remove(path);
+    }
+
     pub fn sending(&self) -> usize {
         self.live.len()
     }
@@ -175,7 +182,8 @@ impl LaserOut {
             return;
         }
         // Projectors that went, were switched off, or changed box or speed: close (reopened below).
-        self.live.retain(|id, l| lasers.projectors.iter().any(|p| p.id == *id && p.enabled && p.device == l.device && p.pps == l.pps));
+        self.live.retain(|id, l| may_send(lasers, *id, &l.device, l.pps));
+        self.status.retain(|id, _| lasers.projectors.iter().any(|p| p.id == *id && p.enabled && !p.device.is_empty()));
         self.live.retain(|id, l| {
             let alive = !l.session.is_finished();
             if !alive {
@@ -188,12 +196,16 @@ impl LaserOut {
         let mut done = Vec::new();
         for (id, rx) in &self.opening {
             match rx.try_recv() {
+                // Switched off or given another box while this one opened: closed again, nothing sent.
+                Ok(Ok(live)) if !may_send(lasers, *id, &live.device, live.pps) => done.push((*id, None)),
                 Ok(Ok(live)) => {
                     self.status.insert(*id, "Sending".into());
                     done.push((*id, Some(live)));
                 }
                 Ok(Err(e)) => {
-                    self.status.insert(*id, format!("Can't open it: {e}"));
+                    if lasers.projectors.iter().any(|p| p.id == *id && p.enabled && !p.device.is_empty()) {
+                        self.status.insert(*id, format!("Can't open it: {e}"));
+                    }
                     self.failed_at.insert(*id, now);
                     done.push((*id, None));
                 }
@@ -238,6 +250,11 @@ impl LaserOut {
     }
 }
 
+/// Light may go from projector `id` out of box `device` at `pps` points a second: it's on, and set to that box and speed.
+fn may_send(lasers: &Lasers, id: u64, device: &str, pps: u32) -> bool {
+    !device.is_empty() && lasers.projectors.iter().any(|p| p.id == id && p.enabled && p.device == device && p.pps == pps)
+}
+
 /// What projector `p` draws at `t` seconds: its look, its zones' looks or the test pattern, traced to fit its points a
 /// second, then placed and dimmed.
 pub fn frame_for(lasers: &Lasers, p: &phosphor_engine::LaserProjector, t: f64, mods: &ModInputs, master: f32, inputs: &LaserInputs) -> Vec<LaserPoint> {
@@ -249,4 +266,43 @@ fn to_dac(p: &LaserPoint) -> laser_dac::LaserPoint {
     let c = |v: f32| (v.clamp(0.0, 1.0) * 65535.0) as u16;
     let [r, g, b] = p.rgb.map(c);
     laser_dac::LaserPoint::new(p.x, p.y, r, g, b, r.max(g).max(b))
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+    use phosphor_engine::LaserProjector;
+
+    fn rig(enabled: bool, device: &str) -> Lasers {
+        Lasers { armed: true, projectors: vec![LaserProjector { id: 1, enabled, device: device.into(), pps: 30_000, ..Default::default() }], ..Default::default() }
+    }
+
+    #[test]
+    fn a_laser_only_sends_while_its_on_and_set_to_that_box() {
+        assert!(may_send(&rig(true, "a"), 1, "a", 30_000));
+        assert!(!may_send(&rig(false, "a"), 1, "a", 30_000));
+        assert!(!may_send(&rig(true, "b"), 1, "a", 30_000));
+        assert!(!may_send(&rig(true, ""), 1, "", 30_000));
+        assert!(!may_send(&rig(true, "a"), 2, "a", 30_000));
+    }
+
+    #[test]
+    fn a_laser_switched_off_stops_saying_sending() {
+        let mut out = LaserOut::default();
+        out.status.insert(1, "Sending".into());
+        out.run(&rig(false, "a"), 0.0, &ModInputs::default(), 0.0, 0.0);
+        assert!(out.status.is_empty());
+        out.status.insert(1, "Sending".into());
+        out.run(&rig(true, ""), 0.0, &ModInputs::default(), 0.0, 0.0);
+        assert!(out.status.is_empty(), "no box chosen");
+    }
+
+    #[test]
+    fn a_file_chosen_again_is_read_again() {
+        let mut out = LaserOut::default();
+        out.reading.lock().unwrap().insert("x.ild".into(), Some("damaged".into()));
+        assert!(out.file_error("x.ild").is_some());
+        out.forget_file("x.ild");
+        assert!(out.file_error("x.ild").is_none() && !out.reading.lock().unwrap().contains_key("x.ild"));
+    }
 }

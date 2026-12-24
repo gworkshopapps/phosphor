@@ -204,6 +204,8 @@ pub struct OutputShared {
     pub identify_until: f64,
     pub texture: Option<egui::TextureId>,
     pub aspect: f32,
+    /// The picture is mirrored left-right / top-bottom (the handles over it too).
+    pub flip: [bool; 2],
     /// Copy of the composition's mapping; the output window edits it when `edit_mapping` is on.
     pub mapping: Mapping,
     pub edit_mapping: bool,
@@ -212,6 +214,8 @@ pub struct OutputShared {
     /// Display the window was sent to, and whether it's fullscreen (for crash recovery).
     pub display: Option<u32>,
     pub fullscreen: bool,
+    /// "Forget this screen" was pressed while the window filled this display: not remembered again until it has left it.
+    pub forgot: Option<u32>,
     /// Move the output window to this display and go fullscreen: (display, step, frames waited).
     pub place: Option<(crate::screens::Display, u8, u32)>,
     /// Undo / redo asked for from this window (its keys or its buttons): steps back (-1) or forward (+1), taken by
@@ -1373,6 +1377,8 @@ impl State {
         self.displays = crate::screens::displays();
         if let Some(o) = self.comp.output_mut(id) {
             o.screen = crate::screens::screen_key(&self.displays, &display);
+            // (An output that's off shows no window.)
+            o.enabled = true;
         }
         let mut map = self.output.lock().unwrap();
         let out = map.entry(id).or_default();
@@ -1455,6 +1461,10 @@ impl State {
         let mut map = self.output.lock().unwrap();
         let o = map.entry(id).or_default();
         o.open = !o.open;
+        // (An output that's off shows no window: opening it switches it on.)
+        if o.open && let Some(c) = self.comp.output_mut(id) {
+            c.enabled = true;
+        }
     }
 
     /// Flashes each output's number on its window for a few seconds.

@@ -284,6 +284,8 @@ impl Scanner {
 
     pub fn cancel(&mut self) {
         self.scan = None;
+        self.decoding = None;
+        self.pending_output = None;
         self.status = Status::Idle;
     }
 
@@ -457,5 +459,16 @@ mod tests {
         }
         assert!(s.scan.is_none());
         assert_eq!(s.status, Status::Decoding);
+    }
+
+    #[test]
+    fn stop_while_working_it_out_stops_it() {
+        let (tx, rx) = mpsc::channel();
+        let mut s = Scanner { decoding: Some(rx), pending_output: Some(7), status: Status::Decoding, ..Default::default() };
+        s.cancel();
+        let _ = tx.send(Ok((0.9, "photo.png".into(), None)));
+        s.poll();
+        assert!(s.finished.is_none());
+        assert_eq!(s.status, Status::Idle);
     }
 }

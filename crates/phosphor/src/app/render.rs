@@ -387,7 +387,7 @@ impl PhosphorApp {
                 dmx.forget_points();
                 engine.set_sample_points(&[]);
             }
-            if dmx.frame_due(now, &comp.dmx) {
+            if dmx.frame_due(now, &comp.dmx, playback.is_some()) {
                 match &playback {
                     Some(unis) => dmx.send(&comp.dmx, unis),
                     None => {
@@ -703,6 +703,7 @@ impl PhosphorApp {
                 e.aspect = ow as f32 / oh.max(1) as f32;
                 e.name = o.name.clone();
                 e.number = i + 1;
+                e.flip = [o.flip_x, o.flip_y];
                 e.thread_presents = beside;
                 if !o.enabled {
                     e.open = false;

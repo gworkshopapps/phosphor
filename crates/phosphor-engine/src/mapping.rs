@@ -191,6 +191,13 @@ pub struct ObjMesh {
     pub verts: Vec<[f32; 3]>,
 }
 
+/// How often a model was read again: part of the drawn mesh's key, so an edited file shows at once.
+static OBJ_LOADS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub(crate) fn obj_loads() -> u32 {
+    OBJ_LOADS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 static OBJ_CACHE: std::sync::Mutex<Vec<(String, std::sync::Arc<Result<ObjMesh, String>>)>> = std::sync::Mutex::new(Vec::new());
 
 /// A model from disk, read once (failures are remembered too, so a missing file isn't re-read every frame).
@@ -207,6 +214,7 @@ pub fn obj_mesh(path: &str) -> std::sync::Arc<Result<ObjMesh, String>> {
 /// Forget a cached model (after the file changed).
 pub fn forget_obj(path: &str) {
     OBJ_CACHE.lock().unwrap().retain(|(p, _)| p != path);
+    OBJ_LOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Wavefront OBJ: `v`, `vt` and `f` (triangles and polygons, fanned; `v`, `v/vt`, `v/vt/vn`, `v//vn`, negative
@@ -1903,6 +1911,19 @@ impl Surface {
                 self.mesh = None;
             }
             (false, None) => {}
+        }
+    }
+
+    /// Each side its own soft edge works on straight-sided slices only; an ellipse or triangle has one soft edge.
+    pub fn sides_apply(&self) -> bool {
+        self.shape == SliceShape::Rectangle || self.line.is_some() || self.model.is_some()
+    }
+
+    /// Some part of its edge is soft: the blend curve has something to shape.
+    pub fn has_soft_edge(&self) -> bool {
+        match self.edges.filter(|_| self.sides_apply()) {
+            Some(e) => e.iter().any(|v| *v > 0.0),
+            None => self.feather > 0.0,
         }
     }
 

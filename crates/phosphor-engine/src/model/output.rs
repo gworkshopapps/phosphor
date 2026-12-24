@@ -125,6 +125,9 @@ pub struct OutputConfig {
     /// Where the stage photo sits over the output: x, y, width, height in output space (0..1; the whole output by
     /// default). Moved and sized in the Studio (its row in the tree, then the handles on the canvas).
     pub stage_photo_rect: [f32; 4],
+    /// The stage photo was put somewhere on purpose: it's no longer fitted to its own shape when first picked.
+    #[serde(default)]
+    pub stage_photo_placed: bool,
     /// The stage photo hidden in the editor (its eye in the tree) without forgetting it.
     pub stage_photo_hidden: bool,
     /// The stage photo locked: no frame to drag on the canvas.
@@ -244,7 +247,7 @@ impl GridOverlay {
 
 impl Default for OutputConfig {
     fn default() -> Self {
-        Self { id: 0, name: "Output".into(), enabled: true, width: 0, height: 0, mapping: Mapping::default(), syphon: false, color: ColorGrade::default(), screen: String::new(), grid: GridOverlay::default(), stage_photo: String::new(), stage_photo_opacity: 0.5, stage_photo_rect: [0.0, 0.0, 1.0, 1.0], stage_photo_hidden: false, stage_photo_locked: false, guides: Vec::new(), projector: None, program: None, smooth: false, flip_x: false, flip_y: false, delay_frames: 0, frozen: false, background: String::new(), background_opacity: 1.0, stage: None }
+        Self { id: 0, name: "Output".into(), enabled: true, width: 0, height: 0, mapping: Mapping::default(), syphon: false, color: ColorGrade::default(), screen: String::new(), grid: GridOverlay::default(), stage_photo: String::new(), stage_photo_opacity: 0.5, stage_photo_rect: [0.0, 0.0, 1.0, 1.0], stage_photo_placed: false, stage_photo_hidden: false, stage_photo_locked: false, guides: Vec::new(), projector: None, program: None, smooth: false, flip_x: false, flip_y: false, delay_frames: 0, frozen: false, background: String::new(), background_opacity: 1.0, stage: None }
     }
 }
 

@@ -83,7 +83,9 @@ fn says(ask: Ask, answers: &[String]) -> String {
         "ERR4" => Some("projector fault (lamp, cover or fan)"),
         _ => None,
     };
-    if let Some(e) = answers.iter().find_map(|a| err(a)) {
+    // (Asked how it is, one in standby may refuse the shutter question: only the power answer counts.)
+    let counts = if ask == Ask::Status { 1 } else { answers.len() };
+    if let Some(e) = answers.iter().take(counts).find_map(|a| err(a)) {
         return format!("Projector says: {e}");
     }
     match ask {
@@ -252,5 +254,13 @@ mod tests {
         assert_eq!(says(Ask::PowerOn, &["ERR3".into()]), "Projector says: busy or warming up; try again in a moment");
         assert_eq!(says(Ask::Status, &["1".into(), "Hall left".into(), "31".into()]), "On · Hall left · shutter closed");
         assert!(exchange("127.0.0.1:1", "", &["POWR ?"]).unwrap_err().starts_with("Can't reach"));
+    }
+
+    #[test]
+    fn a_projector_in_standby_says_so_even_if_it_refuses_the_rest() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(says(Ask::Status, &a(&["0", "Hall", "ERR3"])).starts_with("Standby"));
+        assert!(says(Ask::Status, &a(&["ERR3", "Hall", "11"])).contains("busy"));
+        assert!(says(Ask::PowerOn, &a(&["ERR2"])).contains("refused"));
     }
 }
