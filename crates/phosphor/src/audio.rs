@@ -371,7 +371,6 @@ mod native {
         fn start(name: Option<String>, sinks: Sinks, old: Option<Open>, tries: u32, said: bool) -> Self {
             let (tx, done) = std::sync::mpsc::channel();
             let _ = std::thread::Builder::new().name("sound-in-again".into()).spawn(move || {
-                crate::sound_link::sound_thread();
                 drop(old);
                 std::thread::sleep(wait_before(tries));
                 let _ = tx.send(open_device(name.as_deref(), &sinks));
