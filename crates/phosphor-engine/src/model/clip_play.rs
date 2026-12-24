@@ -35,6 +35,44 @@ impl TriggerMode {
     }
 }
 
+/// What a movie clip does when it ends.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClipEnd {
+    /// Whatever the layer's Loop and Black at end say (the default, and every older save).
+    #[default]
+    Layer,
+    Loop,
+    /// Plays once and holds its last picture.
+    Hold,
+    /// Plays once, then shows nothing.
+    Black,
+    /// Plays once, then the next clip in the row.
+    Next,
+}
+
+impl ClipEnd {
+    pub const ALL: [ClipEnd; 5] = [ClipEnd::Layer, ClipEnd::Loop, ClipEnd::Hold, ClipEnd::Black, ClipEnd::Next];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ClipEnd::Layer => "As the layer",
+            ClipEnd::Loop => "Loop",
+            ClipEnd::Hold => "Stay on the last picture",
+            ClipEnd::Black => "Go black",
+            ClipEnd::Next => "Play the next clip",
+        }
+    }
+
+    pub fn is_layer(&self) -> bool {
+        *self == ClipEnd::Layer
+    }
+
+    /// A Loop switch and a Black at end switch in one.
+    pub fn of(looping: bool, black: bool) -> Self {
+        if looping { ClipEnd::Loop } else if black { ClipEnd::Black } else { ClipEnd::Hold }
+    }
+}
+
 /// Where a layer's clips play: on the layer itself, or shared out over its neighbors (the layers in the same
 /// group and comp), like voices on a synth.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +174,42 @@ impl LayerState {
         n
     }
 
+    /// What the movie clip playing now does at its end, by its own choice (`Layer` = it has none).
+    pub fn clip_end(&self) -> ClipEnd {
+        if !matches!(self.source, SourceSpec::Movie { .. }) {
+            return ClipEnd::Layer;
+        }
+        self.playing_clip().and_then(|id| self.clips.iter().find(|k| k.id == id)).map_or(ClipEnd::Layer, |k| k.at_end)
+    }
+
+    /// Does the movie playing now loop, and if not, does it go black at its end: (loop, black). The clip's own
+    /// choice first, else the layer's switches.
+    pub fn ending(&self) -> (bool, bool) {
+        match self.clip_end() {
+            ClipEnd::Layer => (self.looping, self.black_at_end),
+            ClipEnd::Loop => (true, false),
+            ClipEnd::Hold | ClipEnd::Next => (false, false),
+            ClipEnd::Black => (false, true),
+        }
+    }
+
+    /// The Loop / Black at end switches were used while this layer plays: a clip with its own "At the end" takes it,
+    /// else the layer does. (Not every clip with its own settings: Auto-match gives those to each movie dropped in,
+    /// and the layer's Loop switch must go on counting for all of them.)
+    pub fn set_ending(&mut self, looping: bool, black: bool) {
+        let id = self.playing_clip();
+        if let Some(k) = self.clips.iter_mut().find(|k| Some(k.id) == id && !k.at_end.is_layer()) {
+            k.at_end = ClipEnd::of(looping, black);
+        } else {
+            (self.looping, self.black_at_end) = (looping, black);
+        }
+    }
+
+    /// How this layer goes on by itself: its autopilot, or the playing clip's "Play the next clip".
+    pub fn goes_on(&self) -> Autopilot {
+        if self.autopilot == Autopilot::Off && self.clip_end() == ClipEnd::Next { Autopilot::Next } else { self.autopilot }
+    }
+
     /// While a clip with its own settings plays, changes made on the layer are saved into the clip.
     pub fn keep_clip_settings(&mut self) {
         let Some(slot) = self.active_slot() else { return };
@@ -172,6 +246,7 @@ impl LayerState {
                     // Speed, loop and effects come back too when the flash ends (its clip's effects come with its id).
                     own: Some(self.clip_settings_with(true)),
                     muted: false,
+                    at_end: ClipEnd::Layer,
                     // (A flashing clip that sets the opacity gives the old one back when it's let go.)
                     opacity: clip.opacity.map(|_| self.opacity),
                     thumb: String::new(),
@@ -235,7 +310,7 @@ impl LayerState {
         }
         let at = self.active_slot().and_then(|s| filled.iter().position(|f| *f == s));
         let n = filled.len();
-        let i = match (self.autopilot, at) {
+        let i = match (self.goes_on(), at) {
             (Autopilot::Off | Autopilot::Clear, _) => return None,
             (Autopilot::Next, Some(a)) => (a + 1) % n,
             (Autopilot::Previous, Some(a)) => (a + n - 1) % n,
@@ -315,6 +390,49 @@ mod tests {
         l.press_clip(2, 4.0, 0.0);
         l.release_clip(2, 5.0, 0.0);
         assert_eq!(l.source, SourceSpec::None, "piano stops on release");
+    }
+
+    /// Two clips on one layer, one looping and one playing once (question #435); the layer's switch stays its own.
+    #[test]
+    fn each_clip_can_have_its_own_end() {
+        let movie = |n: &str| SourceSpec::Movie { name: n.into(), path: Some(format!("/m/{n}.mov")) };
+        let mut l = layer_with(3);
+        for (slot, n) in [(0, "a"), (2, "b"), (4, "c")] {
+            l.clips[slot].source = movie(n);
+        }
+        l.trigger_clip(0, 0.0, 0.0);
+        assert_eq!(l.ending(), (true, false), "as the layer: it loops");
+        l.set_ending(false, true);
+        assert_eq!((l.ending(), l.looping, l.clips[0].at_end), ((false, true), false, ClipEnd::Layer), "an ordinary clip: the layer's switch");
+        l.set_ending(true, false);
+        // Auto-match gave it a speed of its own: the layer's switch still counts for it, as before 0.5.85.
+        l.clips[0].own = Some(l.clip_settings());
+        l.set_ending(false, false);
+        assert_eq!((l.looping, l.clips[0].at_end), (false, ClipEnd::Layer));
+        l.set_ending(true, false);
+        l.clips[0].at_end = ClipEnd::Hold;
+        l.clips[2].at_end = ClipEnd::Loop;
+        assert_eq!(l.ending(), (false, false));
+        l.trigger_clip(2, 1.0, 0.0);
+        assert_eq!(l.ending(), (true, false));
+        // The switch while a clip with its own choice plays changes that clip only.
+        l.set_ending(false, true);
+        assert_eq!((l.clips[2].at_end, l.clips[0].at_end, l.looping), (ClipEnd::Black, ClipEnd::Hold, true));
+        // A clip without one is never left with the last clip's.
+        l.trigger_clip(4, 2.0, 0.0);
+        assert_eq!(l.ending(), (true, false));
+        // Next: goes on by itself, only while that clip plays.
+        assert_eq!((l.goes_on(), l.autopilot_next(0.0)), (Autopilot::Off, None));
+        l.clips[4].at_end = ClipEnd::Next;
+        assert_eq!((l.goes_on(), l.autopilot_next(0.0)), (Autopilot::Next, Some(0)));
+        // Saved with the clip; a clip without a choice is saved as before.
+        let text = serde_json::to_string(&l.clips[0]).unwrap();
+        assert_eq!(serde_json::from_str::<Clip>(&text).unwrap().at_end, ClipEnd::Hold);
+        assert!(!serde_json::to_string(&Clip::default()).unwrap().contains("at_end"));
+        // A picture or generator has no end.
+        l.clips[0].source = SourceSpec::Generator("g".into());
+        l.trigger_clip(0, 3.0, 0.0);
+        assert_eq!(l.clip_end(), ClipEnd::Layer);
     }
 
     #[test]

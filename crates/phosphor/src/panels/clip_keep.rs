@@ -2,20 +2,26 @@
 //! right-click menu. Off by default; while on it says what's saved, and switching it says what just happened.
 
 use eframe::egui;
-use phosphor_engine::{ClipSettings, PlayDirection};
+use phosphor_engine::{ClipEnd, ClipSettings, PlayDirection};
 
 // (Short enough for the Inspector's column; the tooltip says the rest.)
 pub(crate) const KEEP_LABEL: &str = "Keep speed, loop and direction";
 
 /// The switch (`own` = the clip's saved settings, `current` = the layer's now, `name` = the clip's name) and, while
 /// it's on, a line naming what's saved.
-pub(crate) fn keep_with_clip(ui: &mut egui::Ui, own: &mut Option<ClipSettings>, current: ClipSettings, name: &str) {
+pub(crate) fn keep_with_clip(ui: &mut egui::Ui, own: &mut Option<ClipSettings>, at_end: &mut ClipEnd, current: (ClipSettings, ClipEnd), name: &str) {
     let mut on = own.is_some();
     if crate::ui::toggle(ui, &mut on, KEEP_LABEL)
         .on_hover_text("On: this clip's speed, direction (reverse, ping-pong), loop section and BPM sync are saved with it, come back each time it's triggered (on any layer), and changes you make while it plays are saved into it. Off: it plays with the layer's settings")
         .changed()
     {
-        *own = on.then_some(current);
+        *own = on.then_some(current.0);
+        // (Loop on / off is kept too; a clip that has its own "At the end" already keeps that one.)
+        if !on {
+            *at_end = ClipEnd::Layer;
+        } else if at_end.is_layer() {
+            *at_end = current.1;
+        }
         let name = if name.is_empty() { "This clip".to_string() } else { format!("\u{201c}{name}\u{201d}") };
         crate::ui::notice::tell(
             ui.ctx(),

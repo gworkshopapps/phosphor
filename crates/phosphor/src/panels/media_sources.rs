@@ -681,6 +681,7 @@ pub(crate) fn load_more(ui: &mut egui::Ui, view: &MediaView) -> bool {
 
 /// `load_more` with this account's progress on the button itself ("downloading 5 of 12…", then "12 new" beside it):
 /// nothing pops in above the clips (owner, 2026-12-05: "I need better indication of how many have loaded").
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn load_more_for(ui: &mut egui::Ui, view: &MediaView, account: Option<&str>) -> bool {
     let (running, line) = view
         .refresh

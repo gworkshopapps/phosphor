@@ -154,6 +154,7 @@ impl PhosphorApp {
         // playing by itself must make none, or Undo fills with noise and real edits fall off the end.
         println!("UNDO_STEPS {}", self.state.history.steps());
         println!("AUDIO {}", self.state.audio.debug_line());
+        #[cfg(not(target_arch = "wasm32"))]
         println!("EVENTS fired={}", crate::data::EVENTS_FIRED.load(std::sync::atomic::Ordering::Relaxed));
         #[cfg(target_os = "macos")]
         if self.state.vcam.on {

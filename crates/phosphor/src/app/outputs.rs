@@ -243,7 +243,8 @@ impl PhosphorApp {
 
     #[cfg(target_arch = "wasm32")]
     fn web_output_windows(&mut self, open: Vec<(u64, String)>) {
-        let (Some(rs), Some(engine)) = (self.state.render_state.as_ref(), self.state.engine.as_ref()) else { return };
+        let held = self.state.core.lock();
+        let (Some(rs), Some(engine)) = (self.state.render_state.as_ref(), held.engine.as_ref()) else { return };
         let comp = &self.state.comp;
         let open: Vec<(u64, String, (u32, u32))> = open
             .into_iter()
@@ -253,6 +254,7 @@ impl PhosphorApp {
             })
             .collect();
         let shown = self.web_outputs.show(rs, &open, |id| engine.output_texture(id).or_else(|| engine.output()).map(|t| &t.texture));
+        drop(held);
         if !shown.closed.is_empty() {
             let mut map = self.state.output.lock().unwrap();
             for id in &shown.closed {

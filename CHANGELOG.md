@@ -4,6 +4,17 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.85 (2026-12-23)
+- Each movie clip can have its own "At the end": loop, stay on the last picture, go black, or play the next clip. It's
+  in the clip's right-click menu and in the Inspector. "As the layer" (the default) works as before, so your projects
+  play the same.
+- Several clips selected with Shift-click: a change in the right-click menu now goes to all of them, as it already did
+  in the Inspector.
+- "Keep speed, loop and direction" keeps Loop on or off too. Until now two clips on one layer always shared it.
+- Clips show a small mark when they have their own "At the end".
+- The clip settings' lists are no longer cut off at the edge of a narrow Inspector.
+- Cameras on Windows and Linux: a camera that can't be opened says in plain words what to check.
+
 ## 0.5.84 (2026-12-23)
 - Cameras on the Mac: a camera that fails while it's being opened no longer closes Phosphor. The Inspector says what
   to check, and Phosphor keeps trying.

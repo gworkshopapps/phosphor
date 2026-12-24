@@ -41,7 +41,7 @@ impl Composition {
     /// the clips at `to` (layer, slot), for whatever changed. Returns how many settings changed.
     pub fn copy_clip_changes(&mut self, before: &Clip, from: (u64, usize), to: &[(u64, usize)]) -> usize {
         let Some(after) = self.layer(from.0).and_then(|l| l.clips.get(from.1)).cloned() else { return 0 };
-        let (trigger, muted, own) = (after.trigger != before.trigger, after.muted != before.muted, after.own != before.own);
+        let (trigger, muted, own, at_end) = (after.trigger != before.trigger, after.muted != before.muted, after.own != before.own, after.at_end != before.at_end);
         for &(layer, slot) in to.iter().filter(|t| **t != from) {
             if let Some(k) = self.layer_mut(layer).and_then(|l| l.clips.get_mut(slot)).filter(|k| !k.is_empty()) {
                 if trigger {
@@ -53,9 +53,12 @@ impl Composition {
                 if own {
                     k.own.clone_from(&after.own);
                 }
+                if at_end && matches!(k.source, SourceSpec::Movie { .. }) {
+                    k.at_end = after.at_end;
+                }
             }
         }
-        [trigger, muted, own].iter().filter(|c| **c).count()
+        [trigger, muted, own, at_end].iter().filter(|c| **c).count()
     }
 }
 

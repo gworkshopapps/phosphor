@@ -747,7 +747,8 @@ impl MediaManager {
             player.set_sound_device(layer.sound_device.as_deref());
             player.set_playing(layer.playing && layer.enabled);
             player.set_rate(layer.play_rate(player.duration(), comp.bpm) * comp.master_speed.clamp(0.25, 4.0));
-            player.set_looping(layer.looping);
+            let (looping, black_at_end) = layer.ending();
+            player.set_looping(looping);
             let range = player.duration().and_then(|d| layer.loop_range(d, comp.bpm));
             player.set_mode(layer.direction, range);
             if !layer.enabled {
@@ -765,7 +766,7 @@ impl MediaManager {
                 show_frame(engine, &mut self.held, player, layer.id, false, frame);
             }
             // "Black at the end": the last frame goes (the next frame shown, after a seek or restart, brings it back).
-            if layer.black_at_end && player.finished() {
+            if black_at_end && player.finished() {
                 engine.clear_media(layer.id);
             }
             if let Some(err) = player.error() {

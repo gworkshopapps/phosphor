@@ -121,6 +121,8 @@ pub(crate) struct RowOut {
     pub row_midi: Option<(u64, RowAct)>,
     /// A clip's file starred / unstarred in Media.
     pub favorite: Option<(u64, usize)>,
+    /// One of several selected clips changed from its right-click menu, and how it was before.
+    pub edited: Option<(u64, usize, Box<phosphor_engine::Clip>)>,
     /// Stop this layer's clip (`MASTER_ID`: every layer's).
     pub stop: Option<u64>,
     /// Columns to delete (a header's right-click menu).
@@ -440,9 +442,16 @@ pub(crate) fn clip_cells(ui: &mut egui::Ui, grid: &Grid, cx: &mut CellCtx, layer
                 // S = keeps its own speed, loop and direction; wand = has its own effects.
                 let own = if k.own.is_some() { "S" } else { "" };
                 let fx = if !k.effects.is_empty() || k.own.as_ref().is_some_and(|o| o.with_effects) { format!(" {}", icon::MAGIC_WAND) } else { String::new() };
-                let badge = format!("{}{own}{fx}", badge.unwrap_or("")).trim_start().to_string();
+                // What it does at its end, when that's its own choice.
+                let end = match k.at_end {
+                    phosphor_engine::ClipEnd::Layer => String::new(),
+                    phosphor_engine::ClipEnd::Loop => format!(" {}", icon::REPEAT),
+                    phosphor_engine::ClipEnd::Hold | phosphor_engine::ClipEnd::Black => format!(" {}", icon::ARROW_LINE_RIGHT),
+                    phosphor_engine::ClipEnd::Next => format!(" {}", icon::SKIP_FORWARD),
+                };
+                let badge = format!("{}{own}{end}{fx}", badge.unwrap_or("")).trim_start().to_string();
                 if !badge.is_empty() {
-                    p.text(egui::pos2(rect.right() - 4.0, rect.top() + 3.0), egui::Align2::RIGHT_TOP, badge, egui::FontId::monospace(11.0), accent());
+                    p.text(egui::pos2(rect.right() - 4.0, rect.top() + 3.0), egui::Align2::RIGHT_TOP, badge, egui::FontId::proportional(11.0), accent());
                 }
             }
             _ => {
@@ -518,8 +527,18 @@ pub(crate) fn clip_cells(ui: &mut egui::Ui, grid: &Grid, cx: &mut CellCtx, layer
         mapped_badge(ui, &resp, &ControlTarget::TriggerClip { layer: layer.id, slot: c });
         let filled = clip.is_some_and(|k| !k.is_empty());
         let is_movie = clip.is_some_and(|k| matches!(k.source, SourceSpec::Movie { path: Some(_), .. }));
+        let together = if chosen { cx.also_clips.len() } else { 0 };
         resp.right_menu(|ui| {
-            if let Some(act) = clip_editor(ui, layer, c, filled, is_movie) {
+            super::clips::editing_note(ui, together);
+            // (Opened on one of several selected clips: how it plays goes to all of them, as in the Inspector.)
+            let before = layer.clips.get(c).filter(|_| together > 0).cloned();
+            let act = clip_editor(ui, layer, c, filled, is_movie);
+            if let Some(before) = before
+                && layer.clips.get(c).is_some_and(|k| *k != before)
+            {
+                out.edited = Some((layer.id, c, Box::new(before)));
+            }
+            if let Some(act) = act {
                 match act {
                     ClipAct::Trigger => out.triggers.push(Trigger::Clip { layer: layer.id, slot: c }),
                     ClipAct::MatchBeat => out.beat = Some((layer.id, c)),
@@ -541,6 +560,10 @@ pub(crate) fn apply_row_out(ui: &egui::Ui, st: &mut State, out: RowOut, now: f64
     }
     if let Some(on) = out.number_keys {
         st.comp.launch.number_keys = on;
+    }
+    if let Some((layer, c, before)) = out.edited {
+        let to: Vec<_> = st.also_clips.iter().copied().chain(st.selected_clip).collect();
+        st.comp.copy_clip_changes(&before, (layer, c), &to);
     }
     if let Some(id) = out.stop {
         st.stop_clips(id, now);

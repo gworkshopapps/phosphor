@@ -38,6 +38,18 @@ pub fn gzip(text: &[u8]) -> std::io::Result<Vec<u8>> {
     std::io::Write::write_all(&mut gz, text)?;
     gz.finish()
 }
+
+/// A project file's text from its contents, plain or gzip-compressed.
+pub fn project_text(bytes: Vec<u8>) -> std::io::Result<String> {
+    if bytes.starts_with(&GZIP) {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&bytes[..]), &mut text)?;
+        Ok(text)
+    } else {
+        String::from_utf8(bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    }
+}
+
 static COMPRESS: AtomicBool = AtomicBool::new(true);
 static COMPRESS_AUTO: AtomicBool = AtomicBool::new(false);
 

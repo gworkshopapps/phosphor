@@ -204,6 +204,7 @@ impl BenchConfig {
                 ("--select", Some(v)) => cfg.select = v.parse().ok(),
                 ("--ui-shot", Some(v)) => cfg.ui_shot = Some(v),
                 ("--live", Some(v)) => {
+                    #[cfg(not(target_arch = "wasm32"))]
                     crate::media::live::allow_test_pictures();
                     cfg.live = Some(v);
                 }

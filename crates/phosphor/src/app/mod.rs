@@ -1830,13 +1830,12 @@ impl PhosphorApp {
         self.sync_layouts(ctx);
         let st = &mut self.state;
         #[cfg(target_arch = "wasm32")]
-        if let Some((name, json)) = crate::web_files::take_opened() {
-            match Composition::from_json(&json) {
-                Ok(comp) => {
-                    st.load_composition(comp);
-                    st.cloud_project = None;
-                    st.notice = Some(format!("Opened {name}"));
-                }
+        let mut picked = None;
+        #[cfg(target_arch = "wasm32")]
+        if let Some((name, bytes)) = crate::web_files::take_opened() {
+            let read = crate::backups::project_text(bytes).map_err(|e| e.to_string());
+            match read.and_then(|json| Composition::from_json(&json).map_err(|e| e.to_string())) {
+                Ok(comp) => picked = Some(guard::Guarded::Picked(name, Box::new(comp))),
                 Err(e) => st.notice = Some(crate::ui::notice::failure(format!("Couldn't open {name}: {e}"))),
             }
         }
@@ -1882,6 +1881,10 @@ impl PhosphorApp {
             self.apply_account_layouts(&text);
         }
         if let Some(g) = from_account {
+            self.guard(ctx, g);
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(g) = picked {
             self.guard(ctx, g);
         }
     }

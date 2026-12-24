@@ -23,6 +23,9 @@ pub(crate) enum Guarded {
     /// A project file (File › Open, Open Recent, the Projects window, the Finder); `true` = from the Projects
     /// window, which comes back when the file couldn't be opened (so another can be picked).
     OpenFile(String, bool),
+    /// A project file picked in the browser: (its name, the project).
+    #[cfg(target_arch = "wasm32")]
+    Picked(String, Box<Composition>),
 }
 
 /// A bench (`PHOSPHOR_BENCH_ASK=1`) asks as the app does, so `--keys` can show the questions; otherwise a bench does
@@ -65,6 +68,8 @@ fn question(g: &Guarded, showing: usize, edited: bool) -> (String, String, &'sta
         Guarded::Template(k) => replaced(format!("New project from \"{}\"?", phosphor_engine::TEMPLATES.get(*k).map_or("", |t| t.0)), "New project"),
         Guarded::FromAccount(_, name, _) => replaced(format!("Open \"{name}\" from your account?"), "Open"),
         Guarded::OpenFile(path, _) => replaced(format!("Open \"{}\"?", std::path::Path::new(path).file_stem().map_or(path.as_str().into(), |n| n.to_string_lossy())), "Open"),
+        #[cfg(target_arch = "wasm32")]
+        Guarded::Picked(name, _) => replaced(format!("Open \"{}\"?", name.trim_end_matches(".phosphor")), "Open"),
     }
 }
 
@@ -74,6 +79,8 @@ fn needs_asking(g: &Guarded, showing: usize, edited: bool) -> bool {
         Guarded::Quit => showing > 0 || edited,
         Guarded::OutputsOff => showing > 0,
         Guarded::NewProject | Guarded::Import | Guarded::Template(_) | Guarded::FromAccount(..) | Guarded::OpenFile(..) => showing > 0 || edited,
+        #[cfg(target_arch = "wasm32")]
+        Guarded::Picked(..) => showing > 0 || edited,
     }
 }
 
@@ -225,6 +232,10 @@ impl PhosphorApp {
                 st.cloud_project = None;
                 st.notice = Some("New project".into());
             }
+            // (Only the desktop app reads other programs' projects.)
+            #[cfg(target_arch = "wasm32")]
+            Guarded::Import => {}
+            #[cfg(not(target_arch = "wasm32"))]
             Guarded::Import => {
                 if st.mad_import.is_some() {
                     st.finish_mad_import(true);
@@ -251,6 +262,13 @@ impl PhosphorApp {
                 if !st.open_project_file(&path) && from_projects {
                     st.projects.open = true;
                 }
+            }
+            #[cfg(target_arch = "wasm32")]
+            Guarded::Picked(name, comp) => {
+                let newer = comp.made_by_newer();
+                st.load_composition(*comp);
+                st.cloud_project = None;
+                st.notice = Some(if newer { crate::ui::notice::problem(NEWER) } else { format!("Opened {name}") });
             }
         }
     }

@@ -30,7 +30,7 @@ impl State {
         let mut fire: Vec<(u64, usize)> = Vec::new();
         let mut clear: Vec<u64> = Vec::new();
         self.run_collections(now, beats);
-        for layer in self.comp.layers.iter().filter(|l| l.autopilot != phosphor_engine::Autopilot::Off && l.collection.is_none()) {
+        for layer in self.comp.layers.iter().filter(|l| l.goes_on() != phosphor_engine::Autopilot::Off && l.collection.is_none()) {
             let passes = self.core.lock().media.passes(layer.id);
             let run = self.autopilot.entry(layer.id).or_default();
             if run.clip != layer.active_clip {
@@ -45,7 +45,7 @@ impl State {
                 run.started_beats = beats;
             }
             let played = beats - run.started_beats;
-            let due = if layer.autopilot_beats > 0.0 {
+            let due = if layer.autopilot != phosphor_engine::Autopilot::Off && layer.autopilot_beats > 0.0 {
                 played >= layer.autopilot_beats as f64
             } else if let (Some(now_passes), Some(at_start)) = (passes, run.passes) {
                 now_passes > at_start

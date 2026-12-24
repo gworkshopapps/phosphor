@@ -155,7 +155,7 @@ fn repeat_of(listed: &str) -> (&str, u32) {
     }
 }
 
-/// Why a camera on the Mac didn't open, in words that help (the system only says "Input/output error"; the log keeps it).
+/// Why a camera didn't open, in words that help (the system only says "Input/output error"; the log keeps it).
 fn camera_trouble(name: &str, error: &str) -> String {
     // (Logged once: a camera that's away is tried again every few seconds.)
     static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
@@ -426,14 +426,14 @@ pub fn open(name: &str, format: &str, url: &str) -> Result<VideoPlayer, String> 
                 _ => break,
             }
         }
-        return result;
+        return result.map_err(|e| camera_trouble(name, &e));
     }
     // Linux: Video4Linux, by the device the name belongs to now (numbers change when cards are plugged in).
     #[cfg(target_os = "linux")]
     if format == "avfoundation" {
         let device = v4l2_devices().into_iter().find(|(n, _)| n == url).map_or_else(|| url.to_string(), |(_, d)| d);
         let tries: &[&[(&str, &str)]] = &[&[], &[("framerate", "30")]];
-        return VideoPlayer::open_live(name, "v4l2", &device, tries);
+        return VideoPlayer::open_live(name, "v4l2", &device, tries).map_err(|e| camera_trouble(name, &e));
     }
     if format == "avfoundation" {
         // Cameras only open at a frame rate they support; try the common ones. NV12 is what

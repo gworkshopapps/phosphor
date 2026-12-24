@@ -132,9 +132,7 @@ pub(crate) fn inspector(ui: &mut egui::Ui, st: &mut State) {
                 let is_movie = matches!(k.source, SourceSpec::Movie { path: Some(_), .. });
                 let title = format!("{} Clip {} · column {}", icon::SQUARES_FOUR, k.name, c + 1);
                 crate::ui::section(ui, "inspector_clip", title, true, |ui| {
-                    if also_clips > 0 {
-                        ui.horizontal(|ui| hint(ui, format!("Editing {} clips", also_clips + 1)).on_hover_text(format!("How a press plays, sound and own settings go to all of them. Click a clip without Shift / {} to edit just one.", crate::menu::command_key())));
-                    }
+                    super::clips::editing_note(ui, also_clips);
                     if let Some(a) = super::clip_editor(ui, layer, c, true, is_movie) {
                         clip_act = Some((c, a));
                     }
@@ -349,9 +347,9 @@ pub(crate) fn layer_editor(ui: &mut egui::Ui, layer: &mut LayerState, media: &La
             // The clip on the layer can keep these (speed, direction, loop, BPM sync) as its own: they come back
             // whenever it's triggered, on any layer (the same switch as the clip's right-click menu).
             if let Some(slot) = layer.active_slot() {
-                let current = layer.clip_settings();
+                let current = (layer.clip_settings(), phosphor_engine::ClipEnd::of(layer.looping, layer.black_at_end));
                 let clip = &mut layer.clips[slot];
-                super::clip_keep::keep_with_clip(ui, &mut clip.own, current, &clip.name);
+                super::clip_keep::keep_with_clip(ui, &mut clip.own, &mut clip.at_end, current, &clip.name);
             }
             // What the movie is, on one line (all of it on hover; File info in the Media panel can copy it).
             if let Some(info) = &info {
@@ -400,9 +398,15 @@ pub(crate) fn layer_editor(ui: &mut egui::Ui, layer: &mut LayerState, media: &La
                 if crate::ui::command(ui, icon::SKIP_BACK).on_hover_text("Back to the start").clicked() {
                     seek_to = Some(0.0);
                 }
-                toggle(ui, &mut layer.looping, "Loop");
-                if !layer.looping {
-                    toggle(ui, &mut layer.black_at_end, "Black at end").on_hover_text("When the movie ends, show nothing instead of holding its last frame");
+                // (The clip's own "At the end" when it has one, else the layer's.)
+                let was = layer.ending();
+                let (mut looping, mut black) = was;
+                toggle(ui, &mut looping, "Loop");
+                if !looping {
+                    toggle(ui, &mut black, "Black at end").on_hover_text("When the movie ends, show nothing instead of holding its last frame");
+                }
+                if (looping, black) != was {
+                    layer.set_ending(looping, black);
                 }
             });
             ui.horizontal_wrapped(|ui| {

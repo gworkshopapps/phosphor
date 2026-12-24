@@ -38,7 +38,7 @@ impl PhosphorApp {
                 #[cfg(not(target_arch = "wasm32"))]
                 st.dialogs.pick_file(crate::dialogs::Purpose::OpenProject, Some(("Phosphor project or packed show", &["phosphor", crate::pack::EXT])));
                 #[cfg(target_arch = "wasm32")]
-                crate::web_files::pick_text(".phosphor,.json");
+                crate::web_files::pick_file(".phosphor,.json");
             }
             // The browser keeps projects in the account (Download a Copy puts one on the computer); the installed app
             // keeps them in files, and a project that also has a copy in the account keeps that copy up to date.

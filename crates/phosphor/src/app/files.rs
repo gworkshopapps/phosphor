@@ -801,7 +801,11 @@ mod tests {
 /// A picture's outlines as mask shapes over the whole output (0..1): a picture with a see-through background by its
 /// alpha, else by brightness. Traced at most 640 pixels across.
 fn traced_masks(path: &str) -> Result<Vec<Vec<[f32; 2]>>, String> {
-    let img = crate::media::decode_still(path)?.thumbnail(640, 640).to_rgba8();
+    #[cfg(not(target_arch = "wasm32"))]
+    let img = crate::media::decode_still(path)?;
+    #[cfg(target_arch = "wasm32")]
+    let img = image::open(path).map_err(|e| e.to_string())?;
+    let img = img.thumbnail(640, 640).to_rgba8();
     let (w, h) = (img.width() as usize, img.height() as usize);
     let see_through = img.pixels().any(|p| p[3] < 250);
     let rgba: Vec<u8> = img

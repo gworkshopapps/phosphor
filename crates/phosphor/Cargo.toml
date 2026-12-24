@@ -1,6 +1,6 @@
 [package]
 name = "phosphor"
-version = "0.5.84"
+version = "0.5.85"
 license = "GPL-3.0-or-later"
 edition = "2024"
 default-run = "phosphor"
@@ -28,6 +28,8 @@ ab_glyph = "0.2"
 ttf-parser = "0.25"
 epaint_default_fonts = "0.36"
 rustc-demangle = "0.1"
+# Compressed projects (the browser opens them too).
+flate2 = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # HTTPS for the session server (net_tls): not in the browser build (ring doesn't build for wasm without getrandom's js feature).
@@ -68,7 +70,6 @@ if-addrs = "0.15"
 socket2 = "0.6"
 # Reaching a Session from the internet: asks the router to open its port (UPnP IGD; MIT).
 igd-next = "0.18"
-flate2 = "1"
 # Packed shows: one zip with the project and its media (stored entries; only the deflate backend already used).
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 rusty_link = "0.4"

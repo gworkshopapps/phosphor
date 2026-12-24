@@ -66,6 +66,20 @@ pub(crate) enum ClipAct {
     Favorite,
 }
 
+/// Says that the clip settings under it go to `more` other selected clips too (nothing when it's just the one).
+pub(super) fn editing_note(ui: &mut egui::Ui, more: usize) {
+    if more > 0 {
+        ui.horizontal(|ui| hint(ui, format!("Editing {} clips", more + 1)).on_hover_text(format!("How a press plays, sound and own settings go to all of them. Click a clip without Shift / {} to edit just one.", crate::menu::command_key())));
+    }
+}
+
+/// How wide a clip setting's drop-down is: what the row has left (the Inspector can be narrow: it was cut off at the
+/// panel's edge), at most 170.
+fn list_width(ui: &egui::Ui) -> f32 {
+    let around = ui.spacing().icon_width + ui.spacing().button_padding.x * 2.0;
+    (ui.available_width() - around).clamp(60.0, 170.0)
+}
+
 /// One clip's settings: name, trigger (and its MIDI / key mapping), how a press plays it, sound, its own settings,
 /// and store / clear. The clip cell's right-click menu and the Inspector both show this.
 pub(crate) fn clip_editor(ui: &mut egui::Ui, layer: &mut LayerState, c: usize, filled: bool, is_movie: bool) -> Option<ClipAct> {
@@ -92,16 +106,20 @@ pub(crate) fn clip_editor(ui: &mut egui::Ui, layer: &mut LayerState, c: usize, f
                 act = Some(ClipAct::Thumbnail);
             }
         });
-        let current = layer.clip_settings();
+        let current = (layer.clip_settings(), phosphor_engine::ClipEnd::of(layer.looping, layer.black_at_end));
         let (lid, layer_opacity) = (layer.id, layer.opacity);
         let k = layer.clip_slot_mut(c);
         crate::ui::field(ui, "When pressed", |ui| {
-            choice_combo(ui, ("clip_trigger", lid, c), &mut k.trigger, 150.0, false);
+            choice_combo(ui, ("clip_trigger", lid, c), &mut k.trigger, list_width(ui), false);
         });
         if is_movie {
+            crate::ui::field(ui, "At the end", |ui| {
+                choice_combo(ui, ("clip_at_end", lid, c), &mut k.at_end, list_width(ui), false)
+                    .on_hover_text("What this clip does when its movie ends. As the layer: the layer's Loop switch decides. Go black: the layer turns empty, so a layer below it shows. Select several clips (Shift-click) to set them all at once");
+            });
             crate::ui::toggle(ui, &mut k.muted, "Mute sound").on_hover_text("This clip plays without sound, wherever it's triggered");
         }
-        super::clip_keep::keep_with_clip(ui, &mut k.own, current, &k.name);
+        super::clip_keep::keep_with_clip(ui, &mut k.own, &mut k.at_end, current, &k.name);
         // The layer's opacity when this clip plays (off: the clip leaves it alone; on starts at the layer's now).
         let mut sets = k.opacity.is_some();
         if crate::ui::toggle(ui, &mut sets, "Sets the layer's opacity").on_hover_text("When this clip plays, the layer's opacity jumps to this level (off: the clip leaves the opacity as it is)").changed() {

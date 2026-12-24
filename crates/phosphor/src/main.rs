@@ -54,7 +54,7 @@ mod link;
 mod ltc;
 mod os;
 mod calendar;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod backups;
 #[cfg(not(target_arch = "wasm32"))]
 mod net_util;
@@ -163,7 +163,7 @@ mod gdrop;
 mod models;
 #[cfg(not(target_arch = "wasm32"))]
 mod data;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod deep;
 #[cfg(not(target_arch = "wasm32"))]
 mod online;

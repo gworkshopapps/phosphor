@@ -262,6 +262,9 @@ pub struct Clip {
     pub own: Option<ClipSettings>,
     /// This clip plays without sound (wherever it's triggered).
     pub muted: bool,
+    /// What happens when its movie ends (question #435: some clips loop, others don't).
+    #[serde(skip_serializing_if = "crate::ClipEnd::is_layer")]
+    pub at_end: crate::ClipEnd,
     /// The layer's opacity when this clip plays (0..1); None (the default, and every older save) = the clip leaves
     /// the layer's opacity as it is.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -541,6 +541,7 @@ pub(crate) fn apply_acts(st: &mut State, acts: Vec<MediaAct>, now: f64) {
             continue;
         }
         if let MediaAct::Warm(i) = act {
+            #[cfg(not(target_arch = "wasm32"))]
             if let Some(path) = st.comp.media_bin.get(i).map(|m| m.path.clone()) {
                 st.warm_beat(&path);
             }

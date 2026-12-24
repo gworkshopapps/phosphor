@@ -7,7 +7,7 @@ use wasm_bindgen::prelude::*;
 
 thread_local! {
     /// (file name, contents) of a picked file, waiting for the app to take it.
-    static OPENED: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+    static OPENED: RefCell<Option<(String, Vec<u8>)>> = const { RefCell::new(None) };
 }
 
 /// Starts a download of `text` as `name`.
@@ -28,7 +28,7 @@ pub fn download(name: &str, text: &str) -> Result<(), String> {
 }
 
 /// Asks the browser for a file (`accept` like ".phosphor,.json"); it arrives later through `take_opened`.
-pub fn pick_text(accept: &str) {
+pub fn pick_file(accept: &str) {
     let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return };
     let Ok(input) = doc.create_element("input").map(|e| e.unchecked_into::<web_sys::HtmlInputElement>()) else { return };
     input.set_type("file");
@@ -38,10 +38,9 @@ pub fn pick_text(accept: &str) {
         let Some(file) = picked.files().and_then(|f| f.get(0)) else { return };
         let name = file.name();
         wasm_bindgen_futures::spawn_local(async move {
-            if let Ok(text) = wasm_bindgen_futures::JsFuture::from(file.text()).await
-                && let Some(text) = text.as_string()
-            {
-                OPENED.with(|o| *o.borrow_mut() = Some((name, text)));
+            if let Ok(data) = wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await {
+                let bytes = js_sys::Uint8Array::new(&data).to_vec();
+                OPENED.with(|o| *o.borrow_mut() = Some((name, bytes)));
             }
         });
     });
@@ -51,6 +50,6 @@ pub fn pick_text(accept: &str) {
 }
 
 /// The file the user picked, once it has been read.
-pub fn take_opened() -> Option<(String, String)> {
+pub fn take_opened() -> Option<(String, Vec<u8>)> {
     OPENED.with(|o| o.borrow_mut().take())
 }
