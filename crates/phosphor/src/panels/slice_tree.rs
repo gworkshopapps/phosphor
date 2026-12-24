@@ -432,3 +432,58 @@ fn move_menu(ui: &mut egui::Ui, groups: Vec<(u64, String, usize)>, moving: Optio
         }
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every word the list shows for this project's first output, drawn twice (the first frame only measures).
+    fn listed(json: &str) -> Vec<String> {
+        fn words(s: &egui::Shape, out: &mut Vec<String>) {
+            match s {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| words(s, out)),
+                _ => {}
+            }
+        }
+        let mut comp = phosphor_engine::Composition::from_json(json).unwrap();
+        let ctx = egui::Context::default();
+        let mut said = Vec::new();
+        for _ in 0..2 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 900.0))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| slice_rows(ui, &mut comp.outputs[0].mapping, &mut None, &mut Vec::new()));
+            });
+            out.textures_delta.clear();
+            said.clear();
+            out.shapes.iter().for_each(|s| words(&s.shape, &mut said));
+        }
+        said
+    }
+
+    /// Damaged groups (one id twice, groups inside themselves, links to groups that are gone): the list draws, and
+    /// every group, slice and mask has its row. It once walked round such a ring until Phosphor ended.
+    #[test]
+    fn a_damaged_project_is_listed_whole() {
+        let group = |id: u64, parent: Option<u64>| serde_json::json!({"id": id, "parent": parent, "name": format!("Group {id}")});
+        let ring = (vec![group(10, None), group(10, Some(10)), group(20, Some(21)), group(21, Some(20)), group(30, Some(30))], [10, 20, 30]);
+        let gone = (vec![group(10, Some(99)), group(20, Some(22)), group(21, Some(20)), group(22, Some(21)), group(23, Some(22))], [10, 98, 23]);
+        for (groups, links) in [gone, ring] {
+            let mut p: serde_json::Value = serde_json::from_str(include_str!("../../../../media/test/slice_sources.phosphor")).unwrap();
+            let m = &mut p["outputs"][0]["mapping"];
+            let mut want: Vec<String> = groups.iter().map(|g| g["name"].as_str().unwrap().to_string()).collect();
+            m["groups"] = groups.into();
+            for (i, link) in links.iter().enumerate() {
+                m["surfaces"][i]["group"] = (*link).into();
+                m["surfaces"][i]["name"] = format!("Slice no {i}").into();
+                want.push(format!("Slice no {i}"));
+            }
+            let said = listed(&p.to_string());
+            for w in &want {
+                // (A row's words carry its icon and, on a group, how many are in it.)
+                let times = |list: &[String]| list.iter().filter(|s| s.contains(w.as_str())).count();
+                assert_eq!(times(&said), times(&want), "{w} in {said:?}");
+            }
+        }
+    }
+}

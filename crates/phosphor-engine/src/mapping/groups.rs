@@ -160,27 +160,24 @@ impl Mapping {
     /// Drops groups with nothing in them (no slices, masks, or groups that have some; layouts stay even empty) and
     /// links to groups that are gone.
     pub fn prune_groups(&mut self) {
-        let ids: Vec<u64> = self.groups.iter().map(|g| g.id).collect();
-        for s in &mut self.surfaces {
-            if s.group.is_some_and(|g| !ids.contains(&g)) {
-                s.group = None;
-            }
-        }
-        for m in &mut self.masks {
-            if m.group.is_some_and(|g| !ids.contains(&g)) {
-                m.group = None;
-            }
-        }
+        self.drop_dead_links();
         let has = |m: &Mapping, g: u64| {
             m.group(g).is_some_and(|x| x.layout)
                 || m.surfaces.iter().any(|s| s.group.is_some_and(|x| x == g || m.inside(x, g)))
                 || m.masks.iter().any(|k| k.group.is_some_and(|x| x == g || m.inside(x, g)))
         };
-        let keep: Vec<u64> = ids.iter().copied().filter(|g| has(self, *g)).collect();
+        let keep: Vec<u64> = self.groups.iter().map(|g| g.id).filter(|g| has(self, *g)).collect();
         self.groups.retain(|g| keep.contains(&g.id));
-        for g in &mut self.groups {
-            if g.parent.is_some_and(|p| !keep.contains(&p)) {
-                g.parent = None;
+        self.drop_dead_links();
+    }
+
+    /// Slices, masks and groups whose group isn't there come out to the top (the Studio's list would leave them out).
+    fn drop_dead_links(&mut self) {
+        let ids: std::collections::HashSet<u64> = self.groups.iter().map(|g| g.id).collect();
+        let links = self.surfaces.iter_mut().map(|s| &mut s.group).chain(self.masks.iter_mut().map(|m| &mut m.group)).chain(self.groups.iter_mut().map(|g| &mut g.parent));
+        for link in links {
+            if link.is_some_and(|g| !ids.contains(&g)) {
+                *link = None;
             }
         }
     }
@@ -188,6 +185,7 @@ impl Mapping {
     /// Repairs the groups of a mapping read from a file (damaged, edited by hand): a group with an id that's already
     /// taken gets one from `new_id` (what refers to the id stays with the first), and a group that sits inside itself,
     /// also by way of others, comes out to the top. Without this, anything that walks down the groups never ends.
+    /// What names a group that isn't there comes out to the top as well: it plays, but no list would show it.
     pub fn repair_groups(&mut self, mut new_id: impl FnMut() -> u64) {
         let mut taken = std::collections::HashSet::new();
         for g in &mut self.groups {
@@ -201,6 +199,7 @@ impl Mapping {
                 self.groups[i].parent = None;
             }
         }
+        self.drop_dead_links();
     }
 
     /// Whether what sits in `group` shows, and how much: every group up the chain on, their opacities multiplied.
@@ -431,6 +430,32 @@ mod tests {
         let m = &back.outputs[0].mapping;
         assert_eq!((m.groups[0].id, m.groups[1].parent), (10, Some(10)), "what was right stays");
         assert!(back.next_id > m.groups.iter().map(|g| g.id).max().unwrap(), "new things get free ids");
+    }
+
+    #[test]
+    fn what_names_a_missing_group_is_back_in_the_list() {
+        let group = |id, parent| SliceGroup { id, parent, name: format!("{id}"), ..Default::default() };
+        let mut c = crate::Composition { next_id: 50, ..Default::default() };
+        c.outputs.push(crate::OutputConfig { id: 1, mapping: three(), ..Default::default() });
+        let m = &mut c.outputs[0].mapping;
+        // A group in one that's gone, a slice and a mask in one that's gone, and a ring of three with a tail on it.
+        m.groups = vec![group(10, Some(99)), group(20, Some(22)), group(21, Some(20)), group(22, Some(21)), group(23, Some(22))];
+        m.surfaces[0].group = Some(10);
+        m.surfaces[1].group = Some(98);
+        m.surfaces[2].group = Some(23);
+        m.masks.push(Mask { id: 40, group: Some(97), ..Default::default() });
+        let venue = c.venue_json();
+        let back = crate::Composition::from_json(&c.to_json()).unwrap();
+        let mut hall = crate::Composition::default();
+        hall.apply_venue(&venue).unwrap();
+        for m in [&back.outputs[0].mapping, &hall.outputs[0].mapping] {
+            assert_eq!(walk(m, None, 0), 5, "every group is in the list once");
+            let shown = |g: Option<u64>| g.is_none_or(|g| m.group(g).is_some());
+            assert!(m.surfaces.iter().all(|s| shown(s.group)) && m.masks.iter().all(|k| shown(k.group)), "every slice and mask has a row");
+            assert_eq!(m.surfaces[0].group, Some(m.groups[0].id), "links that are right stay");
+            assert_eq!(m.surfaces[2].group, Some(m.groups[4].id));
+            assert_eq!((m.surfaces[1].group, m.masks.last().unwrap().group), (None, None));
+        }
     }
 
     #[test]
