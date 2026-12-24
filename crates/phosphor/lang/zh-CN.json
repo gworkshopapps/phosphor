@@ -4449,7 +4449,7 @@
 "Tip: put an LFO on Rotation (~ button) to spin a layer, or the audio level on Scale to pulse it.": "提示:在旋转上加一个 LFO(~ 按钮)可让图层旋转,或在缩放上加音频电平让它脉动。",
 "Title": "标题",
 "To": "至",
-"To fix problems faster, Phosphor sends a report to its team by itself when it crashes or freezes: the version, your system, the project's shape (counts, no content) and what happened just before (no file, layer or device names). If you're signed in to GWorkshop, the report is linked to your account so we can follow up. When an update downloads, it also sends an anonymous count (just the version numbers). Reports are kept 30 days.": "为了更快地修复问题，Phosphor 在崩溃或卡死时会自动向团队发送一份报告：版本、你的系统、项目结构（只有数量，不含内容）以及之前刚发生的事情（不含文件、图层或设备名称）。如果你已登录 GWorkshop，报告会关联到你的帐户，方便我们跟进。下载更新时，它还会发送一个匿名计数（只有版本号）。报告保留 30 天。",
+"To fix problems faster, Phosphor sends a report to its team by itself when it crashes or freezes: the version, your system, the project's shape (counts, no content) and what happened just before, with what Windows itself noted about it (no file, layer or device names). If you're signed in to GWorkshop, the report is linked to your account so we can follow up. When an update downloads, it also sends an anonymous count (just the version numbers). Reports are kept 30 days.": "为了更快地修复问题，Phosphor 在崩溃或卡死时会自动向团队发送一份报告：版本、你的系统、项目结构（只有数量，不含内容）以及之前刚发生的事情，以及 Windows 自己对此的记录（不含文件、图层或设备名称）。如果你已登录 GWorkshop，报告会关联到你的帐户，方便我们跟进。下载更新时，它还会发送一个匿名计数（只有版本号）。报告保留 30 天。",
 "To paste onto another value": "粘贴到另一个值上",
 "To the next key": "到下一个关键帧",
 "To the start": "到开头",

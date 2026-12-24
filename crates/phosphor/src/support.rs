@@ -344,7 +344,7 @@ pub fn problem_reports_toggle(ui: &mut egui::Ui, st: &mut State) -> egui::Respon
 }
 
 /// What Phosphor sends by itself, in plain words (the notice, the Privacy section and the switch's tooltip).
-const SHARING_HELP: &str = "To fix problems faster, Phosphor sends a report to its team by itself when it crashes or freezes: the version, your system, the project's shape (counts, no content) and what happened just before (no file, layer or device names). If you're signed in to GWorkshop, the report is linked to your account so we can follow up. When an update downloads, it also sends an anonymous count (just the version numbers). Reports are kept 30 days.";
+const SHARING_HELP: &str = "To fix problems faster, Phosphor sends a report to its team by itself when it crashes or freezes: the version, your system, the project's shape (counts, no content) and what happened just before, with what Windows itself noted about it (no file, layer or device names). If you're signed in to GWorkshop, the report is linked to your account so we can follow up. When an update downloads, it also sends an anonymous count (just the version numbers). Reports are kept 30 days.";
 
 /// The Privacy section (settings menu): the switch, what it means, and "Delete my reports".
 pub fn privacy_section(ui: &mut egui::Ui, st: &mut State) {

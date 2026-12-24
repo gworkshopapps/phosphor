@@ -174,6 +174,11 @@ mod tests {
         let read = || std::fs::read_to_string(previous_in(&dir, &ours)).unwrap();
         assert_eq!(read(), "long ago", "still running, for all this copy knows");
         drop((ended, late));
+        // (A program another test starts right now holds a copy of the lock until it's under way.)
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while read() == "long ago" && std::time::Instant::now() < until {
+            pause();
+        }
         assert_eq!(read(), "the run that ended");
         let _ = std::fs::remove_dir_all(dir);
     }
