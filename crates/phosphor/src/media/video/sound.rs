@@ -1332,35 +1332,38 @@ mod tests {
         });
         let c = clip.clone();
         let t = std::thread::spawn(move || track.run(&c));
-        let mut samples = Vec::new();
-        for _ in 0..200 {
-            std::thread::sleep(Duration::from_millis(5));
-            if let Ok(mut b) = clip.buf.lock() {
-                samples.extend(b.drain(..));
+        // Half a second of what plays from here.
+        let listen = |rate: usize| {
+            let mut heard = Vec::new();
+            for _ in 0..200 {
+                std::thread::sleep(Duration::from_millis(5));
+                if let Ok(mut b) = clip.buf.lock() {
+                    heard.extend(b.drain(..));
+                }
+                if heard.len() >= rate / 2 * 2 {
+                    break;
+                }
             }
-            if samples.len() >= 48_000 / 2 * 2 {
-                break;
-            }
-        }
+            heard
+        };
+        let samples = listen(48_000);
+        // (A second jump to compare with: a file's first one can land up to a sound block after its target, 21 ms.)
+        clip.follow.lock().unwrap().generation = 2;
+        std::thread::sleep(Duration::from_millis(60));
+        clip.follow.lock().unwrap().generation = 3;
+        std::thread::sleep(Duration::from_millis(20));
+        let before = listen(48_000);
         // The output went away and another one took over, at another rate: the sound goes on at that one, in pitch
         // (the beep comes as long after the jump as before).
         OUT_RATE.store(44_100, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(60));
-        clip.follow.lock().unwrap().generation = 2;
-        let mut again = Vec::new();
-        for _ in 0..200 {
-            std::thread::sleep(Duration::from_millis(5));
-            if let Ok(mut b) = clip.buf.lock() {
-                again.extend(b.drain(..));
-            }
-            if again.len() >= 44_100 / 2 * 2 {
-                break;
-            }
-        }
+        clip.follow.lock().unwrap().generation = 4;
+        std::thread::sleep(Duration::from_millis(20));
+        let again = listen(44_100);
         clip.quit.store(true, Ordering::Relaxed);
         t.join().unwrap();
         let starts = |s: &[f32], rate: f64| s.chunks(2).position(|f| f[0].abs() > 0.1).expect("beep heard") as f64 / rate;
-        let (was, now) = (starts(&samples, 48_000.0), starts(&again, 44_100.0));
+        let (was, now) = (starts(&before, 48_000.0), starts(&again, 44_100.0));
         assert!((was - now).abs() < 0.003, "the beep comes after {now:.4} s on the new output, {was:.4} s on the old one");
         let first_loud = samples.chunks(2).position(|f| f[0].abs() > 0.1).expect("beep heard");
         let at = first_loud as f64 / 48_000.0;
