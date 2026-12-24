@@ -15,6 +15,7 @@ Clips and layers
   no longer copy their changes, and the other layers keep their own clip effects, dials and position.
 - With several clips selected, opacity goes to all of them, and changing one setting leaves their other settings alone.
 - Clips played on another layer, and copies of a layer, keep their mute, their ending and their look.
+- Dials on a clip still work in a clip bank you import.
 - Deleting a column moves laser looks and links along with the clips.
 - Collections keep going when Launch is set to the next beat or bar, and Stop puts the layer's autopilot back.
 - A comp that's switched off no longer plays its sound.
@@ -34,6 +35,7 @@ Mapping, outputs, lasers and lights
 - Window, Open window and Send to switch an output on that was off.
 - Playing a DMX recording switches Send on.
 - A deleted laser look stays dark and is shown as "(removed look)".
+- A mask riding on a curved slice follows the curve. Masks in the shows you have stay where you put them.
 - Align, Fill, Mirror and Reset corners work on meshes, curves and moved slices.
 - An .obj file chosen again after you edited it shows its new shape.
 

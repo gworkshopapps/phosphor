@@ -2337,6 +2337,7 @@
 "Load": "Yükle",
 "Load {0} more": "{0} tane daha yükle",
 "Loaded": "Yüklendi",
+"Loading…": "Yükleniyor…",
 "LocalHostName": "LocalHostName",
 "Lock": "Kilitle",
 "Lock Controls… / Unlock": "Kontrolleri Kilitle… / Kilidi Aç",

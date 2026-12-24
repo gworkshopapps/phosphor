@@ -2337,6 +2337,7 @@
 "Load": "불러오기",
 "Load {0} more": "{0}개 더 불러오기",
 "Loaded": "불러옴",
+"Loading…": "불러오는 중…",
 "LocalHostName": "LocalHostName",
 "Lock": "잠금",
 "Lock Controls… / Unlock": "컨트롤 잠금… / 잠금 해제",

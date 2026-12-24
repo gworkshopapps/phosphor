@@ -2337,6 +2337,7 @@
 "Load": "Wczytaj",
 "Load {0} more": "Wczytaj {0} więcej",
 "Loaded": "Wczytano",
+"Loading…": "Wczytywanie…",
 "LocalHostName": "LocalHostName",
 "Lock": "Zablokuj",
 "Lock Controls… / Unlock": "Zablokuj sterowanie… / Odblokuj",

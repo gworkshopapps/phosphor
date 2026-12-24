@@ -2337,6 +2337,7 @@
 "Load": "Carregar",
 "Load {0} more": "Carregar mais {0}",
 "Loaded": "Carregado",
+"Loading…": "Carregando…",
 "LocalHostName": "LocalHostName",
 "Lock": "Travar",
 "Lock Controls… / Unlock": "Travar Controles… / Destravar",

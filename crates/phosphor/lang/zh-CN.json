@@ -2337,6 +2337,7 @@
 "Load": "载入",
 "Load {0} more": "再载入 {0} 个",
 "Loaded": "已载入",
+"Loading…": "正在载入…",
 "LocalHostName": "LocalHostName",
 "Lock": "锁定",
 "Lock Controls… / Unlock": "锁定控制… / 解锁",

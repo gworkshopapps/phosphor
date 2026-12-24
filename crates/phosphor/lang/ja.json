@@ -2337,6 +2337,7 @@
 "Load": "読み込み",
 "Load {0} more": "さらに{0}件を読み込み",
 "Loaded": "読み込み済み",
+"Loading…": "読み込み中…",
 "LocalHostName": "LocalHostName",
 "Lock": "ロック",
 "Lock Controls… / Unlock": "コントロールをロック… / ロック解除",
