@@ -52,7 +52,7 @@ pub(crate) fn stack(ui: &mut egui::Ui, st: &mut State) {
     let aspect = grid.aspect;
     let strip_w = strip_width(ui.available_width());
     let feeds = super::layers::feed_choices(&st.comp);
-    let others = other_comps(&st.comp);
+    let others = comp_choices(&st.comp);
     let any_solo = st.comp.layers.iter().any(|l| l.enabled && l.solo);
     let mut acts = StackActs::default();
     let adding = ui.input(|i| i.modifiers.shift || i.modifiers.command);
@@ -244,6 +244,10 @@ fn stack_toolbar(ui: &mut egui::Ui, st: &mut State, now: f64) {
     if group_selected {
         let sel = selected_layers(st);
         if let Some(gid) = st.comp.create_group(&sel) {
+            let left = sel.iter().filter(|id| st.comp.layer(**id).is_some_and(|l| l.parent != Some(gid))).count();
+            if left > 0 {
+                st.notice = Some(format!("A group is in one comp: {left} of the layers you picked are in another, so they stay where they were"));
+            }
             st.selected = Some(gid);
             st.also_selected.clear();
         }
@@ -378,7 +382,7 @@ fn layer_strip(ui: &mut egui::Ui, layer: &mut LayerState, s: &Strip, out: &mut R
                         Level::percent(&mut layer.opacity, "Opacity").modulation(&mut layer.opacity_mod).target(ControlTarget::LayerOpacity(layer.id)).width(w).show(ui);
                         match layer.mixer.as_deref().and_then(shaders::mixer) {
                             Some(d) => {
-                                hint(ui, format!("{} {}", icon::INTERSECT, d.name)).on_hover_text("Blended by this FFGL mixer (Inspector › Mixer plugin)");
+                                hint(ui, format!("{} {}", icon::INTERSECT, d.name)).on_hover_text("Blended by this FFGL mixer (Inspector › Blend shader)");
                             }
                             None => {
                                 choice_combo(ui, ("stack_blend", layer.id), &mut layer.blend, 62.0, true);
@@ -456,7 +460,7 @@ fn layer_menu(ui: &mut egui::Ui, layer: &mut LayerState, others: &[(u64, String)
     if crate::ui::danger_button(ui, "Clear source").clicked() {
         act(ui, LayerAction::ClearSource);
     }
-    if let Some(c) = move_to_comp_menu(ui, others) {
+    if let Some(c) = move_to_comp_menu(ui, others, layer.comp) {
         o.action = Some(LayerAction::MoveToComp(c));
     }
     ui.separator();

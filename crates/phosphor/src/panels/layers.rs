@@ -48,7 +48,7 @@ pub(crate) fn layers(ui: &mut egui::Ui, st: &mut State) {
     let output_tex = st.texture;
     let any_solo = st.comp.layers.iter().any(|l| l.enabled && l.solo);
     let feeds = feed_choices(&st.comp);
-    let others = other_comps(&st.comp);
+    let others = comp_choices(&st.comp);
     // (Each layer's media problem, read once: the players are shared with the render thread.)
     let media_errors = st.core.lock().media.errors.clone();
     let State { comp, selected, also_selected, layer_textures, .. } = st;
@@ -465,10 +465,10 @@ pub(crate) fn layer_card(
                     });
                 }
                 crate::ui::toolbar(ui, |ui| {
-                    // A mixer plugin blends it instead of its blend mode (Inspector › Mixer plugin).
+                    // A mixer plugin blends it instead of its blend mode (Inspector › Blend shader).
                     match layer.mixer.as_deref().and_then(shaders::mixer) {
                         Some(d) => {
-                            hint(ui, format!("{} {}", icon::INTERSECT, d.name)).on_hover_text("Blended by this FFGL mixer (Inspector › Mixer plugin)");
+                            hint(ui, format!("{} {}", icon::INTERSECT, d.name)).on_hover_text("Blended by this FFGL mixer (Inspector › Blend shader)");
                         }
                         None => {
                             choice_combo(ui, ("blend", layer.id), &mut layer.blend, 104.0, false);
@@ -543,7 +543,7 @@ pub(crate) fn layer_card(
         if let Some(a) = arrange_items(ui) {
             action = Some(a);
         }
-        if let Some(c) = move_to_comp_menu(ui, other_comps) {
+        if let Some(c) = move_to_comp_menu(ui, other_comps, layer.comp) {
             action = Some(LayerAction::MoveToComp(c));
         }
         ui.separator();
@@ -646,18 +646,19 @@ pub(crate) fn source_picker(ui: &mut egui::Ui, layer: &mut LayerState, feeds: &[
                 return;
             }
             if crate::ui::pick_item(ui, layer.source == SourceSpec::None, "No source").clicked() {
-                layer.source = SourceSpec::None;
+                layer.set_source(SourceSpec::None);
             }
             if crate::ui::pick_item(ui, matches!(layer.source, SourceSpec::Text(_)), label(icon::TEXT_T, "Text")).on_hover_text("Words on the layer: type them in the Inspector").clicked() && !matches!(layer.source, SourceSpec::Text(_)) {
-                layer.source = SourceSpec::Text(crate::text::default_style());
+                layer.set_source(SourceSpec::Text(crate::text::default_style()));
             }
             ui.menu_button(label(icon::ARROW_BEND_DOWN_RIGHT, "From another layer"), |ui| {
                 help(ui, "Use another layer's finished picture (with its effects), or the program for video feedback.");
                 // (Not itself, nor its own comp: with two or more comps every layer names its comp, `normalize_comps`.)
-                for (id, name, _) in feeds.iter().filter(|(id, ..)| *id != layer.id && Some(*id) != layer.comp) {
+                let (own, own_comp) = (layer.id, layer.comp);
+                for (id, name, _) in feeds.iter().filter(|(id, ..)| *id != own && Some(*id) != own_comp) {
                     let active = matches!(&layer.source, SourceSpec::Feed { id: cur, before_fx: false, .. } if cur == id);
                     if crate::ui::pick_item(ui, active, name).clicked() {
-                        layer.source = SourceSpec::Feed { id: *id, name: name.clone(), before_fx: false };
+                        layer.set_source(SourceSpec::Feed { id: *id, name: name.clone(), before_fx: false });
                         ui.close();
                     }
                 }
@@ -669,7 +670,7 @@ pub(crate) fn source_picker(ui: &mut egui::Ui, layer: &mut LayerState, feeds: &[
                     for (id, name, _) in plain {
                         let active = matches!(&layer.source, SourceSpec::Feed { id: cur, before_fx: true, .. } if cur == id);
                         if crate::ui::pick_item(ui, active, format!("{name} (before effects)")).clicked() {
-                            layer.source = SourceSpec::Feed { id: *id, name: format!("{name} (before effects)"), before_fx: true };
+                            layer.set_source(SourceSpec::Feed { id: *id, name: format!("{name} (before effects)"), before_fx: true });
                             ui.close();
                         }
                     }
@@ -677,7 +678,7 @@ pub(crate) fn source_picker(ui: &mut egui::Ui, layer: &mut LayerState, feeds: &[
                 // A layer feeding on itself = trails / feedback of its own previous frame.
                 let me = matches!(&layer.source, SourceSpec::Feed { id, .. } if *id == layer.id);
                 if crate::ui::pick_item(ui, me, "Itself (previous frame)").clicked() {
-                    layer.source = SourceSpec::Feed { id: layer.id, name: "itself".into(), before_fx: false };
+                    layer.set_source(SourceSpec::Feed { id: layer.id, name: "itself".into(), before_fx: false });
                     ui.close();
                 }
             });
@@ -697,12 +698,12 @@ pub(crate) fn source_picker(ui: &mut egui::Ui, layer: &mut LayerState, feeds: &[
                     _ => None,
                 };
                 if crate::ui::pick_item(ui, now.as_deref() == Some(""), "Changing (a new one every 20-40 s)").clicked() {
-                    layer.source = crate::gdrop::source(None);
+                    layer.set_source(crate::gdrop::source(None));
                     ui.close();
                 }
                 for p in crate::gdrop::presets() {
                     if crate::ui::pick_item(ui, now.as_deref() == Some(p), p).clicked() {
-                        layer.source = crate::gdrop::source(Some(p));
+                        layer.set_source(crate::gdrop::source(Some(p)));
                         ui.close();
                     }
                 }
@@ -918,7 +919,7 @@ pub(crate) fn apply_layer_action(st: &mut State, id: u64, action: LayerAction, n
         LayerAction::Monitor => st.new_monitor = Some(MonitorSource::Layer(id)),
         LayerAction::ClearSource => {
             if let Some(l) = st.comp.layer_mut(id) {
-                l.source = SourceSpec::None;
+                l.set_source(SourceSpec::None);
             }
         }
         LayerAction::Launch(source) => {

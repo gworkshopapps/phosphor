@@ -119,7 +119,10 @@ pub(crate) fn clip_editor(ui: &mut egui::Ui, layer: &mut LayerState, c: usize, f
             });
             crate::ui::toggle(ui, &mut k.muted, "Mute sound").on_hover_text("This clip plays without sound, wherever it's triggered");
         }
-        super::clip_keep::keep_with_clip(ui, &mut k.own, &mut k.at_end, current, &k.name);
+        // (Speed, loop and direction are a movie's; a picture that has them saved can still let go of them.)
+        if is_movie || k.own.is_some() {
+            super::clip_keep::keep_with_clip(ui, &mut k.own, &mut k.at_end, current, &k.name);
+        }
         // The layer's opacity when this clip plays (off: the clip leaves it alone; on starts at the layer's now).
         let mut sets = k.opacity.is_some();
         if crate::ui::toggle(ui, &mut sets, "Sets the layer's opacity").on_hover_text("When this clip plays, the layer's opacity jumps to this level (off: the clip leaves the opacity as it is)").changed() {
@@ -507,7 +510,7 @@ fn row_header(ui: &mut egui::Ui, layer: &mut phosphor_engine::LayerState, thumb:
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let r = crate::ui::small_command(ui, RichText::new(icon::STOP).color(accent())).on_hover_text("Stop stepping through the collection (what's showing stays)");
                 if r.clicked() {
-                    layer.collection = None;
+                    layer.stop_collection();
                 }
                 ui.label(RichText::new(format!("{} {c} · {when}", icon::BOOKMARKS_SIMPLE)).small().color(accent())).on_hover_text("Playing a collection by itself (order and timing: Inspector)");
             });

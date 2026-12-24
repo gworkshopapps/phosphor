@@ -25,6 +25,17 @@ pub(crate) fn layer_windows(ui: &mut egui::Ui, st: &mut State) {
         let core = st.core.lock();
         st.comp.layers.iter().map(|l| (l.id, (core.media.video_info(l.id), core.media.position(l.id), core.media.has_sound(l.id)))).collect()
     };
+    // Chapters and how far Match the beat is, as in the Inspector.
+    let mut more: HashMap<u64, (Vec<(f64, String)>, bool, Option<(f32, f32)>)> = {
+        let core = st.core.lock();
+        st.comp.layers.iter().map(|l| (l.id, (core.media.chapters(l.id), false, None))).collect()
+    };
+    for l in &st.comp.layers {
+        if let Some(m) = more.get_mut(&l.id) {
+            (m.1, m.2) = super::inspector::beat_state(st, &l.source);
+        }
+    }
+    let mut reloads: Vec<String> = Vec::new();
     let comp_inherited: HashMap<u64, Vec<(String, String, bool)>> = st.comp.layers.iter().map(|l| (l.id, st.comp.inherited_effects(l.id))).collect();
     let any_solo = st.comp.layers.iter().any(|l| l.enabled && l.solo);
     let numbers = super::inspector::number_choices(&st.comp);
@@ -83,8 +94,14 @@ pub(crate) fn layer_windows(ui: &mut egui::Ui, st: &mut State) {
                         crate::ui::column_scroll(ui).id_salt(("lw_scroll", id)).auto_shrink(false).show(ui, |ui| {
                             ui.spacing_mut().slider_width = (ui.available_width() - 150.0).max(70.0);
                             let (info, position, has_sound) = media.get(&id).cloned().unwrap_or((None, None, false));
-                            let m = LayerMedia { info: info.as_deref(), trouble: None, canvas: canvases.get(&id).copied().unwrap_or((1920, 1080)), position, has_sound, beat_pending: false, beat: None, bpm, chapters: Vec::new(), reload: Default::default(), text_file: Default::default(), match_beat: Default::default(), inherited: comp_inherited.get(&id).cloned().unwrap_or_default(), speed_above: false, favorite: None, star: Default::default(), numbers: numbers.clone() };
+                            let (chapters, beat_pending, beat) = more.remove(&id).unwrap_or_default();
+                            let m = LayerMedia { info: info.as_deref(), trouble: None, canvas: canvases.get(&id).copied().unwrap_or((1920, 1080)), position, has_sound, beat_pending, beat, bpm, chapters, reload: Default::default(), text_file: Default::default(), match_beat: Default::default(), inherited: comp_inherited.get(&id).cloned().unwrap_or_default(), speed_above: false, favorite: None, star: Default::default(), numbers: numbers.clone() };
                             let (fx, seek) = layer_editor(ui, layer, &m, clipboard_len, None);
+                            if m.reload.get()
+                                && let Some(p) = phosphor_engine::file_of(&layer.source)
+                            {
+                                reloads.push(p.to_string());
+                            }
                             if m.match_beat.get() {
                                 beat_requests.push(id);
                             }
@@ -109,6 +126,9 @@ pub(crate) fn layer_windows(ui: &mut egui::Ui, st: &mut State) {
     let now = ui.ctx().input(|i| i.time);
     for (id, t) in seeks {
         st.core.lock().media.scrub(id, t);
+    }
+    for path in reloads {
+        st.core.lock().media.reload(&st.comp, &path);
     }
     for (id, q) in quick {
         st.quick_on(q, Some(id), now);

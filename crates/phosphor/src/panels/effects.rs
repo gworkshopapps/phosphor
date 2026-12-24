@@ -78,8 +78,19 @@ fn effects_list_body(ui: &mut egui::Ui, heading: &str, empty: &str, effects: &mu
     let mut duplicate: Option<usize> = None;
     let mut drop: Option<(u64, u64)> = None;
     let count = effects.len();
+    // (An effect dragged from another list can't land in this one.)
+    let ids: Vec<u64> = effects.iter().map(|e| e.id).collect();
     for (i, fx) in effects.iter_mut().enumerate() {
-        let Some(desc) = shaders::effect(&fx.effect) else { continue };
+        let Some(desc) = shaders::effect(&fx.effect) else {
+            // Its shader isn't here (another computer's): still shown, so it can be taken off.
+            ui.horizontal(|ui| {
+                if crate::ui::small_command(ui, icon::X).on_hover_text("Remove this effect").clicked() {
+                    remove = Some(i);
+                }
+                ui.colored_label(crate::theme::WARN, format!("{} (its shader isn't on this computer)", fx.effect));
+            });
+            continue;
+        };
         let fill = if fx.enabled { ui.visuals().faint_bg_color } else { ui.visuals().panel_fill };
         let frame = egui::Frame::group(ui.style()).fill(fill).corner_radius(6).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -103,6 +114,7 @@ fn effects_list_body(ui: &mut egui::Ui, heading: &str, empty: &str, effects: &mu
                         fx.values = desc.defaults();
                         fx.mods.clear();
                         fx.mix = 1.0;
+                        fx.blend = phosphor_engine::BlendMode::Normal;
                         ui.close();
                     }
                     if crate::ui::command(ui, label(icon::COPY, "Duplicate")).clicked() {
@@ -179,7 +191,7 @@ fn effects_list_body(ui: &mut egui::Ui, heading: &str, empty: &str, effects: &mu
         if let Some(p) = crate::ui::drop_payload::<FxDrag>(&frame.response) {
             drop = Some((p.0, fx.id));
         }
-        if frame.response.dnd_hover_payload::<FxDrag>().is_some_and(|p| p.0 != fx.id) {
+        if frame.response.dnd_hover_payload::<FxDrag>().is_some_and(|p| p.0 != fx.id && ids.contains(&p.0)) {
             ui.painter().rect_stroke(frame.response.rect, 6.0, Stroke::new(2.0, accent()), StrokeKind::Outside);
         }
     }

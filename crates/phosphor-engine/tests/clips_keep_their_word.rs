@@ -114,3 +114,102 @@ fn a_converted_file_takes_the_originals_place() {
     assert_eq!((m.name.as_str(), m.path.as_str(), m.favorite, m.collections.len()), ("a_hap.mov", "/v/a_hap.mov", true, 1));
     assert_eq!(c.media_paths(), ["/v/a_hap.mov"]);
 }
+
+/// A source picked by hand (or cleared) ends the clip that played: it isn't lit, muting or saving into any more.
+#[test]
+fn a_source_picked_by_hand_ends_the_clip() {
+    let mut c = Composition::default();
+    let id = c.add_layer().id;
+    c.place_clips(id, 0, vec![("a".into(), SourceSpec::Movie { name: "a".into(), path: Some("/a.mov".into()) })]);
+    for by_hand in [|l: &mut LayerState| l.set_source(SourceSpec::None), |l: &mut LayerState| l.set_generator("plasma")] {
+        c.press_clip(id, 0, 0.0);
+        assert!(c.layer(id).unwrap().active_clip.is_some());
+        by_hand(c.layer_mut(id).unwrap());
+        assert_eq!(c.layer(id).unwrap().active_clip, None);
+    }
+}
+
+/// Stop puts the autopilot back as it was before the collection took the layer.
+#[test]
+fn stopping_a_collection_puts_the_autopilot_back() {
+    let mut l = LayerState::default();
+    l.play_collection("Drops");
+    l.play_collection("Builds");
+    assert_eq!((l.collection.as_deref(), l.autopilot), (Some("Builds"), Autopilot::Next));
+    l.stop_collection();
+    assert_eq!((l.collection.clone(), l.autopilot), (None, Autopilot::Off), "the next clip you play stays");
+    // Stopped twice, or never started: nothing changes.
+    l.autopilot = Autopilot::Random;
+    l.stop_collection();
+    assert_eq!(l.autopilot, Autopilot::Random);
+}
+
+/// "Live" means in the show: its group and comp count, and only a solo in its own comp hides it.
+#[test]
+fn live_counts_the_group_the_comp_and_its_own_solo() {
+    let mut c = Composition::default();
+    let a = c.add_layer().id;
+    let b = c.add_layer().id;
+    let g = c.create_group(&[a]).unwrap();
+    assert!(c.layer_live(a) && c.layer_live(b));
+    c.group_mut(g).unwrap().enabled = false;
+    assert!(!c.layer_live(a) && c.layer_live(b));
+    assert_eq!(c.held_back(a), Some(HeldBack::Group(c.group(g).unwrap().name.clone())));
+    c.group_mut(g).unwrap().enabled = true;
+    // A solo in another comp, or on a layer that's off, doesn't touch this one.
+    c.add_comp("Two");
+    let other = c.add_layer().id;
+    assert_ne!(c.comp_of(c.layer(other).unwrap()), c.comp_of(c.layer(a).unwrap()));
+    c.layer_mut(other).unwrap().solo = true;
+    assert!(c.layer_live(a) && c.layer_live(other));
+    c.layer_mut(b).unwrap().solo = true;
+    assert!(!c.layer_live(a));
+    c.layer_mut(b).unwrap().enabled = false;
+    assert!(c.layer_live(a));
+}
+
+/// Shuffle moves settings round where they are (not back to the defaults), and by nothing at 0.
+#[test]
+fn shuffle_stays_near_where_the_look_is() {
+    let desc = phosphor_engine::shaders::generator("plasma").unwrap();
+    let edge: Vec<f32> = desc.params.iter().map(|p| p.max).collect();
+    let mut dice = Dice::new(7);
+    let mut same = edge.clone();
+    phosphor_engine::shuffle_values(desc.params, &mut same, 0.0, &mut dice);
+    assert_eq!(same, edge, "a look you set up stays");
+    // A setting the project doesn't have yet starts at its default.
+    let mut none = Vec::new();
+    phosphor_engine::shuffle_values(desc.params, &mut none, 0.0, &mut dice);
+    assert_eq!(none, desc.defaults());
+}
+
+/// Stop the Motion: nothing moves by itself any more, and no clip brings its motion back.
+#[test]
+fn stop_the_motion_stops_all_of_it() {
+    let mut c = Composition::default();
+    let id = c.add_layer().id;
+    let mut dice = Dice::new(3);
+    c.surprise(0.0, &mut dice);
+    c.fill_variations(id, 4, &mut dice);
+    let l = c.layer_mut(id).unwrap();
+    (l.opacity_mod, l.transform.x_mod) = (Some(Modulation::default()), Some(Modulation::default()));
+    c.master_fade_mod = Some(Modulation::default());
+    let mut blur = c.new_effect("blur").unwrap();
+    blur.mods.push(ParamMod { index: 0, m: Modulation::default() });
+    c.master_effects.push(blur.clone());
+    c.layer_mut(id).unwrap().clip_effects.push(blur);
+    c.still();
+    let l = c.layer(id).unwrap();
+    assert!(l.opacity_mod.is_none() && l.transform.x_mod.is_none() && l.generator_mods.is_empty() && c.master_fade_mod.is_none());
+    assert!(l.clips.iter().all(|k| k.mods.is_empty() && k.effects.iter().all(|e| e.mods.is_empty())));
+    assert!(c.all_effects().all(|e| e.mods.is_empty()));
+}
+
+/// BPM sync says when the beats ask for a speed no movie can play at.
+#[test]
+fn bpm_sync_says_when_it_cant_keep_up() {
+    let l = LayerState { sync_beats: 4.0, ..Default::default() };
+    assert_eq!(l.sync_out_of_reach(Some(60.0), 120.0), Some(30.0), "a minute in two seconds");
+    assert_eq!(l.sync_out_of_reach(Some(2.0), 120.0), None);
+    assert_eq!(l.sync_out_of_reach(Some(8.0), 120.0), None, "4× is still played");
+}

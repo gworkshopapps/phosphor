@@ -8,6 +8,7 @@
 //! site's GIF before any MP4, and GIF / image posts yt-dlp doesn't handle (Tumblr, Imgur…) go to gallery-dl, which
 //! keeps the originals. X and Instagram only have MP4s (X turns GIFs into MP4s on upload).
 
+
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -15,6 +16,13 @@ use std::sync::mpsc;
 
 /// Browsers yt-dlp can take a sign-in from (`--cookies-from-browser`).
 pub const BROWSERS: [&str; 5] = ["safari", "chrome", "brave", "firefox", "edge"];
+
+/// Said wherever yt-dlp is missing.
+pub const NEEDS_YTDLP: &str = if cfg!(target_os = "macos") {
+    "Needs yt-dlp (free): in Terminal, brew install yt-dlp, or get it from github.com/yt-dlp/yt-dlp (put it in Phosphor's bin folder)."
+} else {
+    "Needs yt-dlp (free): get it from github.com/yt-dlp/yt-dlp and put it in Phosphor's bin folder."
+};
 
 /// yt-dlp: Phosphor's own copy, Homebrew's, or one on the PATH.
 pub fn find_ytdlp() -> Option<PathBuf> {
@@ -265,7 +273,7 @@ impl Job {
 /// Blocking: call off the UI thread.
 pub fn live_url(page: &str) -> Result<String, String> {
     let page = web_link(page).ok_or(NOT_A_LINK)?;
-    let tool = find_ytdlp().ok_or("needs yt-dlp (free): brew install yt-dlp")?;
+    let tool = find_ytdlp().ok_or(NEEDS_YTDLP)?;
     let out = crate::os::command(tool).args(["-f", "bv[height<=1080]/b[height<=1080]/bv/b", "--print", "%(url)s", "--", page.as_str()]).output().map_err(|_| "couldn't start yt-dlp".to_string())?;
     if !out.status.success() {
         return Err(reason(&String::from_utf8_lossy(&out.stderr)));

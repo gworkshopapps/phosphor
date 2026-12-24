@@ -2,7 +2,7 @@
 use super::*;
 
 /// Settings that belong to one layer and never copy over (who it is, what it plays, where it sits).
-const OWN: &[&str] = &["id", "name", "source", "generator_values", "generator_mods", "clips", "parent", "comp", "collection", "effects", "clip_effects", "clip_effects_from", "dials"];
+const OWN: &[&str] = &["id", "name", "source", "generator_values", "generator_mods", "clips", "parent", "comp", "collection", "autopilot_before", "effects", "clip_effects", "clip_effects_from", "dials"];
 /// What launching a clip brings along: a launch isn't an edit.
 const LAUNCHED: &[&str] = &["rate", "direction", "loop_in", "loop_out", "loop_beats", "sync_beats", "opacity", "playing"];
 

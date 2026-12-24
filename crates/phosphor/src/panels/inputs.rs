@@ -52,7 +52,7 @@ fn live_inputs(ui: &mut egui::Ui, st: &mut State) {
         }
         crate::ui::section(ui, "inputs_feeds", format!("{} Live from the internet ({})", icon::BROADCAST, crate::media::live::FEEDS.len()), true, |ui| {
             if crate::web_media::find_ytdlp().is_none() {
-                hint(ui, "Needs yt-dlp (free): brew install yt-dlp");
+                hint(ui, crate::web_media::NEEDS_YTDLP);
             }
             for (name, page, about) in crate::media::live::FEEDS {
                 let source = crate::media::live::page_source(name, page);

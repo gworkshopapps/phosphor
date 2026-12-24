@@ -344,7 +344,8 @@ fn shader_arrived(st: &mut State, item: &Item, path: &str, then: Then, now: f64)
     let layer = match then {
         Then::Layer(id) => Some(id),
         Then::NewLayer => Some(st.add_layer()),
-        Then::Bin | Then::Cell(..) => st.selected.filter(|id| st.comp.layers.iter().any(|l| l.id == *id)),
+        // Only downloaded: the layers (one may be on air) stay as they are.
+        Then::Bin | Then::Cell(..) => None,
     };
     st.online.apply = Some((phosphor_engine::custom::slug(&stem), layer, now + 30.0));
     st.notice = Some(format!("{} is loading: it appears in Effects / Sources (ISF) in a few seconds", item.title));
@@ -431,6 +432,7 @@ pub(crate) fn online_panel(ui: &mut egui::Ui, st: &mut State) {
                 let mut on = !o.off.contains(&s);
                 if toggle(ui, &mut on, s.name()).on_hover_text(s.about()).changed() {
                     o.off.retain(|x| *x != s);
+                    go |= o.search.is_some();
                     if !on {
                         o.off.push(s);
                     }
@@ -521,6 +523,8 @@ pub(crate) fn online_panel(ui: &mut egui::Ui, st: &mut State) {
             // Already here: straight onto the layer.
             // A font that's here: onto the selected text layer again.
             Some(path) if item.kind == Kind::Font => font_arrived(st, &item, &[path]),
+            // A shader isn't a media file: its effect is added, or its generator becomes the source.
+            Some(path) if item.kind == Kind::Shader => shader_arrived(st, &item, &path, then, now),
             Some(path) => {
                 let layer = match then {
                     Then::Layer(id) => Some(id),
@@ -574,12 +578,15 @@ fn result_tile(ui: &mut egui::Ui, item: &Item, w: f32, thumbs: &mut crate::thumb
     }
     p.text(egui::pos2(rect.left() + 2.0, rect.bottom() - 2.0), egui::Align2::LEFT_BOTTOM, name, egui::FontId::proportional(11.0), ui.visuals().text_color());
     if let Some(path) = local {
-        if item.kind != Kind::Font {
+        if !matches!(item.kind, Kind::Font | Kind::Shader) {
             resp.dnd_set_drag_payload(SourceDrag { name: crate::media::clip_name(path), source: crate::media::spec_for_path(path) });
         }
     }
     let size = item.size.map_or(String::new(), |s| format!("\n{:.1} MB", s as f64 / 1e6));
+    let shader = item.kind == Kind::Shader;
     let doing = match (local, progress) {
+        (Some(_), _) if shader => "In Effects / Sources (ISF) · click: on the selected layer",
+        (None, None) if shader => "Click: download it into Effects / Sources (ISF) · right-click: put it on a layer",
         (Some(_), _) => "In the media bin · click: on the selected layer · drag onto a layer or clip cell",
         (None, Some(_)) => "Downloading…",
         (None, None) => "Click: download into the media bin · right-click: put it on a layer",
@@ -595,7 +602,7 @@ fn result_tile(ui: &mut egui::Ui, item: &Item, w: f32, thumbs: &mut crate::thumb
         });
     }
     resp.on_hover_text(format!("{}{by}\n{} · {}{size}\n{doing}", item.title, c.licence, c.source)).right_menu(|ui| {
-        if local.is_none() && crate::ui::command(ui, label(icon::DOWNLOAD_SIMPLE, "Download into the media bin")).clicked() {
+        if local.is_none() && crate::ui::command(ui, label(icon::DOWNLOAD_SIMPLE, if shader { "Download into Effects / Sources (ISF)" } else { "Download into the media bin" })).clicked() {
             out = Some(Then::Bin);
             ui.close();
         }

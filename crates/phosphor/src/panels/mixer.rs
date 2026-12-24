@@ -50,8 +50,8 @@ fn strip_name(ui: &mut egui::Ui, name: RichText) {
 }
 
 /// "3 fx" under a strip's fader (lit when running, gray when bypassed; nothing with no effects).
-fn fx_count(ui: &mut egui::Ui, effects: &[phosphor_engine::EffectState], bypass: &mut bool, target: ControlTarget) {
-    if let Some(r) = super::groups::fx_badge(ui, effects, bypass) {
+fn fx_count<'a>(ui: &mut egui::Ui, effects: impl Iterator<Item = &'a phosphor_engine::EffectState>, bypass: &mut bool, target: ControlTarget) {
+    if let Some(r) = super::groups::fx_count_badge(ui, effects.filter(|e| e.enabled).count(), bypass) {
         map_menu(ui, &r, target);
     }
 }
@@ -112,7 +112,7 @@ pub(crate) fn mixer(ui: &mut egui::Ui, st: &mut State) {
                         }
                     });
                     choice_combo(ui, ("mix_blend", layer.id), &mut layer.blend, 70.0, true);
-                    fx_count(ui, &layer.effects, &mut layer.fx_bypass, ControlTarget::LayerFxBypass(layer.id));
+                    fx_count(ui, layer.clip_effects.iter().chain(&layer.effects), &mut layer.fx_bypass, ControlTarget::LayerFxBypass(layer.id));
                 }) {
                     *selected = Some(layer.id);
                 }
@@ -130,7 +130,7 @@ pub(crate) fn mixer(ui: &mut egui::Ui, st: &mut State) {
                         fader(ui, &mut g.opacity, &mut g.opacity_mod, ControlTarget::LayerOpacity(g.id), height);
                         on_toggle(ui, &mut g.enabled, ControlTarget::LayerEnabled(g.id));
                         choice_combo(ui, ("mix_group_blend", g.id), &mut g.blend, 70.0, true);
-                        fx_count(ui, &g.effects, &mut g.fx_bypass, ControlTarget::LayerFxBypass(g.id));
+                        fx_count(ui, g.effects.iter(), &mut g.fx_bypass, ControlTarget::LayerFxBypass(g.id));
                     }) {
                         *selected = Some(g.id);
                     }
@@ -143,7 +143,7 @@ pub(crate) fn mixer(ui: &mut egui::Ui, st: &mut State) {
                         fader(ui, &mut c.opacity, &mut c.opacity_mod, ControlTarget::LayerOpacity(c.id), height);
                         on_toggle(ui, &mut c.enabled, ControlTarget::LayerEnabled(c.id));
                         choice_combo(ui, ("mix_comp_blend", c.id), &mut c.blend, 70.0, true);
-                        fx_count(ui, &c.effects, &mut c.fx_bypass, ControlTarget::LayerFxBypass(c.id));
+                        fx_count(ui, c.effects.iter(), &mut c.fx_bypass, ControlTarget::LayerFxBypass(c.id));
                     }) {
                         *selected = Some(c.id);
                     }
@@ -153,7 +153,7 @@ pub(crate) fn mixer(ui: &mut egui::Ui, st: &mut State) {
             let name = RichText::new("MASTER").small().strong().color(accent());
             if strip(ui, MASTER_ID, *selected == Some(MASTER_ID), *texture, aspect, true, name, |ui| {
                 fader(ui, master_fade, master_fade_mod, ControlTarget::MasterFade, height);
-                fx_count(ui, master_effects, master_fx_bypass, ControlTarget::App(phosphor_engine::AppControl::MasterFxBypass));
+                fx_count(ui, master_effects.iter(), master_fx_bypass, ControlTarget::App(phosphor_engine::AppControl::MasterFxBypass));
             }) {
                 *selected = Some(MASTER_ID);
             }

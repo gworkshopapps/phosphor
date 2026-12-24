@@ -1584,3 +1584,17 @@ fn a_colors_brightness_is_a_control() {
     assert_eq!((get_target(&comp, &t), comp.master_fade), (Some(0.0), 0.0), "black: red's target is at 0");
     assert!(all_targets(&comp).iter().any(|(x, _)| *x == t));
 }
+
+/// A MIDI device switched off and a blocked OSC address stay so at the next start.
+#[test]
+fn devices_switched_off_stay_off() {
+    let mut hub = ControlHub::with_settings(ControlSettings { osc_port: 18_583, dmx_in: false, ..Default::default() });
+    hub.midi_disabled.insert("Pads".into());
+    hub.activity.lock().unwrap().osc_blocked.insert("10.0.0.9".into());
+    let json = serde_json::to_string(&hub.settings()).unwrap();
+    drop(hub);
+    let s: ControlSettings = serde_json::from_str(&json).unwrap();
+    let hub = ControlHub::with_settings(ControlSettings { osc_port: 18_584, ..s });
+    assert!(hub.midi_disabled.contains("Pads"));
+    assert!(hub.activity.lock().unwrap().osc_blocked.contains("10.0.0.9"));
+}

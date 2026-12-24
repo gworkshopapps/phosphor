@@ -267,6 +267,9 @@ pub struct LayerState {
     pub voice_turn: usize,
     /// Plays the next / previous / a random clip by itself.
     pub autopilot: Autopilot,
+    /// What the autopilot was set to before a collection took over (`stop_collection` puts it back).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autopilot_before: Option<Autopilot>,
     /// Autopilot moves on after this many beats (0 = when the clip ends).
     pub autopilot_beats: f32,
     /// Play this media collection instead of the clip row: the autopilot steps through it (next / previous /
@@ -460,6 +463,7 @@ impl Default for LayerState {
             voices: VoiceMode::Own,
             voice_turn: 0,
             autopilot: Autopilot::Off,
+            autopilot_before: None,
             autopilot_beats: 0.0,
             collection: None,
             flash_return: None,
@@ -482,13 +486,49 @@ impl LayerState {
     }
 
 
+    /// Puts `source` on the layer by hand: whatever clip was playing there isn't any more.
+    pub fn set_source(&mut self, source: SourceSpec) {
+        self.source = source;
+        self.active_clip = None;
+    }
+
+    /// Steps through collection `name` from now on (what the autopilot was set to is kept for `stop_collection`).
+    pub fn play_collection(&mut self, name: &str) {
+        if self.collection.is_none() {
+            self.autopilot_before = Some(self.autopilot);
+        }
+        self.collection = Some(name.to_string());
+        if !matches!(self.autopilot, Autopilot::Next | Autopilot::Previous | Autopilot::Random) {
+            self.autopilot = Autopilot::Next;
+        }
+    }
+
+    /// Stops stepping through its collection: what's showing stays, and the autopilot is as it was before.
+    pub fn stop_collection(&mut self) {
+        if self.collection.take().is_some()
+            && let Some(before) = self.autopilot_before.take()
+        {
+            self.autopilot = before;
+        }
+    }
+
+    /// With BPM sync: the speed the beats ask for, when that's more or less than a movie can play at.
+    pub fn sync_out_of_reach(&self, duration: Option<f64>, bpm: f32) -> Option<f32> {
+        let (Some(d), true) = (duration, self.sync_beats > 0.0 && self.loop_beats <= 0.0) else { return None };
+        let want = self.sync_rate(d, bpm);
+        (!(0.0999..=4.001).contains(&want)).then_some(want)
+    }
+
+    fn sync_rate(&self, d: f64, bpm: f32) -> f32 {
+        let (lo, hi) = self.loop_range(d, bpm).unwrap_or((0.0, d));
+        ((hi - lo) / (self.sync_beats as f64 * 60.0 / bpm.max(1.0) as f64)) as f32
+    }
+
     /// Playback speed: the speed slider, or with BPM sync the speed that makes the movie (or its loop) last
     /// `sync_beats` beats at `bpm`.
     pub fn play_rate(&self, duration: Option<f64>, bpm: f32) -> f32 {
         let (Some(d), true) = (duration, self.sync_beats > 0.0 && self.loop_beats <= 0.0) else { return self.rate };
-        let (lo, hi) = self.loop_range(d, bpm).unwrap_or((0.0, d));
-        let beats_secs = self.sync_beats as f64 * 60.0 / bpm.max(1.0) as f64;
-        (((hi - lo) / beats_secs) as f32).clamp(0.1, 4.0)
+        self.sync_rate(d, bpm).clamp(0.1, 4.0)
     }
 
     /// How far (seconds into the movie) one jump back / forward goes: `jump` seconds, or `jump` beats of
@@ -580,7 +620,7 @@ impl LayerState {
 
     pub fn set_generator(&mut self, id: &str) {
         if let Some(desc) = shaders::generator(id) {
-            self.source = SourceSpec::Generator(id.to_string());
+            self.set_source(SourceSpec::Generator(id.to_string()));
             self.generator_values = desc.defaults();
             self.generator_mods.clear();
         }

@@ -18,7 +18,7 @@ pub(crate) struct Grid {
     pub selected_clip: Option<(u64, usize)>,
     pub held_id: egui::Id,
     pub pressed: bool,
-    /// The open comp has layers (none: the column buttons have nothing to trigger and are grayed out).
+    /// There are layers (none: the column buttons have nothing to trigger and are grayed out).
     pub has_layers: bool,
     /// Which columns are playing (a clip of theirs is live on some layer): only their headers are lit.
     pub live: Vec<bool>,
@@ -26,10 +26,10 @@ pub(crate) struct Grid {
     pub number_keys: bool,
 }
 
-/// Which of the first `cols` columns have a clip playing on some layer of the open comp.
+/// Which of the first `cols` columns have a clip playing on some layer.
 pub(crate) fn live_columns(comp: &phosphor_engine::Composition, cols: usize) -> Vec<bool> {
     let mut live = vec![false; cols];
-    for l in comp.layers.iter().filter(|l| comp.in_open_comp(l)) {
+    for l in comp.layers.iter() {
         if let Some(c) = l.active_clip.and_then(|a| l.clips.iter().position(|k| k.id == a && !k.is_empty()))
             && let Some(x) = live.get_mut(c)
         {
@@ -70,7 +70,7 @@ impl Grid {
             selected_clip: st.selected_clip,
             held_id,
             pressed,
-            has_layers: st.comp.layers.iter().any(|l| st.comp.in_open_comp(l)),
+            has_layers: !st.comp.layers.is_empty(),
             live: live_columns(&st.comp, cols),
             number_keys: st.comp.launch.number_keys,
         };

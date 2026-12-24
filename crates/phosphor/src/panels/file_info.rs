@@ -167,7 +167,7 @@ pub(crate) fn file_info_window(ctx: &egui::Context, st: &mut State) {
                         });
                     });
                 }
-                if crate::media::is_movie(&item.name) && crate::ui::command(ui, crate::ui::label(icon::FILM_STRIP, "Convert…")).on_hover_text("Make a copy that plays better in a show; it shows the size first and where it will be saved").clicked() {
+                if crate::media::is_movie(&item.path) && crate::ui::command(ui, crate::ui::label(icon::FILM_STRIP, "Convert…")).on_hover_text("Make a copy that plays better in a show; it shows the size first and where it will be saved").clicked() {
                     convert = true;
                 }
             });

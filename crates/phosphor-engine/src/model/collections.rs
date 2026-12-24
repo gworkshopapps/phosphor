@@ -76,7 +76,7 @@ impl Composition {
         }
         self.collection_folders.retain(|f| f.collection != name);
         for l in self.layers.iter_mut().filter(|l| l.collection.as_deref() == Some(name)) {
-            l.collection = None;
+            l.stop_collection();
         }
     }
 

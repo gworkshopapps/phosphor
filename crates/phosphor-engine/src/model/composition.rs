@@ -501,6 +501,10 @@ impl Composition {
     pub fn set_transition_effect(&mut self, effect: &str) {
         self.launch.transition_effect = effect.to_string();
         for l in &mut self.layers {
+            // (The old effect's settings mean nothing to the new one.)
+            if l.transition_effect != effect {
+                l.transition_values.clear();
+            }
             l.transition_effect = effect.to_string();
         }
     }

@@ -15,6 +15,8 @@ pub struct LinkImport {
     /// Put what comes in on the selected layer too.
     onto_layer: bool,
     job: Option<Job>,
+    /// The layer it's for: the one selected when it started, not whatever is by the time it's done.
+    target: Option<u64>,
     /// The last job was "play from the link".
     live: bool,
 }
@@ -33,6 +35,11 @@ impl LinkImport {
     }
 }
 
+/// The layer "the selected layer" means: none with MASTER, a group or nothing selected (it gets a new one).
+fn target(selected: Option<u64>, layers: &[phosphor_engine::LayerState]) -> Option<u64> {
+    selected.filter(|id| layers.iter().any(|l| l.id == *id))
+}
+
 /// The window, while open; also finishes a job that's running (call every frame).
 pub(crate) fn link_window(ctx: &egui::Context, st: &mut State) {
     let now = ctx.input(|i| i.time);
@@ -40,8 +47,14 @@ pub(crate) fn link_window(ctx: &egui::Context, st: &mut State) {
     if let Some(job) = st.link_import.job.as_mut()
         && job.poll()
     {
-        let target = st.selected.filter(|id| st.comp.layers.iter().any(|l| l.id == *id)).or_else(|| st.comp.layers.last().map(|l| l.id));
-        match job.status.clone() {
+        let status = job.status.clone();
+        let wanted = match &status {
+            Status::Downloaded(files) => st.link_import.onto_layer && !files.is_empty(),
+            Status::Playable { .. } => true,
+            _ => false,
+        };
+        let target = wanted.then(|| target(st.link_import.target, &st.comp.layers).unwrap_or_else(|| st.add_layer()));
+        match status {
             Status::Downloaded(files) => {
                 for f in &files {
                     let name = std::path::Path::new(f).file_name().map_or_else(|| f.clone(), |n| n.to_string_lossy().to_string());
@@ -65,6 +78,7 @@ pub(crate) fn link_window(ctx: &egui::Context, st: &mut State) {
             _ => {}
         }
     }
+    let selected = target(st.selected, &st.comp.layers);
     let li = &mut st.link_import;
     if !li.open {
         return;
@@ -98,7 +112,7 @@ pub(crate) fn link_window(ctx: &egui::Context, st: &mut State) {
             None => ui.label(""),
         };
         if !have_tool {
-            ui.colored_label(WARN, "Needs yt-dlp (free): in Terminal, brew install yt-dlp, or get it from github.com/yt-dlp/yt-dlp (put it in Phosphor's bin folder).");
+            ui.colored_label(WARN, crate::web_media::NEEDS_YTDLP);
         }
         if let Some(d) = crate::web_media::downloads_dir()
             && crate::ui::small_command(ui, label(icon::FOLDER_OPEN, "Downloads folder")).clicked()
@@ -110,14 +124,31 @@ pub(crate) fn link_window(ctx: &egui::Context, st: &mut State) {
         let answer = crate::ui::answers(ui, &words).filter(|_| ready);
         let browser = li.browser.map(|i| BROWSERS[i]);
         if answer == Some(crate::ui::Answer::Main) {
+            li.target = selected;
             li.job = Some(Job::download(&li.url, browser));
             li.live = false;
         } else if answer == Some(crate::ui::Answer::Other) {
+            li.target = selected;
             li.job = Some(Job::stream(&li.url, browser));
             li.live = true;
         }
     });
     if !open {
         li.open = false;
+    }
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+    #[test]
+    fn a_link_goes_to_a_layer_never_to_a_group_or_master() {
+        let mut c = phosphor_engine::Composition::default();
+        let a = c.add_layer().id;
+        let g = c.create_group(&[a]).unwrap();
+        assert_eq!(target(Some(a), &c.layers), Some(a));
+        assert_eq!(target(Some(g), &c.layers), None);
+        assert_eq!(target(Some(phosphor_engine::MASTER_ID), &c.layers), None);
+        assert_eq!(target(None, &c.layers), None);
     }
 }

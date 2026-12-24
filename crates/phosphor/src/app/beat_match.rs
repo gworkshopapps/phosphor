@@ -23,9 +23,7 @@ impl State {
             self.apply_rhythm(&path, target, &r);
             return;
         }
-        if !self.rhythm.is_pending(&path) {
-            self.rhythm.request(&path, target);
-        }
+        self.rhythm.request(&path, target);
     }
 
     /// With Auto-match on, scans movie `path` ahead of being played (once; kept for when it is).
@@ -67,7 +65,7 @@ impl State {
         if let Some(path) = movie_path(source) {
             if let Some(Ok(r)) = self.rhythm.results.get(&path).cloned() {
                 self.apply_rhythm(&path, MatchTarget::Layer(layer), &r);
-            } else if !self.rhythm.is_pending(&path) {
+            } else {
                 self.rhythm.request(&path, MatchTarget::Layer(layer));
             }
         }
@@ -75,12 +73,13 @@ impl State {
 
     /// Call every frame: finished scans set their clip or layer.
     pub(crate) fn poll_rhythm(&mut self) {
-        for (path, target, r) in self.rhythm.poll() {
-            if target == MatchTarget::Ahead {
+        for (path, mut targets, r) in self.rhythm.poll() {
+            targets.retain(|t| *t != MatchTarget::Ahead);
+            if targets.is_empty() {
                 continue;
             }
             match r {
-                Ok(r) => self.apply_rhythm(&path, target, &r),
+                Ok(r) => targets.into_iter().for_each(|t| self.apply_rhythm(&path, t, &r)),
                 // A movie with no beat is news, not something to report (a report came in 2026-12-08).
                 Err(e) if e == crate::media::rhythm::NO_RHYTHM => {
                     self.notice = Some("No steady visual beat in this clip: left as it was".into());

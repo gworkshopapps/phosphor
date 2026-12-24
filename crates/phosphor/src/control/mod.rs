@@ -341,11 +341,14 @@ pub struct ControlSettings {
     pub send_all: String,
     /// The command line (`Phosphor ctl`) and AI assistants (`Phosphor --mcp`) may drive Phosphor (on unless switched off).
     pub scripts: bool,
+    /// MIDI devices switched off, and addresses whose OSC is refused (Devices panel).
+    pub midi_disabled: std::collections::BTreeSet<String>,
+    pub osc_blocked: std::collections::BTreeSet<String>,
 }
 
 impl Default for ControlSettings {
     fn default() -> Self {
-        Self { osc_port: DEFAULT_OSC_PORT, osc_extra_ports: Vec::new(), feedback: true, feedback_port: DEFAULT_FEEDBACK_PORT, soft_takeover: true, pickup_near: PICKUP_NEAR, takeover_glide: false, clip_lights: CLIP_LIGHTS[0].1, clock_out_port: String::new(), mtc_out_port: String::new(), mtc_time_of_day: false, ltc_out_pair: None, dmx_in: false, dmx_in_universes: 32, arduino_port: String::new(), stream_deck: false, send_all: String::new(), scripts: true }
+        Self { osc_port: DEFAULT_OSC_PORT, osc_extra_ports: Vec::new(), feedback: true, feedback_port: DEFAULT_FEEDBACK_PORT, soft_takeover: true, pickup_near: PICKUP_NEAR, takeover_glide: false, clip_lights: CLIP_LIGHTS[0].1, clock_out_port: String::new(), mtc_out_port: String::new(), mtc_time_of_day: false, ltc_out_pair: None, dmx_in: false, dmx_in_universes: 32, arduino_port: String::new(), stream_deck: false, send_all: String::new(), scripts: true, midi_disabled: Default::default(), osc_blocked: Default::default() }
     }
 }
 
@@ -399,6 +402,8 @@ impl ControlHub {
         hub.ltc_out_pair = s.ltc_out_pair;
         hub.send_all = s.send_all;
         hub.set_scripts(s.scripts);
+        hub.midi_disabled = s.midi_disabled;
+        hub.activity.lock().unwrap().osc_blocked = s.osc_blocked;
         hub.reconnect();
         hub.dmx_in_universes = s.dmx_in_universes.clamp(1, DMX_IN_MAX_UNIVERSES);
         hub.set_dmx_in(s.dmx_in);
@@ -408,7 +413,7 @@ impl ControlHub {
     }
 
     pub fn settings(&self) -> ControlSettings {
-        ControlSettings { osc_port: self.osc_port, osc_extra_ports: self.osc_extra_ports.clone(), feedback: self.feedback, feedback_port: self.feedback_port, soft_takeover: self.soft_takeover, pickup_near: self.pickup_near, takeover_glide: self.takeover_glide, clip_lights: self.clip_lights, clock_out_port: self.clock_out_port.clone(), mtc_out_port: self.mtc_out_port.clone(), mtc_time_of_day: self.mtc_time_of_day, ltc_out_pair: self.ltc_out_pair, dmx_in: self.dmx_in(), dmx_in_universes: self.dmx_in_universes, arduino_port: self.arduino_port(), stream_deck: self.stream_deck_on(), send_all: self.send_all.clone(), scripts: self.scripts }
+        ControlSettings { osc_port: self.osc_port, osc_extra_ports: self.osc_extra_ports.clone(), feedback: self.feedback, feedback_port: self.feedback_port, soft_takeover: self.soft_takeover, pickup_near: self.pickup_near, takeover_glide: self.takeover_glide, clip_lights: self.clip_lights, clock_out_port: self.clock_out_port.clone(), mtc_out_port: self.mtc_out_port.clone(), mtc_time_of_day: self.mtc_time_of_day, ltc_out_pair: self.ltc_out_pair, dmx_in: self.dmx_in(), dmx_in_universes: self.dmx_in_universes, arduino_port: self.arduino_port(), stream_deck: self.stream_deck_on(), send_all: self.send_all.clone(), scripts: self.scripts, midi_disabled: self.midi_disabled.clone(), osc_blocked: self.activity.lock().unwrap().osc_blocked.clone() }
     }
 
     /// "Scripts and AI tools" on or off: the link file the command line and assistants read says so at once.

@@ -649,6 +649,11 @@ impl NetSession {
         self.registry.lock().unwrap().blocked.remove(ip);
     }
 
+    /// The addresses blocked in an earlier run (Devices panel; kept in the settings).
+    pub fn block_again(&self, ips: Vec<String>) {
+        self.registry.lock().unwrap().blocked.extend(ips);
+    }
+
     pub fn blocked(&self) -> Vec<String> {
         self.registry.lock().unwrap().blocked.iter().cloned().collect()
     }

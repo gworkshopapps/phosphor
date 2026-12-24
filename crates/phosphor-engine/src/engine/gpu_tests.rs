@@ -281,7 +281,7 @@ fn an_output_showing_another_one_fades_once() {
     m.enabled = true;
     m.surfaces.push(crate::Surface { id: 50, layer: Some(a), corners: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], ..Default::default() });
     engine.render(&comp, 0.0, &ModInputs::default());
-    let mut red = |id| {
+    let red = |id| {
         let (w, h, px) = engine.read_output_of(id).expect("output");
         px[((h / 2 * w + w / 2) * 4) as usize] as i32
     };

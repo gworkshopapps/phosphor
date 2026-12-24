@@ -70,11 +70,19 @@ pub fn monitor_source_name(st: &State, n: u8) -> String {
 pub(crate) fn monitor(ui: &mut egui::Ui, st: &mut State, n: u8) {
     let mut cfg = st.monitors.get(&n).copied().unwrap_or_default();
     let canvas = (st.comp.width, st.comp.height);
+    let shape = |(w, h): (u32, u32)| w as f32 / h.max(1) as f32;
     let aspect = match cfg.source {
         MonitorSource::OneOutput(id) => st.comp.outputs.iter().find(|o| o.id == id).map_or(st.aspect(), |o| {
             let (w, h) = o.size(canvas);
             w as f32 / h.max(1) as f32
         }),
+        // (A comp, or a layer in one, with a size of its own.)
+        MonitorSource::Layer(id) => st.comp.layer(id).map_or(st.aspect(), |l| shape(st.comp.layer_canvas(l))),
+        MonitorSource::Group(id) => match (st.comp.comp(id), st.comp.layers.iter().find(|l| l.parent == Some(id))) {
+            (Some(c), _) => shape(c.size(canvas)),
+            (None, Some(l)) => shape(st.comp.layer_canvas(l)),
+            _ => st.aspect(),
+        },
         _ => st.aspect(),
     };
     crate::ui::toolbar(ui, |ui| {

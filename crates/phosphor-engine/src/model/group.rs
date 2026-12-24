@@ -31,6 +31,14 @@ pub struct LayerGroup {
     pub dials: Vec<MacroDial>,
 }
 
+/// What keeps a layer out of the show whatever its own settings are (`Composition::held_back`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HeldBack {
+    Group(String),
+    Comp(String),
+    Crossfader,
+}
+
 /// A layer's or group's mix controls, borrowed (see `Composition::mix_controls_mut`).
 pub struct MixControls<'a> {
     pub opacity: &'a mut f32,
@@ -109,17 +117,35 @@ impl Composition {
         self.slice_mut(target).map(|s| &mut s.effects)
     }
 
-    /// The effects that reach a layer from above its own chain, nearest first: its group's, its comp's (when the
-    /// project has comps), then MASTER's. Each is (where it is, which effect, whether it's running). A removed
-    /// layer effect that "stays on" is usually one of these.
     /// Is this layer in the show now (on, in the mix, not soloed away, its fader and crossfade side up)? A layer
     /// that isn't can still be watched in its preview before it goes live.
     pub fn layer_live(&self, layer: u64) -> bool {
         let Some(l) = self.layers.iter().find(|l| l.id == layer) else { return false };
-        let any_solo = self.layers.iter().any(|l| l.solo);
-        l.enabled && l.in_mix && (!any_solo || l.solo) && l.opacity * l.group.gain(self.crossfader, self.fader_curve) > 0.001
+        // (Solo works inside a comp, as in the mix.)
+        let any_solo = self.layers.iter().any(|o| o.enabled && o.solo && self.comp_of(o) == self.comp_of(l));
+        l.enabled && l.in_mix && (!any_solo || l.solo) && l.opacity > 0.001 && self.held_back(layer).is_none()
     }
 
+    /// What keeps a layer out of the show whatever it's set to itself: its group or comp (off, out of the mix or
+    /// faded down), or the crossfader being on the other side.
+    pub fn held_back(&self, layer: u64) -> Option<HeldBack> {
+        let l = self.layer(layer)?;
+        if let Some(g) = l.parent.and_then(|id| self.group(id))
+            && !(g.enabled && g.in_mix && g.opacity > 0.001)
+        {
+            return Some(HeldBack::Group(g.name.clone()));
+        }
+        if let Some(c) = self.comp_of(l).and_then(|id| self.comp(id))
+            && !(c.enabled && c.in_mix && c.opacity > 0.001)
+        {
+            return Some(HeldBack::Comp(c.name.clone()));
+        }
+        (l.group.gain(self.crossfader, self.fader_curve) <= 0.001).then_some(HeldBack::Crossfader)
+    }
+
+    /// The effects that reach a layer from above its own chain, nearest first: its group's, its comp's (when the
+    /// project has comps), then MASTER's. Each is (where it is, which effect, whether it's running). A removed
+    /// layer effect that "stays on" is usually one of these.
     pub fn inherited_effects(&self, layer: u64) -> Vec<(String, String, bool)> {
         let Some(l) = self.layers.iter().find(|l| l.id == layer) else { return Vec::new() };
         let name = |id: &str| crate::shaders::effect(id).map_or_else(|| id.to_string(), |d| d.name.to_string());

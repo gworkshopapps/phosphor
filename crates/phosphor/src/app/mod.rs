@@ -119,6 +119,7 @@ const KEY_FAVORITES: &str = "favorites";
 const KEY_HIDDEN_FX: &str = "hidden_effects";
 const KEY_MONITORS: &str = "monitors";
 const KEY_RECENT: &str = "recent_effects";
+const KEY_BLOCKED: &str = "session_blocked";
 const KEY_REMOTE_PASSWORD: &str = "remote_password";
 const KEY_UPDATE_SKIP: &str = "update_skip";
 /// "Install updates by themselves" ("0" = off).
@@ -1210,17 +1211,31 @@ impl State {
     /// take a live one out (fade it down).
     pub fn go_live(&mut self, layer: u64, now: f64) {
         let live = self.comp.layer_live(layer);
+        // Its group or comp is off: switching that on would put its other layers in the show too, so say so instead.
+        if let (false, Some(why)) = (live, self.comp.held_back(layer)) {
+            use phosphor_engine::HeldBack;
+            self.notice = Some(match why {
+                HeldBack::Group(name) => format!("Its group \"{name}\" isn't in the show: switch the group on (or its opacity up) first"),
+                HeldBack::Comp(name) => format!("Its comp \"{name}\" isn't in the show: switch the comp on (or its opacity up) first"),
+                HeldBack::Crossfader => "The crossfader is on the other side: move it to this layer's side first".into(),
+            });
+            return;
+        }
         let secs = self.comp.auto_fade_secs;
+        let home = self.comp.layer(layer).map(|l| self.comp.comp_of(l));
+        let others: Vec<u64> = self.comp.layers.iter().filter(|o| o.id != layer && o.solo && Some(self.comp.comp_of(o)) == home).map(|o| o.id).collect();
         let target = phosphor_engine::ControlTarget::LayerOpacity(layer);
         let Some(l) = self.comp.layer_mut(layer) else { return };
         let from = if live { l.opacity } else { 0.0 };
+        // (Back at the level it was set to, if it had one.)
+        let up = if l.opacity > 0.001 { l.opacity } else { 1.0 };
         if !live {
             (l.enabled, l.in_mix, l.opacity) = (true, true, 0.0);
-            if self.comp.layers.iter().any(|o| o.solo && o.id != layer) {
-                self.comp.layers.iter_mut().for_each(|o| o.solo = false);
+            if !l.solo {
+                self.comp.layers.iter_mut().filter(|o| others.contains(&o.id)).for_each(|o| o.solo = false);
             }
         }
-        self.control.glide_to(target, from, if live { 0.0 } else { 1.0 }, now as f32, secs);
+        self.control.glide_to(target, from, if live { 0.0 } else { up }, now as f32, secs);
     }
 
     pub fn auto_fade(&mut self, now: f64) {
@@ -1243,18 +1258,17 @@ impl State {
         self.control.glide_eased(target, from, if b { 1.0 } else { 0.0 }, now as f32, self.comp.auto_fade_secs, self.comp.fade_ease);
     }
 
-    /// Stops what layer `id` plays (`MASTER_ID`: every layer in the open comp) with the launch fade; a collection
+    /// Stops what layer `id` plays (`MASTER_ID`: every layer, as a column plays on every layer) with the launch fade; a collection
     /// or autopilot stepping through it stops too.
     pub fn stop_clips(&mut self, id: u64, now: f64) {
         let secs = self.comp.launch_secs();
         let all = id == phosphor_engine::MASTER_ID;
         // Launches still waiting for the beat or bar are cancelled too: they would put the clips straight back.
         self.pending_triggers.retain(|t| !t.lands_on(id));
-        let in_comp: Vec<u64> = self.comp.layers.iter().filter(|l| self.comp.in_open_comp(l)).map(|l| l.id).collect();
-        for l in self.comp.layers.iter_mut().filter(|l| if all { in_comp.contains(&l.id) } else { l.id == id }) {
+        for l in self.comp.layers.iter_mut().filter(|l| all || l.id == id) {
             l.stop(now as f32, secs);
             l.flash_return = None;
-            l.collection = None;
+            l.stop_collection();
             l.autopilot = phosphor_engine::Autopilot::Off;
         }
     }

@@ -102,21 +102,23 @@ fn is_hue(p: &Param) -> bool {
     p.name.to_ascii_lowercase().contains("hue")
 }
 
-/// Moves each value to a random spot near its default: `amount` 0 = unchanged, 1 = anywhere in range.
+/// Moves each value to a random spot near where it is: `amount` 0 = unchanged, 1 = anywhere in range.
 /// Speeds stay the same sign and never stop, so a shuffled picture keeps moving the same way.
 pub fn shuffle_values(params: &[Param], values: &mut Vec<f32>, amount: f32, dice: &mut Dice) {
-    values.resize(params.len(), 0.0);
+    values.truncate(params.len());
+    values.extend(params.iter().skip(values.len()).map(|p| p.default));
     for (p, v) in params.iter().zip(values.iter_mut()) {
+        let was = if v.is_finite() { *v } else { p.default };
         let span = p.max - p.min;
-        // Two dice averaged: values near the default come up more often than the extremes.
+        // Two dice averaged: values near where it is come up more often than the extremes.
         let r = (dice.unit() + dice.unit()) - 1.0;
-        let mut x = if is_hue(p) { p.min + dice.unit() * span } else { p.default + r * span * amount };
+        let mut x = if is_hue(p) && amount > 0.0 { p.min + dice.unit() * span } else { was + r * span * amount };
         if is_level(p) {
-            x = x.max(p.default * 0.8);
+            x = x.max(was.min(p.default * 0.8));
         }
-        if is_speed(p) && p.default != 0.0 {
-            let lo = p.default.abs() * 0.4;
-            x = x.abs().max(lo).copysign(p.default);
+        if is_speed(p) && was != 0.0 {
+            let lo = was.abs().min(p.default.abs() * 0.4);
+            x = x.abs().max(lo).copysign(was);
         }
         // Imported shaders can have min above max (or NaN): never panic on them.
         let (lo, hi) = (p.min.min(p.max), p.min.max(p.max));
@@ -166,7 +168,7 @@ impl LayerState {
         {
             shuffle_values(desc.params, &mut self.generator_values, amount, dice);
         }
-        for fx in &mut self.effects {
+        for fx in self.clip_effects.iter_mut().chain(&mut self.effects) {
             if let Some(desc) = shaders::effect(&fx.effect) {
                 shuffle_values(desc.params, &mut fx.values, amount, dice);
             }
@@ -191,10 +193,20 @@ impl LayerState {
 }
 
 impl LayerState {
-    /// Takes every modulation off the layer's generator and effects: the look stays, nothing moves on its own.
+    /// Takes every modulation off the layer (its generator, effects, opacity and place) and off its clips, so none
+    /// brings its motion back: the look stays, nothing moves on its own.
     pub fn still(&mut self) {
         self.generator_mods.clear();
-        for fx in &mut self.effects {
+        self.opacity_mod = None;
+        let t = &mut self.transform;
+        for m in [&mut t.x_mod, &mut t.y_mod, &mut t.scale_mod, &mut t.rotation_mod] {
+            *m = None;
+        }
+        for k in &mut self.clips {
+            k.mods.clear();
+            k.effects.iter_mut().for_each(|fx| fx.mods.clear());
+        }
+        for fx in self.clip_effects.iter_mut().chain(&mut self.effects) {
             fx.mods.clear();
         }
     }
@@ -208,6 +220,17 @@ fn merge_mods(into: &mut Vec<ParamMod>, new: Vec<ParamMod>) {
 }
 
 impl Composition {
+    /// Stop the Motion: every modulation off the layers and their clips, the groups, comps, slices and MASTER.
+    pub fn still(&mut self) {
+        self.layers.iter_mut().for_each(LayerState::still);
+        self.groups.iter_mut().for_each(|g| g.opacity_mod = None);
+        self.comps.iter_mut().for_each(|c| c.opacity_mod = None);
+        self.master_fade_mod = None;
+        for fx in self.all_effects_mut() {
+            fx.mods.clear();
+        }
+    }
+
     /// 0–2 random lively effects with shuffled values and some motion.
     fn random_effects(&mut self, dice: &mut Dice, max: usize) -> Vec<EffectState> {
         let n = dice.below(max + 1);

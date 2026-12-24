@@ -76,15 +76,7 @@ pub(crate) fn inspector(ui: &mut egui::Ui, st: &mut State) {
         let mut match_beat: Option<u64> = None;
         let mut reload: Option<String> = None;
         let mut text_file = false;
-        #[cfg(not(target_arch = "wasm32"))]
-        let (beat_pending, beat) = {
-            let path = st.comp.layers.iter().find(|l| l.id == sel).and_then(|l| crate::app::beat_match::movie_path(&l.source));
-            let pending = path.as_deref().is_some_and(|p| st.rhythm.is_pending(p));
-            let found = path.and_then(|p| st.rhythm.results.get(&p).cloned()).and_then(|r| r.ok()).map(|r| (r.bpm, r.confidence));
-            (pending, found)
-        };
-        #[cfg(target_arch = "wasm32")]
-        let (beat_pending, beat): (bool, Option<(f32, f32)>) = (false, None);
+        let (beat_pending, beat) = st.comp.layer(sel).map_or((false, None), |l| beat_state(st, &l.source));
         // The clip picked in the grid, when it's on this layer.
         let clip_slot = st.selected_clip.filter(|(l, _)| *l == sel).map(|(_, c)| c);
         let mut clip_act: Option<(usize, super::ClipAct)> = None;
@@ -306,7 +298,7 @@ pub(crate) fn layer_editor(ui: &mut egui::Ui, layer: &mut LayerState, media: &La
             ui.horizontal_wrapped(|ui| {
                 crate::ui::heading(ui, format!("{} Playing collection · {name}", icon::BOOKMARKS_SIMPLE));
                 if crate::ui::small_command(ui, label(icon::STOP, "Stop")).on_hover_text("Keep what's showing; stop stepping through the collection").clicked() {
-                    layer.collection = None;
+                    layer.stop_collection();
                 }
             });
             crate::ui::field(ui, "Order", |ui| {
@@ -528,6 +520,9 @@ pub(crate) fn layer_editor(ui: &mut egui::Ui, layer: &mut LayerState, media: &La
                     guarded!(ui, layer.sync_beats, egui::DragValue::new(&mut layer.sync_beats).range(1.0..=256.0).speed(0.1).suffix(" beats"));
                     let counts: Vec<(f32, String)> = [4.0f32, 8.0, 16.0, 32.0].into_iter().map(|b| (b, format!("{b:.0}"))).collect();
                     segmented(ui, &mut layer.sync_beats, &counts, |_, _, _| {});
+                    if let Some(rate) = layer.sync_out_of_reach(media.position.map(|(_, d)| d), media.bpm) {
+                        ui.colored_label(crate::theme::WARN, format!("needs {rate:.2}×: movies play at 0.1× to 4×, so it isn't in step (change the beats)"));
+                    }
                     if layer.loop_beats > 0.0 {
                         hint(ui, "off while a beat loop is set");
                     }
@@ -560,7 +555,7 @@ pub(crate) fn layer_editor(ui: &mut egui::Ui, layer: &mut LayerState, media: &La
     if bringing > 0 {
         crate::ui::toolbar(ui, |ui| {
             let what = if bringing == 1 { "1 clip brings its effects".to_string() } else { format!("{bringing} clips bring their effects") };
-            hint(ui, what).on_hover_text("These clips put their own effects back when they play. Their speed and loop still come back; turn it off for one clip in its right-click menu (Brings its effects)");
+            hint(ui, what).on_hover_text("These clips put their own effects back when they play. Their speed and loop still come back; turn it off for one clip in its right-click menu (Swaps the layer's effects)");
             if crate::ui::small_command(ui, "Stop that").on_hover_text("These clips leave the layer's effects as they are from now on").clicked() {
                 layer.clips_forget_effects();
             }
@@ -1051,7 +1046,7 @@ fn live_and_parts(ui: &mut egui::Ui, style: &mut phosphor_engine::TextStyle, id:
             from_file = true;
         }
         if style.parts.is_empty() {
-            if crate::ui::small_command(ui, "Split what's typed").on_hover_text("Cut the text below into parts to show one at a time").clicked() {
+            if crate::ui::small_command(ui, "Split what's typed").on_hover_text("Cut the text above into parts to show one at a time").clicked() {
                 let text = style.text.clone();
                 let by = style.chunk_by;
                 style.set_parts(&text, by);
@@ -1122,4 +1117,17 @@ pub(crate) fn transition_effect_combo(ui: &mut egui::Ui, id: impl std::hash::Has
         }
     });
     changed
+}
+
+/// Match the beat for what a layer plays: (being scanned now, what the last scan found: BPM and how steady).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn beat_state(st: &State, source: &SourceSpec) -> (bool, Option<(f32, f32)>) {
+    let Some(path) = crate::app::beat_match::movie_path(source) else { return (false, None) };
+    let found = st.rhythm.results.get(&path).and_then(|r| r.as_ref().ok()).map(|r| (r.bpm, r.confidence));
+    (st.rhythm.is_pending(&path), found)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn beat_state(_: &State, _: &SourceSpec) -> (bool, Option<(f32, f32)>) {
+    (false, None)
 }

@@ -193,6 +193,13 @@ fn playable(st: &State, shown: &[usize]) -> Vec<usize> {
     shown.iter().copied().filter(|&i| st.comp.media_bin.get(i).is_some_and(|m| !m.skip)).collect()
 }
 
+/// The selected layer (None with MASTER, a group or nothing selected): what "the selected layer" can go to.
+pub(crate) fn selected_layer(st: &State) -> Option<u64> {
+    st.selected.filter(|id| st.comp.layers.iter().any(|l| l.id == *id))
+}
+
+const ALL_SKIPPED: &str = "Those files are all set to Skip: right-click one › Play it again";
+
 /// A click on a media tile only picks it (double-click or drag plays it): one slip in the bin used to put a file on
 /// air. On = the old way, a click plays (the brightness menu: "A click in Media plays").
 static CLICK_PLAYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -336,8 +343,8 @@ fn media_classic(ui: &mut egui::Ui, st: &mut State) {
             let filters = [
                 (MediaFilter::All, format!("All {}", comp.media_bin.len())),
                 (MediaFilter::Favorites, format!("{} {}", icon::STAR, count(&|m| m.favorite))),
-                (MediaFilter::Videos, format!("{} {}", icon::FILM_STRIP, count(&|m| crate::media::is_movie(&m.name)))),
-                (MediaFilter::Images, format!("{} {}", icon::IMAGE, count(&|m| !crate::media::is_movie(&m.name)))),
+                (MediaFilter::Videos, format!("{} {}", icon::FILM_STRIP, count(&|m| crate::media::is_movie(&m.path)))),
+                (MediaFilter::Images, format!("{} {}", icon::IMAGE, count(&|m| !crate::media::is_movie(&m.path)))),
             ];
             segmented(ui, &mut view.filter, &filters, |_, _, _| {});
             for c in comp.media_collections.clone() {
@@ -372,8 +379,8 @@ fn media_classic(ui: &mut egui::Ui, st: &mut State) {
         .filter(|(_, m)| match &view.filter {
             MediaFilter::All => true,
             MediaFilter::Favorites => m.favorite,
-            MediaFilter::Videos => crate::media::is_movie(&m.name),
-            MediaFilter::Images => !crate::media::is_movie(&m.name),
+            MediaFilter::Videos => crate::media::is_movie(&m.path),
+            MediaFilter::Images => !crate::media::is_movie(&m.path),
             MediaFilter::Collection(c) => st.comp.in_collection(m, c),
         })
         .map(|(i, _)| i)
@@ -406,7 +413,7 @@ fn media_classic(ui: &mut egui::Ui, st: &mut State) {
                 acts.push(MediaAct::ShownToLayer(shown.clone()));
             }
         }
-        if crate::ui::command_if(ui, !shown.is_empty(), label(icon::DICE_FIVE, "Random")).on_hover_text("Play one of the files shown here, at random, on the selected layer (click again for another)").clicked() {
+        if crate::ui::command_if(ui, !shown.is_empty(), label(icon::DICE_FIVE, "Random")).on_hover_text("Play one of the files shown here, at random, where Media plays its files: the selected layer unless “Plays on” says another (click again for another)").clicked() {
             acts.push(MediaAct::RandomOne(shown.clone()));
         }
         unskip_button(ui, st, &shown, &mut acts);
@@ -441,7 +448,7 @@ fn media_classic(ui: &mut egui::Ui, st: &mut State) {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
                     for i in &items {
-                        media_tile(ui, &comp.media_bin[*i], *i, tile_w, thumbs, &collections, &targets, &mut acts);
+                        media_tile(ui, comp, *i, tile_w, thumbs, &collections, &targets, &mut acts);
                     }
                 });
             };
@@ -459,7 +466,7 @@ fn media_classic(ui: &mut egui::Ui, st: &mut State) {
             };
             let header = crate::ui::section(ui, ("media_group", &group), format!("{} {title}  ({})", if group.is_empty() { icon::FILES } else { icon::FOLDER }, items.len()), true, |ui| grid(ui));
             header.header_response.right_menu(|ui| {
-                if crate::ui::command(ui, label(icon::DICE_FIVE, "Random")).on_hover_text("Play one of this folder's files, at random, on the selected layer").clicked() {
+                if crate::ui::command(ui, label(icon::DICE_FIVE, "Random")).on_hover_text("Play one of this folder's files, at random, where Media plays its files (“Plays on”)").clicked() {
                     acts.push(MediaAct::RandomOne(items.clone()));
                     ui.close();
                 }
@@ -637,12 +644,20 @@ pub(crate) fn apply_acts(st: &mut State, acts: Vec<MediaAct>, now: f64) {
                 }
             }
             MediaAct::FillFolder(group) => {
-                let Some(sel) = st.selected.filter(|id| st.comp.layers.iter().any(|l| l.id == *id)) else { continue };
+                let Some(sel) = selected_layer(st) else { continue };
+                let group = playable(st, &group);
+                if group.is_empty() {
+                    st.notice = Some(ALL_SKIPPED.into());
+                }
                 let items = clip_items(group.iter().filter_map(|i| st.comp.media_bin.get(*i)));
                 st.comp.place_clips(sel, 0, items);
             }
             MediaAct::ShownToLayer(shown) => {
                 let shown = playable(st, &shown);
+                if shown.is_empty() {
+                    st.notice = Some(ALL_SKIPPED.into());
+                    continue;
+                }
                 let items = clip_items(shown.iter().filter_map(|i| st.comp.media_bin.get(*i)));
                 let layer = st.add_layer();
                 let n = st.comp.place_clips(layer, 0, items);
@@ -664,6 +679,10 @@ pub(crate) fn apply_acts(st: &mut State, acts: Vec<MediaAct>, now: f64) {
             }
             MediaAct::ShuffleLayer(shown, name) => {
                 let shown = playable(st, &shown);
+                if shown.is_empty() {
+                    st.notice = Some(ALL_SKIPPED.into());
+                    continue;
+                }
                 let items = clip_items(shown.iter().filter_map(|i| st.comp.media_bin.get(*i)));
                 let layer = st.add_layer();
                 let n = st.comp.place_clips(layer, 0, items);
@@ -698,23 +717,28 @@ pub(crate) fn apply_acts(st: &mut State, acts: Vec<MediaAct>, now: f64) {
             }
             MediaAct::RemoveCollectionFolder(name, folder) => st.comp.remove_collection_folder(&name, &folder),
             MediaAct::PlayCollection(name, layer) => {
+                // (A new layer is named after it; one of yours keeps its name.)
                 let id = match layer {
                     Some(id) => id,
-                    None => st.add_layer(),
+                    None => {
+                        let id = st.add_layer();
+                        if let Some(l) = st.comp.layer_mut(id) {
+                            l.name = name.clone();
+                        }
+                        id
+                    }
                 };
                 if let Some(l) = st.comp.layer_mut(id) {
-                    l.collection = Some(name.clone());
-                    if l.autopilot == phosphor_engine::Autopilot::Off {
-                        l.autopilot = phosphor_engine::Autopilot::Next;
-                    }
-                    l.name = name.clone();
+                    l.play_collection(&name);
                 }
+                // Starts afresh, whatever this layer played from a collection before.
+                st.autopilot.remove(&id);
                 st.selected = Some(id);
                 st.notice = Some(format!("\"{name}\" plays on that layer: next / previous / random is in the Inspector"));
             }
             MediaAct::StopCollection(name) => {
                 for l in st.comp.layers.iter_mut().filter(|l| l.collection.as_deref() == Some(name.as_str())) {
-                    l.collection = None;
+                    l.stop_collection();
                 }
             }
             MediaAct::Keep(items) => {
@@ -753,7 +777,7 @@ pub(crate) struct MediaTargets<'a> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn media_tile(
     ui: &mut egui::Ui,
-    item: &phosphor_engine::MediaItem,
+    comp: &phosphor_engine::Composition,
     i: usize,
     w: f32,
     thumbs: &mut crate::thumbs::Thumbs,
@@ -761,6 +785,7 @@ pub(crate) fn media_tile(
     targets: &MediaTargets,
     acts: &mut Vec<MediaAct>,
 ) {
+    let item = &comp.media_bin[i];
     let h = w * 9.0 / 16.0;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h + 18.0), Sense::click_and_drag());
     if !ui.is_rect_visible(rect) {
@@ -779,7 +804,7 @@ pub(crate) fn media_tile(
     match thumbs.get(&item.path) {
         Some(tex) => paint_texture(p, tex, fit_rect(thumb_rect.shrink(1.0), thumbs.aspect(&item.path).unwrap_or(16.0 / 9.0))),
         None => {
-            let glyph = if crate::media::is_movie(&item.name) { icon::FILM_STRIP } else { icon::IMAGE };
+            let glyph = if crate::media::is_movie(&item.path) { icon::FILM_STRIP } else { icon::IMAGE };
             let text = if thumbs.is_pending(&item.path) { "…" } else { glyph };
             p.text(thumb_rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(22.0), crate::theme::ON_PICTURE_WEAK);
         }
@@ -795,7 +820,7 @@ pub(crate) fn media_tile(
     } else if picked {
         Stroke::new(2.0, ui.visuals().strong_text_color())
     } else if resp.hovered() {
-        if !item.skip && crate::media::is_movie(&item.name) {
+        if !item.skip && crate::media::is_movie(&item.path) {
             acts.push(MediaAct::Warm(i));
         }
         Stroke::new(1.5, crate::theme::faint())
@@ -917,7 +942,10 @@ pub(crate) fn media_tile(
         crate::ui::field_menu(ui, label(icon::BOOKMARKS_SIMPLE, "Collections"), |ui| {
             for c in collections {
                 let mut on = item.collections.contains(c);
-                if crate::ui::toggle(ui, &mut on, c).clicked() {
+                // In it through a folder the collection watches: on, and only that folder can take it out.
+                if !on && comp.in_collection(item, c) {
+                    ui.add_enabled_ui(false, |ui| crate::ui::toggle(ui, &mut true, c)).response.on_disabled_hover_text("In this collection through a folder it watches (the collection's header lists its folders)");
+                } else if crate::ui::toggle(ui, &mut on, c).clicked() {
                     acts.push(MediaAct::Toggle(i, c.clone()));
                 }
             }
@@ -932,7 +960,7 @@ pub(crate) fn media_tile(
         }
         crate::ui::rename_item(ui, ("media", &item.path), &item.name);
         #[cfg(not(target_arch = "wasm32"))]
-        if crate::media::is_movie(&item.name) && crate::ui::command(ui, label(icon::FILM_STRIP, "Convert…")).on_hover_text("Make a copy that plays better in a show (Hap, ProRes, or H.264 with every frame a keyframe); see the size first").clicked() {
+        if crate::media::is_movie(&item.path) && crate::ui::command(ui, label(icon::FILM_STRIP, "Convert…")).on_hover_text("Make a copy that plays better in a show (Hap, ProRes, or H.264 with every frame a keyframe); see the size first").clicked() {
             acts.push(MediaAct::Convert(i));
             ui.close();
         }
@@ -1007,7 +1035,7 @@ pub(crate) fn sort_items(shown: &mut [usize], bin: &[phosphor_engine::MediaItem]
     match sort {
         MediaSort::Name => shown.sort_by_cached_key(|i| bin[*i].name.to_lowercase()),
         MediaSort::Newest => shown.sort_by_key(|i| std::cmp::Reverse(*i)),
-        MediaSort::Type => shown.sort_by_cached_key(|i| (!crate::media::is_movie(&bin[*i].name), bin[*i].name.to_lowercase())),
+        MediaSort::Type => shown.sort_by_cached_key(|i| (!crate::media::is_movie(&bin[*i].path), bin[*i].name.to_lowercase())),
         MediaSort::Length => shown.sort_by_key(|i| length_key(&bin[*i])),
     }
     if reverse {

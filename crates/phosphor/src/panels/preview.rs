@@ -167,7 +167,7 @@ fn mouse_into_shaders(st: &mut State, uv: [f32; 2], down: bool) {
         shaders::set_points(d, &mut layer.generator_values, uv);
         shaders::set_mouse_down(d.params, &mut layer.generator_values, down);
     }
-    for fx in &mut layer.effects {
+    for fx in layer.clip_effects.iter_mut().chain(&mut layer.effects) {
         if let Some(d) = shaders::effect(&fx.effect) {
             shaders::set_points(d, &mut fx.values, uv);
             shaders::set_mouse_down(d.params, &mut fx.values, down);

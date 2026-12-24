@@ -40,22 +40,23 @@ pub enum MatchTarget {
 
 /// Scans in the background, one movie at a time; results are kept per path.
 pub struct Analyzer {
-    tx: Sender<(String, MatchTarget)>,
-    rx: Receiver<(String, MatchTarget, Result<Rhythm, String>)>,
+    tx: Sender<String>,
+    rx: Receiver<(String, Result<Rhythm, String>)>,
     pub results: HashMap<String, Result<Rhythm, String>>,
-    pending: Vec<String>,
+    /// Scans going, and everything each is for (two clips can play one file).
+    pending: Vec<(String, Vec<MatchTarget>)>,
 }
 
 impl Default for Analyzer {
     fn default() -> Self {
-        let (tx, jobs) = channel::<(String, MatchTarget)>();
+        let (tx, jobs) = channel::<String>();
         let (done, rx) = channel();
         std::thread::Builder::new()
             .name("phosphor-rhythm".into())
             .spawn(move || {
-                for (path, target) in jobs {
+                for path in jobs {
                     let r = analyze(&path, 120.0);
-                    if done.send((path, target, r)).is_err() {
+                    if done.send((path, r)).is_err() {
                         break;
                     }
                 }
@@ -67,23 +68,28 @@ impl Default for Analyzer {
 
 impl Analyzer {
     pub fn request(&mut self, path: &str, target: MatchTarget) {
-        self.pending.push(path.to_string());
-        let _ = self.tx.send((path.to_string(), target));
+        // Being scanned already: the result goes to this one too.
+        if let Some((_, targets)) = self.pending.iter_mut().find(|p| p.0 == path) {
+            if !targets.contains(&target) {
+                targets.push(target);
+            }
+            return;
+        }
+        self.pending.push((path.to_string(), vec![target]));
+        let _ = self.tx.send(path.to_string());
     }
 
     pub fn is_pending(&self, path: &str) -> bool {
-        self.pending.iter().any(|p| p == path)
+        self.pending.iter().any(|p| p.0 == path)
     }
 
-    /// Finished scans since the last call.
-    pub fn poll(&mut self) -> Vec<(String, MatchTarget, Result<Rhythm, String>)> {
+    /// Finished scans since the last call, with everything each was asked for.
+    pub fn poll(&mut self) -> Vec<(String, Vec<MatchTarget>, Result<Rhythm, String>)> {
         let mut out = Vec::new();
-        while let Ok((path, target, r)) = self.rx.try_recv() {
-            if let Some(i) = self.pending.iter().position(|p| *p == path) {
-                self.pending.remove(i);
-            }
+        while let Ok((path, r)) = self.rx.try_recv() {
+            let targets = self.pending.iter().position(|p| p.0 == path).map(|i| self.pending.remove(i).1).unwrap_or_default();
             self.results.insert(path.clone(), r.clone());
-            out.push((path, target, r));
+            out.push((path, targets, r));
         }
         out
     }
@@ -309,5 +315,28 @@ mod tests {
         if let Some(r) = rhythm_of(&series, 25.0, 24.0) {
             assert!(r.confidence < 0.5, "{r:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+    #[test]
+    fn two_clips_of_one_file_both_get_the_scan() {
+        let mut a = Analyzer::default();
+        let file = "/nowhere/no such movie.mov";
+        a.request(file, MatchTarget::Ahead);
+        a.request(file, MatchTarget::Clip(1, 0));
+        a.request(file, MatchTarget::Clip(1, 1));
+        a.request(file, MatchTarget::Clip(1, 1));
+        for _ in 0..500 {
+            if let Some((path, targets, _)) = a.poll().pop() {
+                assert_eq!((path.as_str(), targets), (file, vec![MatchTarget::Ahead, MatchTarget::Clip(1, 0), MatchTarget::Clip(1, 1)]));
+                assert!(!a.is_pending(file));
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the scan never came back");
     }
 }

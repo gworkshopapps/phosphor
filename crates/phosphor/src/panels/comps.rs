@@ -6,20 +6,24 @@ use phosphor_engine::{Comp, Composition};
 
 use super::*;
 
-/// The comps a layer of the open comp could move to (empty with one comp).
-pub(crate) fn other_comps(comp: &Composition) -> Vec<(u64, String)> {
-    let open = comp.open_comp();
-    comp.comps.iter().filter(|c| Some(c.id) != open).map(|c| (c.id, c.name.clone())).collect()
+/// Every comp, for `move_to_comp_menu` (empty with one comp: nowhere to move to).
+pub(crate) fn comp_choices(comp: &Composition) -> Vec<(u64, String)> {
+    if comp.comps.len() < 2 { Vec::new() } else { comp.comps.iter().map(|c| (c.id, c.name.clone())).collect() }
 }
 
-/// "Move to comp" for a layer's menu (`others` from `other_comps`; nothing with one comp). Returns the comp picked.
-pub(crate) fn move_to_comp_menu(ui: &mut egui::Ui, others: &[(u64, String)]) -> Option<u64> {
-    if others.is_empty() {
+/// Those a layer of comp `own` can move to.
+fn others(all: &[(u64, String)], own: Option<u64>) -> impl Iterator<Item = &(u64, String)> {
+    all.iter().filter(move |(id, _)| Some(*id) != own)
+}
+
+/// "Move to comp" for a layer's menu (`all` from `comp_choices`, `own` = the comp it's in; nothing with one comp). Returns the comp picked.
+pub(crate) fn move_to_comp_menu(ui: &mut egui::Ui, all: &[(u64, String)], own: Option<u64>) -> Option<u64> {
+    if all.is_empty() {
         return None;
     }
     let mut picked = None;
     ui.menu_button(label(icon::FRAME_CORNERS, "Move to comp"), |ui| {
-        for (id, name) in others {
+        for (id, name) in others(all, own) {
             if crate::ui::command(ui, name).clicked() {
                 picked = Some(*id);
                 ui.close();
@@ -175,5 +179,15 @@ mod tests {
         c.move_to_comp(a, side);
         super::follow_selection_comp(&mut c, Some(a));
         assert_eq!(c.open_comp(), Some(side));
+    }
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+    #[test]
+    fn a_layer_moves_to_any_comp_but_its_own() {
+        let all = vec![(1, "A".to_string()), (2, "B".to_string())];
+        assert_eq!(others(&all, Some(2)).map(|c| c.0).collect::<Vec<_>>(), [1], "whichever comp is open");
     }
 }

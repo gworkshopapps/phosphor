@@ -320,8 +320,8 @@ fn browse(ui: &mut egui::Ui, st: &mut State, acts: &mut Vec<MediaAct>) {
     let q = view.search.to_lowercase();
     let searching = !q.is_empty();
     let kind_ok = |m: &phosphor_engine::MediaItem| match view.only {
-        MediaFilter::Videos => crate::media::is_movie(&m.name),
-        MediaFilter::Images => !crate::media::is_movie(&m.name),
+        MediaFilter::Videos => crate::media::is_movie(&m.path),
+        MediaFilter::Images => !crate::media::is_movie(&m.path),
         _ => true,
     };
     let text_ok = |m: &phosphor_engine::MediaItem| {
@@ -384,7 +384,7 @@ fn browse(ui: &mut egui::Ui, st: &mut State, acts: &mut Vec<MediaAct>) {
     };
     // What to do with the files shown: Random (used most) and one menu for the rest (they were a row of four).
     crate::ui::toolbar(ui, |ui| {
-        if crate::ui::command_if(ui, !shown.is_empty(), label(icon::DICE_FIVE, "Random")).on_hover_text("Play one of the files shown here, at random, on the selected layer (click again for another)").clicked() {
+        if crate::ui::command_if(ui, !shown.is_empty(), label(icon::DICE_FIVE, "Random")).on_hover_text("Play one of the files shown here, at random, where Media plays its files: the selected layer unless “Plays on” says another (click again for another)").clicked() {
             acts.push(MediaAct::RandomOne(shown.clone()));
         }
         ui.add_enabled_ui(!shown.is_empty(), |ui| {
@@ -397,7 +397,7 @@ fn browse(ui: &mut egui::Ui, st: &mut State, acts: &mut Vec<MediaAct>) {
                     acts.push(MediaAct::ShuffleLayer(shown.clone(), title.clone()));
                     ui.close();
                 }
-                if crate::ui::command_if(ui, st.selected.is_some(), label(icon::ARROW_DOWN, "Fill the selected layer")).on_hover_text("Puts them into the selected layer's clip slots, in order").clicked() {
+                if crate::ui::command_if(ui, super::media::selected_layer(st).is_some(), label(icon::ARROW_DOWN, "Fill the selected layer")).on_hover_text("Puts them into the selected layer's clip slots, in order").clicked() {
                     acts.push(MediaAct::FillFolder(shown.clone()));
                     ui.close();
                 }
@@ -470,7 +470,7 @@ fn browse(ui: &mut egui::Ui, st: &mut State, acts: &mut Vec<MediaAct>) {
                 for i in &shown {
                     media_tile(
                         ui,
-                        &comp.media_bin[*i],
+                        comp,
                         *i,
                         tile_w,
                         thumbs,

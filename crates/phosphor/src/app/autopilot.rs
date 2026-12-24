@@ -15,6 +15,12 @@ pub struct AutoRun {
     passes: Option<u64>,
 }
 
+/// You put something else on this layer (a clip, a file): the collection doesn't own it any more. (While its own next
+/// file waits for the beat or the bar, the old one still shows: that isn't taking over.)
+fn taken_over(file: Option<&str>, launched: Option<&str>, waiting: bool) -> bool {
+    !waiting && launched.is_some() && file != launched
+}
+
 impl AutoRun {
     /// Has the movie come to its end since this clip started? None = there's no movie to ask (a picture, or one still
     /// opening). A movie opens a moment after its clip starts, so its count begins when it's first seen; one opened
@@ -112,9 +118,13 @@ impl State {
             let file = source_file(layer).map(str::to_string);
             let passes = self.core.lock().media.passes(layer.id, &layer.source);
             let run = self.autopilot.entry(layer.id).or_default();
-            // You put something else on this layer (a clip, a file): it stops following the collection.
-            if run.launched.is_some() && file != run.launched {
+            // (Its next file comes on the beat or the bar: nothing to do until it's there.)
+            let waiting = self.pending_triggers.iter().any(|t| matches!(t, Trigger::Source { layer: l, .. } if *l == layer.id));
+            if taken_over(file.as_deref(), run.launched.as_deref(), waiting) {
                 stop.push(layer.id);
+                continue;
+            }
+            if waiting {
                 continue;
             }
             if run.file != file {
@@ -151,7 +161,7 @@ impl State {
         }
         for id in stop {
             if let Some(l) = self.comp.layer_mut(id) {
-                l.collection = None;
+                l.stop_collection();
             }
             self.autopilot.remove(&id);
             self.notice = Some("You took over that layer: it stopped playing its collection".into());
@@ -192,5 +202,17 @@ mod tests {
         let mut run = AutoRun { passes: Some(5), ..AutoRun::default() };
         assert_eq!(run.movie_ended(Some(0)), Some(false));
         assert_eq!(run.movie_ended(Some(1)), Some(true));
+    }
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+    #[test]
+    fn a_collection_waiting_for_the_bar_isnt_taken_over() {
+        assert!(!taken_over(Some("/a.mov"), Some("/b.mov"), true), "its own next file is on its way");
+        assert!(taken_over(Some("/x.mov"), Some("/b.mov"), false), "you played something else");
+        assert!(!taken_over(Some("/b.mov"), Some("/b.mov"), false));
+        assert!(!taken_over(Some("/x.mov"), None, false), "it hasn't started yet");
     }
 }
