@@ -15,6 +15,9 @@ use super::*;
 const BEHIND_AFTER: f64 = 1.5;
 /// Seconds without a finished frame before the chip counts as stopped (macOS gives up on a stuck piece after about 5).
 const STOPPED_AFTER: f64 = 8.0;
+/// Off the Mac: seconds a chip that finished nothing is waited for. The driver resets it sooner than that (Windows does
+/// after a few seconds), and one that only stopped saying when it's done must not hold the show for good.
+const WAITED_ELSEWHERE: f64 = 30.0;
 /// The most one look adds: time nobody looked (the computer slept, the program stood still) isn't the chip's.
 const MOST_A_LOOK: f64 = 0.25;
 
@@ -51,6 +54,17 @@ impl GpuWatch {
         match self.waited {
             w if w >= STOPPED_AFTER => GpuPace::Stopped,
             w if w >= BEHIND_AFTER => GpuPace::Behind,
+            _ => GpuPace::Keeping,
+        }
+    }
+
+    /// `look` for Windows and Linux: a stuck chip is waited for (the windows slow down too: each picture of theirs is
+    /// work for it, 60 a second filled hundreds of megabytes in 15 seconds, reports #473, #480 to #483), but it never
+    /// counts as stopped: there the driver resets it and the device is lost.
+    fn look_elsewhere(&mut self, given: u64, done: u64, dt: f64) -> GpuPace {
+        match self.look(given, done, dt) {
+            // (Nothing ever seen finished: this driver may never say.)
+            GpuPace::Behind | GpuPace::Stopped if done > 0 && self.waited < WAITED_ELSEWHERE => GpuPace::Behind,
             _ => GpuPace::Keeping,
         }
     }
@@ -102,7 +116,7 @@ impl Backlog {
 }
 
 impl Engine {
-    /// Does the graphics chip keep up with the frames it's given? Ask before each frame (never waits). `Behind` and
+    /// Does the graphics chip keep up with the frames it's given? Ask before each frame (never waits).
     /// `Stopped` on Metal only: elsewhere the driver resets a chip that stopped, and the device is lost.
     pub fn gpu_pace(&mut self) -> GpuPace {
         let caught_up = self.gpu_caught_up();
@@ -112,7 +126,7 @@ impl Engine {
         let done = if caught_up { given } else { self.frames_done() };
         let start = *self.gpu_watch.start.get_or_insert(now);
         let full = self.gpu_watch.backlog.full(given, done, now.duration_since(start).as_secs_f64());
-        let pace = if cfg!(target_os = "macos") { self.gpu_watch.look(given, done, dt) } else { GpuPace::Keeping };
+        let pace = if cfg!(target_os = "macos") { self.gpu_watch.look(given, done, dt) } else { self.gpu_watch.look_elsewhere(given, done, dt) };
         if pace == GpuPace::Keeping && full { GpuPace::Full } else { pace }
     }
 }
@@ -140,6 +154,19 @@ mod tests {
         assert_eq!(watch(&mut w, 20, 11, 7.0), GpuPace::Behind);
         assert_eq!(watch(&mut w, 20, 11, 2.0), GpuPace::Stopped);
         assert_eq!(w.look(20, 20, 0.01), GpuPace::Keeping);
+    }
+
+    #[test]
+    fn off_the_mac_a_stuck_chip_is_waited_for_but_never_for_good() {
+        let mut w = GpuWatch::default();
+        let mut secs = |given, done, secs: f64| (0..(secs * 60.0).round() as u64).map(|_| w.look_elsewhere(given, done, 1.0 / 60.0)).last();
+        assert_eq!(secs(20, 10, 1.0), Some(GpuPace::Keeping));
+        assert_eq!(secs(20, 10, 15.0), Some(GpuPace::Behind), "the windows slow down while it's stuck");
+        assert_eq!(secs(20, 10, 20.0), Some(GpuPace::Keeping), "a driver that stopped saying so doesn't hold the show");
+        assert_eq!(secs(21, 20, 0.1), Some(GpuPace::Keeping), "it goes on");
+        // A driver that never says when a frame is done.
+        let mut w = GpuWatch::default();
+        assert!((0..600).all(|_| w.look_elsewhere(9, 0, 1.0 / 60.0) == GpuPace::Keeping));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Things you save by name and recall: looks (whole projects, with built-ins shipped in the binary), layers,
 //! effect chains, venues (output + mapping setups), Control Surface pages and MIDI/OSC mappings. One store per
 //! kind, each in its own folder next to the app's settings; `export_all` / `merge_from_account` carry them
-//! through your phosphorfx.com account.
+//! through your phosphorvj.com account.
 
 #[derive(Clone, Debug)]
 pub struct Preset {

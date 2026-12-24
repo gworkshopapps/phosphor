@@ -18,8 +18,8 @@ pub fn manual_url() -> String {
 
 fn manual_url_for(code: &str) -> String {
     match code.split('-').next().unwrap_or("en").to_ascii_lowercase().as_str() {
-        "en" | "auto" | "" => "https://phosphorfx.com/docs/".to_string(),
-        lang => format!("https://phosphorfx.com/{lang}/docs/"),
+        "en" | "auto" | "" => "https://phosphorvj.com/docs/".to_string(),
+        lang => format!("https://phosphorvj.com/{lang}/docs/"),
     }
 }
 
@@ -28,8 +28,8 @@ mod manual_tests {
     #[test]
     fn the_manual_opens_in_the_apps_language() {
         use super::manual_url_for as url;
-        assert_eq!(url("en"), "https://phosphorfx.com/docs/");
-        assert_eq!((url("pt-BR"), url("zh-CN"), url("de")), ("https://phosphorfx.com/pt/docs/".into(), "https://phosphorfx.com/zh/docs/".into(), "https://phosphorfx.com/de/docs/".into()));
+        assert_eq!(url("en"), "https://phosphorvj.com/docs/");
+        assert_eq!((url("pt-BR"), url("zh-CN"), url("de")), ("https://phosphorvj.com/pt/docs/".into(), "https://phosphorvj.com/zh/docs/".into(), "https://phosphorvj.com/de/docs/".into()));
     }
 }
 

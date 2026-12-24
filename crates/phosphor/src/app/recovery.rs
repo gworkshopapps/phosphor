@@ -163,7 +163,8 @@ impl PhosphorApp {
             self.restart_to_draw_again("the graphics chip stopped finishing work", "its frames stopped coming back");
         }
         if self.gpu_behind {
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            // (Windows and Linux: longer. The windows' own pictures pile up at a stuck card there until the driver resets it.)
+            std::thread::sleep(std::time::Duration::from_millis(if cfg!(target_os = "macos") { 100 } else { 200 }));
         }
     }
 

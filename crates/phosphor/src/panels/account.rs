@@ -1,4 +1,4 @@
-//! Account panel: sign in (optional in the Mac app), projects kept in your phosphorfx.com account, layouts synced.
+//! Account panel: sign in (optional in the Mac app), projects kept in your phosphorvj.com account, layouts synced.
 
 use super::*;
 
@@ -126,13 +126,13 @@ pub(crate) fn account(ui: &mut egui::Ui, st: &mut State) {
 
 fn sign_in_form(ui: &mut egui::Ui, ctx: &egui::Context, a: &mut Account, f: &mut AccountUi) {
     if Account::web() {
-        ui.label("Sign in on phosphorfx.com to use your account.");
+        ui.label("Sign in on phosphorvj.com to use your account.");
         if crate::ui::command(ui, "Sign in").clicked() {
             a.open_web(ctx, "/signin/?next=/app/");
         }
         return;
     }
-    ui.label("Optional: sign in to keep your projects and layouts in your phosphorfx.com account (free).");
+    ui.label("Optional: sign in to keep your projects and layouts in your phosphorvj.com account (free).");
     if let Some(code) = a.browser.as_ref().map(|b| b.code.clone()) {
         ui.label("Your browser has opened. Sign in there, then type this code into the page:");
         ui.label(RichText::new(code).monospace().strong().size(22.0));

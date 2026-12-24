@@ -54,7 +54,6 @@ pub enum Action {
     /// Help › User Manual: the manual on the website, in the app's language.
     Manual,
     Notes,
-    Roadmap,
     Website,
     /// View ▸ Panels (index into `Tab::ALL`).
     Panel(usize),
@@ -240,8 +239,7 @@ pub const MENUS: &[(&str, &[Entry])] = &[
             I(A::Manual, "User Manual", None),
             S,
             I(A::Notes, "What's New", None),
-            I(A::Roadmap, "Roadmap", None),
-            I(A::Website, "phosphorfx.com", None),
+            I(A::Website, "phosphorvj.com", None),
             I(A::ShaderFolder, "Open ISF Shader Folder", None),
             I(A::LutFolder, "Open LUT Folder (color grades)", None),
             I(A::Donate, "Donate to Phosphor…", None),
@@ -412,7 +410,7 @@ pub mod native {
         };
 
         let app = Submenu::new("Phosphor", true);
-        let about = muda::AboutMetadata { name: Some("Phosphor VJ".into()), version: Some(env!("CARGO_PKG_VERSION").into()), website: Some("https://phosphorfx.com".into()), ..Default::default() };
+        let about = muda::AboutMetadata { name: Some("Phosphor VJ".into()), version: Some(env!("CARGO_PKG_VERSION").into()), website: Some("https://phosphorvj.com".into()), ..Default::default() };
         app.append_items(&[
             &PredefinedMenuItem::about(Some(&crate::i18n::tr("About Phosphor VJ")), Some(about)),
             &PredefinedMenuItem::separator(),

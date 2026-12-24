@@ -187,8 +187,7 @@ impl PhosphorApp {
             }
             // What changed in each version (the release notes come from CHANGELOG.md).
             A::Notes => ctx.open_url(egui::OpenUrl::new_tab("https://github.com/gworkshopapps/phosphor/releases")),
-            A::Roadmap => open_doc("../ROADMAP.md"),
-            A::Website => ctx.open_url(egui::OpenUrl::new_tab("https://phosphorfx.com")),
+            A::Website => ctx.open_url(egui::OpenUrl::new_tab("https://phosphorvj.com")),
             A::Manual => ctx.open_url(egui::OpenUrl::new_tab(crate::support::manual_url())),
             A::Donate => ctx.open_url(egui::OpenUrl::new_tab(crate::support::DONATE_URL)),
             #[cfg(target_arch = "wasm32")]
@@ -385,7 +384,7 @@ impl PhosphorApp {
                     // Only while a new version is waiting: right next to Donate, filled so it stands out.
                     self.state.updater.top_bar_button(ui);
                     // Help: the manual lives on the website (always the latest), in the app's language.
-                    if crate::ui::command(ui, icon::QUESTION).on_hover_text("Help: the user manual on phosphorfx.com, always up to date").clicked() {
+                    if crate::ui::command(ui, icon::QUESTION).on_hover_text("Help: the user manual on phosphorvj.com, always up to date").clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(crate::support::manual_url()));
                     }
                     let before = self.ui_brightness;
@@ -682,18 +681,6 @@ pub(crate) fn label_text(icon: &str, text: &str) -> String {
     format!("{icon}  {text}")
 }
 
-/// Opens one of the docs (notes, roadmap) from the source folder, or the website if not there.
-pub(crate) fn open_doc(name: &str) {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs").join(name);
-        let target = if path.is_file() { path.to_string_lossy().into_owned() } else { "https://phosphorfx.com".into() };
-        crate::os::open(target);
-    }
-    #[cfg(target_arch = "wasm32")]
-    let _ = name;
-}
-
 /// Top bar: who's signed in (or "Sign in"); opens the Account window.
 /// Blackout in the top bar (also while locked): every output fades to black and back on the next press; right-click
 /// maps it. Always in words, at any width.
@@ -719,7 +706,7 @@ fn account_button(ui: &mut egui::Ui, st: &mut State, compact: bool) {
         }
         None => format!("{} Sign in", icon::USER_CIRCLE),
     };
-    let hover = if st.account.user.is_some() { "Your phosphorfx.com account: projects and layouts" } else { "Optional: a free phosphorfx.com account keeps your projects and layouts on every computer" };
+    let hover = if st.account.user.is_some() { "Your phosphorvj.com account: projects and layouts" } else { "Optional: a free phosphorvj.com account keeps your projects and layouts on every computer" };
     if crate::ui::pick_item(ui, st.account_window, text).on_hover_text(hover).clicked() {
         st.account_window = !st.account_window;
     }

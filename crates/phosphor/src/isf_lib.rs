@@ -115,7 +115,10 @@ fn bundled_isf() -> Option<std::path::PathBuf> {
 fn bundled(name: &str) -> Option<std::path::PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
-    [dir.join("../Resources").join(name), dir.join(name), std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets")).join(name)].into_iter().find(|d| d.is_dir())
+    // (A build folder is found by the source folder above the program, not by a path compiled into it: that one named
+    // the builder in every download.)
+    let source = dir.ancestors().take(6).find(|d| d.join("Cargo.toml").is_file()).map(|d| d.join("assets").join(name));
+    [Some(dir.join("../Resources").join(name)), Some(dir.join(name)), source].into_iter().flatten().find(|d| d.is_dir())
 }
 
 /// A shader's name for the lists, from its file name: "BookFlip" / "book_flip" / "book-flip" → "Book Flip".

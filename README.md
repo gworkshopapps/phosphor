@@ -1,6 +1,6 @@
 # Phosphor VJ
 
-Website: https://phosphorfx.com
+Website: https://phosphorvj.com
 
 A real-time VJ / live-visuals app: VDMX-style modular interface, MadMapper-style projection mapping and LED pixel mapping,
 one engine for macOS, Windows and Linux. Rust + wgpu + egui.
@@ -10,9 +10,9 @@ one engine for macOS, Windows and Linux. Rust + wgpu + egui.
 
 ![Phosphor: layers, clips, effects and outputs in one window](docs/images/phosphor-main.jpg)
 
-Website: [phosphorfx.com](https://phosphorfx.com/) · [free VJ software for Mac](https://phosphorfx.com/free-vj-software-mac/) ·
-coming from [Resolume](https://phosphorfx.com/resolume-alternative/), [VDMX](https://phosphorfx.com/vdmx-alternative/) or
-[MadMapper](https://phosphorfx.com/madmapper-alternative/) · [feature comparison](https://phosphorfx.com/compare/)
+Website: [phosphorvj.com](https://phosphorvj.com/) · [free VJ software for Mac](https://phosphorvj.com/free-vj-software-mac/) ·
+coming from [Resolume](https://phosphorvj.com/resolume-alternative/), [VDMX](https://phosphorvj.com/vdmx-alternative/) or
+[MadMapper](https://phosphorvj.com/madmapper-alternative/) · [feature comparison](https://phosphorvj.com/compare/)
 
 ## Install
 

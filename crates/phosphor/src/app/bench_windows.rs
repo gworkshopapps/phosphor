@@ -22,8 +22,8 @@ impl PhosphorApp {
         let release = Release {
             version: "9.9.9".into(),
             notes: "- Clips start at once, also from a slow drive.\n- Two outputs on two screens stay in step.\n- The Media panel remembers how it was sorted.".into(),
-            page: "https://phosphorfx.com".into(),
-            zip: Some("https://phosphorfx.com".into()),
+            page: "https://phosphorvj.com".into(),
+            zip: Some("https://phosphorvj.com".into()),
             size: None,
             urgent: name == "update_urgent",
         };

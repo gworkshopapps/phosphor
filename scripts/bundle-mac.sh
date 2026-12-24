@@ -20,7 +20,11 @@ VENDOR_FFMPEG=$PWD/vendor/ffmpeg
 FFMPEG_FROM=$(cat scripts/build-ffmpeg-mac.sh scripts/ffmpeg-patches/*.patch | shasum | cut -c1-40)
 [[ -x "$VENDOR_FFMPEG/bin/ffmpeg" && "$(cat "$VENDOR_FFMPEG/made-from" 2>/dev/null)" == "$FFMPEG_FROM" ]] || scripts/build-ffmpeg-mac.sh
 export FFMPEG_DIR=$VENDOR_FFMPEG PKG_CONFIG_PATH=$VENDOR_FFMPEG/lib/pkgconfig MACOSX_DEPLOYMENT_TARGET=$MIN_MACOS
-CARGO_TARGET_DIR=target/bundle cargo build --release -p phosphor ${CARGO_FEATURES:-}
+# The builder's home folder is written as /build in the program: its panic messages name source files, and those paths
+# held the user name of whoever built it. (Given with --config, so .cargo/config.toml's flags stay: RUSTFLAGS would
+# replace them. scripts/check-downloads.sh looks for names that got in anyway.)
+CARGO_TARGET_DIR=target/bundle cargo build --release -p phosphor ${CARGO_FEATURES:-} \
+  --config "target.$(rustc -vV | awk '/^host/{print $2}').rustflags=['--remap-path-prefix=$HOME=/build']"
 
 APP=dist/Phosphor.app
 rm -rf "$APP"

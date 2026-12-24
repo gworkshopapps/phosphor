@@ -304,7 +304,7 @@ impl Account {
             let reply = match r {
                 Ok(resp) if resp.status == 401 && !auth => Reply::Expired,
                 Ok(resp) => on(resp.status, resp.text().unwrap_or("")),
-                Err(e) => Reply::Error(format!("Can't reach phosphorfx.com right now ({e}). Your project is still open here.")),
+                Err(e) => Reply::Error(format!("Can't reach phosphorvj.com right now ({e}). Your project is still open here.")),
             };
             let _ = tx.send(reply);
             ctx.request_repaint();

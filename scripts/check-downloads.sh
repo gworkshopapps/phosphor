@@ -30,6 +30,14 @@ quarantine() { xattr -w com.apple.quarantine "0081;$(printf '%x' "$(date +%s)");
 # Libraries a Mac binary loads from outside the bundle and the system (a Homebrew path = works on this Mac only).
 outside_libs() { otool -L "$1" 2>/dev/null | grep -v ':$' | awk '{print $1}' | grep -vE '^(@rpath|@executable_path|@loader_path|/usr/lib/|/System/Library/)' || true; }
 
+# A program must not name the person or computer that built it (paths in panic messages did, up to 0.5.85).
+# (GitHub's own machines are called "runner".)
+no_names() { # program, label
+  [[ -f "$1" ]] || { bad "$2: not there to look for names"; return; }
+  local who; who=$(LC_ALL=C grep -aoE '(/Users/|/home/|[A-Za-z]:\\Users\\)[A-Za-z0-9_.-]+' "$1" | grep -vE '[/\\](runner|runneradmin|Shared|Public)$' | sort | uniq -c | sort -rn | head -3 | tr '\n' ' ')
+  if [[ -z "$who" ]]; then ok "$2: names no builder"; else bad "$2: holds a user name:$who"; fi
+}
+
 check_app() { # app path, label, wants notarization (1/0), wanted arch
   local app="$1" label="$2" notarized="$3" arch="$4"
   if find "$app" -name '._*' | grep -q .; then bad "$label: ._ files inside the app ($(find "$app" -name '._*' | wc -l | tr -d ' '))"; else ok "$label: no ._ files"; fi
@@ -41,6 +49,7 @@ check_app() { # app path, label, wants notarization (1/0), wanted arch
   local exe="$app/Contents/MacOS/Phosphor"
   [[ -x "$exe" ]] || { bad "$label: no Contents/MacOS/Phosphor"; return; }
   if lipo -archs "$exe" 2>/dev/null | grep -qw "$arch"; then ok "$label: built for $arch"; else bad "$label: built for $(lipo -archs "$exe" 2>&1), wanted $arch"; fi
+  no_names "$exe" "$label"
   local stray=""
   while IFS= read -r f; do
     file -b "$f" | grep -q 'Mach-O' || continue
@@ -116,6 +125,7 @@ check_windows() {
   [[ -n "$exe" ]] || { bad "Windows zip: no Phosphor.exe"; return; }
   ok "Windows zip: Phosphor.exe is there ($(find "$out" -iname '*.dll' | wc -l | tr -d ' ') DLLs beside it)"
   file -b "$exe" | grep -q 'x86-64' && ok "Windows zip: 64-bit Intel / AMD program" || bad "Windows zip: $(file -b "$exe")"
+  no_names "$exe" "Windows zip"
   local folder; folder=$(dirname "$exe")
   local have; have=$(find "$folder" -maxdepth 1 -iname '*.dll' -exec basename {} \; | tr 'A-Z' 'a-z')
   local missing="" runtime=""
