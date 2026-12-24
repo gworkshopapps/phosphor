@@ -4,6 +4,16 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.87 (2026-12-24)
+Sound that goes away comes back by itself.
+
+- A sound input that is unplugged, changes its settings or loses its place as the default while Phosphor runs is
+  listened to again as soon as it's back. A short message says so. Before, it stayed silent until you picked it again.
+- The clips' sound comes back in the same way when the sound output goes away, also on the output you picked by hand.
+- Windows: this also works when Windows' sound service restarts, however often.
+- The levels fall to zero when nothing comes in any more. They used to stand still at the last sound heard.
+- Clips keep their pitch when you change to a sound output with another sample rate.
+
 ## 0.5.86 (2026-12-24)
 Every button, menu entry and setting was checked against the words on it. These are the ones that didn't do what they
 said.

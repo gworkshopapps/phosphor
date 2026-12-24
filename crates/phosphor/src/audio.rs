@@ -652,7 +652,7 @@ mod native {
 
         /// The device's name for a sentence.
         fn called(&self) -> String {
-            self.current.clone().unwrap_or_else(|| "the default input".into())
+            self.current.clone().unwrap_or_else(|| "default input".into())
         }
 
         /// A device that went away (unplugged, another format, the sound service started again) is opened again, for
@@ -682,7 +682,7 @@ mod native {
                 }
                 Err(TryRecvError::Empty) => return,
                 Ok(Err(e)) => e,
-                Err(TryRecvError::Disconnected) => "no answer".into(),
+                Err(TryRecvError::Disconnected) => String::new(),
             };
             let (tries, said) = (again.tries + 1, again.said);
             if !said {
@@ -922,7 +922,7 @@ mod native {
         fn a_device_that_went_away_is_opened_again() {
             let mut input = AudioInput::new();
             input.adopt(open_at(48_000));
-            input.current = Some("Phosphor test device (not real)".into());
+            input.current = Some("not-a-device".into());
             input.update();
             assert!(input.again.is_none());
             input.stream.as_ref().unwrap().ended.note(cpal::ErrorKind::DeviceNotAvailable);
