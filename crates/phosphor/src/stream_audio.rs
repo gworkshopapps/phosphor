@@ -14,6 +14,10 @@ use crate::media::video::sound;
 pub const RATE: u32 = 48_000;
 /// At most this much mixed sound waits to be sent (seconds).
 const MAX_LAG: f64 = 0.25;
+/// The sound goes out this much after it was mixed (seconds; its place in time stays the same): the system hands it
+/// over in blocks that often come late, and sending up to this very moment put bits of silence between them
+/// (crackles in recordings and streams, 2026-12-24).
+const HOLD: f64 = 0.1;
 const TICK: Duration = Duration::from_millis(10);
 
 /// The FFmpeg input arguments for a feed on `port`.
@@ -65,34 +69,66 @@ fn accept(listener: &TcpListener, rx: &mpsc::Receiver<()>) -> Option<TcpStream> 
     None
 }
 
+/// The sound on its way to FFmpeg, every block at the place in time it belongs to.
+struct Line {
+    /// What's heard at time t goes to t + `delay` (seconds).
+    delay: f64,
+    pending: std::collections::VecDeque<f32>,
+    /// Frames sent so far.
+    sent: u64,
+}
+
+impl Line {
+    fn new(delay: f64) -> Self {
+        Self { delay: delay.max(0.0), pending: Default::default(), sent: 0 }
+    }
+
+    /// Takes in what was mixed since the last call and gives what goes out now, `t` seconds after the start. `last`:
+    /// the feed ends, so everything up to now goes.
+    fn step(&mut self, mixed: Vec<f32>, t: f64, last: bool) -> Vec<f32> {
+        let frames = |secs: f64| (secs.max(0.0) * RATE as f64) as u64;
+        let here = frames(t + self.delay);
+        let placed = self.sent + (self.pending.len() / 2) as u64;
+        // Sound after silence (nothing was playing): put where it belongs. Blocks that only come late follow on.
+        let missing = here.saturating_sub(placed + (mixed.len() / 2) as u64);
+        if !mixed.is_empty() && missing > frames(HOLD) {
+            self.pending.extend(std::iter::repeat_n(0.0, missing as usize * 2));
+        }
+        self.pending.extend(mixed);
+        let due = frames(if last { t } else { t - HOLD }).saturating_sub(self.sent) as usize;
+        // Too far behind (the mix ran ahead of the clock): drop the oldest so sound stays with the picture.
+        let max = due + frames(MAX_LAG + HOLD + self.delay) as usize;
+        let over = (self.pending.len() / 2).saturating_sub(max);
+        self.pending.drain(..over * 2);
+        let have = self.pending.len().min(due * 2);
+        let mut out: Vec<f32> = self.pending.drain(..have).collect();
+        out.resize(due * 2, 0.0);
+        self.sent += due as u64;
+        out
+    }
+}
+
 fn feed(mut conn: TcpStream, rx: &mpsc::Receiver<()>, delay: f64) {
     let start = Instant::now();
-    let mut sent: u64 = 0;
-    // The delay is silence before the first sound: everything after it lands that much later.
-    let mut pending: std::collections::VecDeque<f32> = std::iter::repeat_n(0.0, (delay.max(0.0) * RATE as f64) as usize * 2).collect();
+    let mut line = Line::new(delay);
     let mut resampler = Resampler::default();
     let mut bytes: Vec<u8> = Vec::new();
     sound::take_program();
-    while !stopped(rx) {
-        std::thread::sleep(TICK);
+    loop {
+        let last = stopped(rx);
+        if !last {
+            std::thread::sleep(TICK);
+        }
         let mixed = sound::take_program();
         let from = sound::stats().0;
-        pending.extend(resampler.run(&mixed, if from == 0 { RATE } else { from }, RATE));
-        let due = (start.elapsed().as_secs_f64() * RATE as f64) as u64;
-        let frames = due.saturating_sub(sent) as usize;
-        // Too far behind (the mix ran ahead of the clock): drop the oldest so sound stays with the picture.
-        let max = (((MAX_LAG + delay) * RATE as f64) as usize + frames) * 2;
-        while pending.len() > max {
-            pending.drain(..2);
-        }
+        let mixed = resampler.run(&mixed, if from == 0 { RATE } else { from }, RATE);
         bytes.clear();
-        for _ in 0..frames * 2 {
-            bytes.extend_from_slice(&pending.pop_front().unwrap_or(0.0).to_le_bytes());
+        for s in line.step(mixed, start.elapsed().as_secs_f64(), last) {
+            bytes.extend_from_slice(&s.to_le_bytes());
         }
-        if conn.write_all(&bytes).is_err() {
+        if conn.write_all(&bytes).is_err() || last {
             return;
         }
-        sent += frames as u64;
     }
 }
 
@@ -133,6 +169,27 @@ impl Resampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Blocks that come up to 60 ms late leave no hole in the sound, and sound that starts later is where it belongs.
+    #[test]
+    fn late_blocks_leave_no_holes_and_sound_keeps_its_place() {
+        let mut line = Line::new(1.0 / 30.0);
+        let (mut out, mut made) = (Vec::new(), 48_000usize);
+        // Nothing plays for the first second; then a steady 1, handed over in bigger or smaller lumps.
+        for tick in 1..=500 {
+            let t = tick as f64 * 0.01;
+            let late = [0, 0, 1, 2, 3, 4, 5, 6, 0, 1][tick % 10] as f64 * 0.01;
+            let upto = ((t - late).max(1.0) * RATE as f64) as usize;
+            let mixed = vec![1.0; upto.saturating_sub(made) * 2];
+            made = made.max(upto);
+            out.extend(line.step(mixed, t, tick == 500));
+        }
+        assert_eq!(out.len() / 2, 5 * 48_000, "as long as the time that passed");
+        let first = out.iter().position(|s| *s > 0.0).unwrap() / 2;
+        assert!((first as f64 / 48_000.0 - 1.033).abs() < 0.025, "starts at {:.3} s", first as f64 / 48_000.0);
+        let holes = out[first * 2..out.len() - 9600].iter().filter(|s| **s == 0.0).count();
+        assert_eq!(holes, 0, "silence between the blocks");
+    }
 
     #[test]
     fn resampling_keeps_the_rate_and_the_shape() {
