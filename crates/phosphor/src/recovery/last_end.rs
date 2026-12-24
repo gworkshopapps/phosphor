@@ -1,0 +1,300 @@
+//! How a run ended when nothing says so: neither Phosphor nor its watchdog wrote a word. Then the whole computer went
+//! (a power cut, a blue screen) or both were ended at once, and the report only said "nothing in crash.log" (report
+//! #489, 2026-12-24). The next start asks the system what happened and adds it to crash.log, before its report goes.
+//! Only what kind of event and when: never a computer's or a person's name, or a path.
+
+use super::{beat_state, log_line, logged_since, unix_now};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// The question is being looked into (on its own thread): the report waits for it.
+static LOOKING: AtomicBool = AtomicBool::new(false);
+
+pub fn looking() -> bool {
+    LOOKING.load(Ordering::Acquire)
+}
+
+/// The last sign of life of runs that are gone.
+#[derive(Debug, PartialEq)]
+pub(super) struct Last {
+    at: u64,
+    state: String,
+}
+
+/// The newest heartbeat the runs with these markers left. None = their watchdog took it away, and said what it saw.
+pub(super) fn last_beat(markers: &[PathBuf]) -> Option<Last> {
+    let beat = |marker: &PathBuf| {
+        let pid = marker.file_name()?.to_str()?.strip_prefix("running-")?.strip_suffix(".lock")?;
+        let path = marker.with_file_name(format!("heartbeat-{pid}"));
+        let at = path.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+        Some(Last { at, state: beat_state(&std::fs::read_to_string(&path).unwrap_or_default()).to_string() })
+    };
+    markers.iter().filter_map(beat).max_by_key(|l| l.at)
+}
+
+/// Asks the system, on a thread of its own, and writes the answer to crash.log.
+pub(super) fn look(last: Last) {
+    LOOKING.store(true, Ordering::Release);
+    let looked = std::thread::Builder::new().name("last-end".into()).spawn(move || {
+        // (Started again by hand within a second: that run's watchdog may be about to say what it saw.)
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        if !said(super::crash_log_path().as_deref(), last.at) {
+            let events = events_since(last.at.saturating_sub(5));
+            let line = line(&last, booted_at(), &events);
+            if !said(super::crash_log_path().as_deref(), last.at) {
+                log_line(&line);
+            }
+        }
+        LOOKING.store(false, Ordering::Release);
+    });
+    if looked.is_err() {
+        LOOKING.store(false, Ordering::Release);
+    }
+}
+
+/// Does crash.log already say something about an end around then?
+fn said(log: Option<&Path>, at: u64) -> bool {
+    log.and_then(|p| std::fs::read_to_string(p).ok()).is_some_and(|log| logged_since(&log, at.saturating_sub(5)))
+}
+
+/// Something the system wrote down: when, and what it means in words.
+#[derive(Clone, Debug, PartialEq)]
+struct Event {
+    at: u64,
+    kind: Kind,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Kind {
+    /// Someone or something asked Windows to shut down, restart or sign out.
+    ShutdownAsked,
+    /// Started again without having shut down.
+    WentDown,
+    BlueScreen,
+    DriverReset,
+    /// Windows' own note about Phosphor crashing (the module it happened in, the code) or not answering.
+    Crashed(String),
+    Hung,
+}
+
+impl Kind {
+    fn words(&self) -> String {
+        match self {
+            Kind::ShutdownAsked => "a shutdown, restart or sign-out was asked for".into(),
+            Kind::WentDown => "the computer had gone down without shutting down (power, reset button or a crash of Windows)".into(),
+            Kind::BlueScreen => "Windows itself crashed (blue screen)".into(),
+            Kind::DriverReset => "the graphics driver stopped answering and was restarted".into(),
+            Kind::Crashed(what) => format!("Windows noted a crash of Phosphor{what}"),
+            Kind::Hung => "Windows noted Phosphor not answering".into(),
+        }
+    }
+}
+
+/// Seconds after the last sign of life within which a shutdown that was asked for is what ended Phosphor.
+const SHUTDOWN_TAKES: u64 = 120;
+
+/// The entry for crash.log.
+fn line(last: &Last, booted: Option<u64>, events: &[Event]) -> String {
+    let at = last.at;
+    let has = |k: Kind| events.iter().any(|e| e.kind == k);
+    let asked = events.iter().any(|e| e.kind == Kind::ShutdownAsked && e.at <= at + SHUTDOWN_TAKES);
+    let crashed = has(Kind::WentDown) || has(Kind::BlueScreen) || events.iter().any(|e| matches!(e.kind, Kind::Crashed(_) | Kind::Hung));
+    // (A few seconds: the clock is set right after a start.)
+    let restarted = booted.is_some_and(|b| b > at + 5);
+    let what = if asked && !crashed {
+        // (Not a crash: `only_session_ends` knows these words, and no report goes.)
+        "ended by Windows shutting down, restarting or signing out (not a crash)"
+    } else if has(Kind::BlueScreen) {
+        "ended together with the computer: Windows crashed"
+    } else if restarted || has(Kind::WentDown) {
+        "ended together with the computer: it was started again since"
+    } else if booted.is_some() {
+        "ended without a word, its watchdog too, while the computer kept running"
+    } else {
+        "ended without a word, its watchdog too"
+    };
+    let mut out = format!("[{at}] {what}\n");
+    if !last.state.is_empty() {
+        out.push_str(&format!("  last frame: {}\n", last.state));
+    }
+    if let Some(b) = booted.filter(|_| restarted) {
+        out.push_str(&format!("  computer started: {}\n", crate::backups::readable(b)));
+    }
+    for e in events.iter().take(8) {
+        out.push_str(&format!("  {}: {}\n", crate::backups::readable(e.at), e.kind.words()));
+    }
+    out
+}
+
+/// When the computer was started (Unix seconds). On Windows a shutdown with Fast Startup doesn't count as one.
+fn booted_at() -> Option<u64> {
+    #[cfg(windows)]
+    {
+        // SAFETY: only reads the time since the start.
+        let up = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() } / 1000;
+        Some(unix_now().saturating_sub(up))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: the system fills in a timeval of the size given.
+        unsafe {
+            let mut t: libc::timeval = std::mem::zeroed();
+            let mut len = std::mem::size_of::<libc::timeval>();
+            let ok = libc::sysctlbyname(c"kern.boottime".as_ptr(), (&raw mut t).cast(), &mut len, std::ptr::null_mut(), 0) == 0;
+            (ok && t.tv_sec > 0).then_some(t.tv_sec as u64)
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let stat = std::fs::read_to_string("/proc/stat").ok()?;
+        stat.lines().find_map(|l| l.strip_prefix("btime ")?.trim().parse().ok())
+    }
+}
+
+#[cfg(not(windows))]
+fn events_since(_at: u64) -> Vec<Event> {
+    Vec::new()
+}
+
+/// What Windows' event log has since then.
+#[cfg(windows)]
+fn events_since(at: u64) -> Vec<Event> {
+    let ago = unix_now().saturating_sub(at) * 1000;
+    let query = |log: &str, which: &str| {
+        let out = asked(log, &format!("*[System[({which}) and TimeCreated[timediff(@SystemTime) <= {ago}]]]"));
+        parse(&out)
+    };
+    let mut events = query("System", "EventID=41 or EventID=1001 or EventID=1074 or EventID=4101 or EventID=6008");
+    events.extend(query("Application", "EventID=1000 or EventID=1002"));
+    events.sort_by_key(|e| e.at);
+    events
+}
+
+/// `wevtutil`'s answer ("" when it takes longer than 15 s).
+#[cfg(windows)]
+fn asked(log: &str, query: &str) -> String {
+    use std::io::Read as _;
+    let child = crate::os::command("wevtutil").args(["qe", log, &format!("/q:{query}"), "/f:xml", "/c:50"]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn();
+    let Ok(mut child) = child else { return String::new() };
+    let Some(mut pipe) = child.stdout.take() else { return String::new() };
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = pipe.read_to_end(&mut bytes);
+        let _ = tx.send(bytes);
+    });
+    let bytes = rx.recv_timeout(std::time::Duration::from_secs(15));
+    let _ = child.kill();
+    let _ = child.wait();
+    String::from_utf8_lossy(&bytes.unwrap_or_default()).into_owned()
+}
+
+/// The events in `wevtutil … /f:xml`. Only the kinds above, from the parts of Windows that mean them.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn parse(xml: &str) -> Vec<Event> {
+    let between = |text: &str, from: &str, to: char| text.split_once(from).and_then(|(_, r)| r.split_once(to)).map(|(v, _)| v.to_string());
+    // (Attributes come in ' or ".)
+    let attribute = |text: &str, name: &str| between(text, &format!("{name}='"), '\'').or_else(|| between(text, &format!("{name}=\""), '"'));
+    xml.split("<Event ").skip(1).filter_map(|e| {
+        let source = attribute(e.split_once("<Provider")?.1, "Name")?;
+        let id: u32 = e.split_once("<EventID")?.1.split_once('>')?.1.split_once('<')?.0.trim().parse().ok()?;
+        let at = unix_of(&attribute(e.split_once("<TimeCreated")?.1, "SystemTime")?)?;
+        let data: Vec<&str> = e.split("<Data").skip(1).filter_map(|d| d.split_once('>')?.1.split_once('<').map(|(v, _)| v)).collect();
+        let ours = data.first().is_some_and(|app| ["phosphor.exe", "phosphor.com"].contains(&app.to_lowercase().as_str()));
+        let kind = match (id, source.as_str()) {
+            (41, "Microsoft-Windows-Kernel-Power") | (6008, _) => Kind::WentDown,
+            (1001, s) if s.contains("BugCheck") || s.contains("WER-SystemErrorReporting") => Kind::BlueScreen,
+            (1074, _) => Kind::ShutdownAsked,
+            (4101, _) => Kind::DriverReset,
+            (1000, "Application Error") if ours => {
+                // The module's file name and the exception's code (application, version, stamp, module, version, stamp, code).
+                let module = data.get(3).map(|m| m.rsplit(['\\', '/']).next().unwrap_or(m)).filter(|m| !m.is_empty());
+                let code = data.get(6).filter(|c| !c.is_empty() && c.chars().all(|c| c.is_ascii_hexdigit() || c == 'x'));
+                Kind::Crashed(format!("{}{}", module.map_or(String::new(), |m| format!(" in {m}")), code.map_or(String::new(), |c| format!(" (0x{})", c.trim_start_matches("0x")))))
+            }
+            (1002, "Application Hang") if ours => Kind::Hung,
+            _ => return None,
+        };
+        Some(Event { at, kind })
+    }).collect()
+}
+
+/// "2026-12-24T19:12:40.123Z" (UTC) → seconds since 1970.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn unix_of(time: &str) -> Option<u64> {
+    let digits: String = time.split('.').next()?.chars().filter(|c| c.is_ascii_digit() || *c == 'T').collect();
+    crate::calendar::utc_seconds(&digits).and_then(|t| u64::try_from(t).ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const AT: u64 = 1_798_139_560; // 2026-12-24 19:12:40 UTC
+
+    fn event(source: &str, id: u32, time: &str, data: &[&str]) -> String {
+        let data: String = data.iter().map(|d| format!("<Data>{d}</Data>")).collect();
+        format!("<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='{source}'/><EventID Qualifiers='0'>{id}</EventID><TimeCreated SystemTime='{time}'/><Computer>JANES-PC</Computer></System><EventData>{data}</EventData></Event>\n")
+    }
+
+    fn last() -> Last {
+        Last { at: AT, state: "window minimized=no, 1 outputs open".into() }
+    }
+
+    #[test]
+    fn windows_events_say_what_happened_and_no_names() {
+        let xml = event("Microsoft-Windows-Kernel-Power", 41, "2026-12-24T19:20:00.1234567Z", &["159"])
+            + &event("Microsoft-Windows-WER-SystemErrorReporting", 1001, "2026-12-24T19:20:20.0Z", &["0x9f", r"C:\Windows\MEMORY.DMP"])
+            + &event("Application Error", 1000, "2026-12-24T19:12:41.0Z", &["Phosphor.exe", "0.5.88.0", "abc", "ig9icd64.dll", "27.20", "def", "c0000005", "0001", "12", "x", r"C:\Users\Jane\Phosphor.exe"])
+            + &event("Application Error", 1000, "2026-12-24T19:12:42.0Z", &["other.exe"])
+            + &event("Something else", 41, "2026-12-24T19:12:42.0Z", &[]);
+        let events = parse(&xml);
+        assert_eq!(events.iter().map(|e| e.kind.clone()).collect::<Vec<_>>(), [Kind::WentDown, Kind::BlueScreen, Kind::Crashed(" in ig9icd64.dll (0xc0000005)".into())]);
+        assert_eq!(events[2].at, AT + 1);
+        let text = line(&last(), Some(AT + 400), &events);
+        assert!(text.starts_with(&format!("[{AT}] ended together with the computer: Windows crashed\n")), "{text}");
+        assert!(text.contains("ig9icd64.dll") && !text.contains("Jane") && !text.contains("JANE") && !text.contains(r"C:\"), "{text}");
+        assert!(!super::super::only_session_ends(&text));
+    }
+
+    #[test]
+    fn a_shutdown_is_no_crash_and_the_rest_is_told_apart() {
+        let asked = |after: u64| Event { at: AT + after, kind: Kind::ShutdownAsked };
+        assert!(super::super::only_session_ends(&line(&last(), Some(AT + 60), &[asked(3)])));
+        // Hours later, or after Phosphor crashed: that shutdown isn't what ended it.
+        assert!(!super::super::only_session_ends(&line(&last(), Some(AT), &[asked(7200)])));
+        assert!(!super::super::only_session_ends(&line(&last(), Some(AT + 60), &[Event { at: AT, kind: Kind::Crashed(String::new()) }, asked(3)])));
+        assert!(line(&last(), Some(AT + 60), &[]).contains("started again since"));
+        assert!(line(&last(), Some(AT - 60), &[]).contains("the computer kept running"));
+        assert!(!line(&last(), None, &[]).contains("computer"));
+    }
+
+    #[test]
+    fn the_newest_heartbeat_counts_and_a_log_that_says_it_already_is_left_alone() {
+        let dir = std::env::temp_dir().join(format!("phosphor-last-end-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("running-77.lock");
+        assert_eq!(last_beat(std::slice::from_ref(&marker)), None, "its watchdog took the heartbeat away");
+        std::fs::write(dir.join("heartbeat-77"), "12 window minimized=no   ").unwrap();
+        let found = last_beat(&[marker, dir.join("running.lock")]).unwrap();
+        assert_eq!(found.state, "window minimized=no");
+        assert!(unix_now().abs_diff(found.at) < 5);
+        let log = dir.join("crash.log");
+        assert!(!said(Some(&log), found.at));
+        std::fs::write(&log, format!("[{}] froze\n", found.at - 100)).unwrap();
+        assert!(!said(Some(&log), found.at));
+        std::fs::write(&log, format!("[{}] ended without quitting\n", found.at + 1)).unwrap();
+        assert!(said(Some(&log), found.at));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The real system answers: it was started before now, and its events (if any) can be read.
+    #[test]
+    fn this_computer_answers() {
+        let booted = booted_at().unwrap();
+        assert!(booted > 1_600_000_000 && booted <= unix_now() + 1, "{booted}");
+        let events = events_since(unix_now() - 30 * 86_400);
+        println!("LAST_END started {}, {} events: {:?}", crate::backups::readable(booted), events.len(), events.iter().take(6).collect::<Vec<_>>());
+        assert!(events.iter().all(|e| e.at <= unix_now() + 1));
+    }
+}

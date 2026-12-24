@@ -530,6 +530,8 @@ impl PhosphorApp {
             unsaved_at_start: None,
             #[cfg(not(target_arch = "wasm32"))]
             keep_left_at: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            report_due: false,
             bench: bench.map(|cfg| BenchRun { cfg, started: None, samples: Vec::new(), rebuilt: false, shot_requested: false, tabs_shown: 0, stalled_at: 0.0, timing_outputs: false, tile_outputs: false, flipped_at: 0.0, held_at: 0.0 }),
             gather_windows: false,
             remote_published: 0.0,

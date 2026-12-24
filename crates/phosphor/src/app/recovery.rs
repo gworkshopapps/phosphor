@@ -93,7 +93,11 @@ impl PhosphorApp {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn report_last_end(&mut self) {
+    pub(crate) fn report_last_end(&mut self) {
+        self.report_due = crate::recovery::last_end::looking();
+        if self.report_due {
+            return;
+        }
         let st = &mut self.state;
         // "Send problem reports" on: the crash report goes by itself (once: this runs once per crash).
         // Not before the one-time notice has been answered: it waits for "Keep sharing".

@@ -88,6 +88,7 @@ fn busy_path(pid: u32) -> Option<PathBuf> {
 mod busy;
 pub use busy::busy;
 pub mod copies;
+pub mod last_end;
 pub mod safe_start;
 
 /// Keeps a project (its JSON) as a file of its own in the settings folder's Recovered folder: work that would be lost
@@ -382,6 +383,8 @@ fn begin() -> Option<LastRun> {
     // (A marker is written once, when its run starts.)
     let started = |p: &PathBuf| p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs());
     let started = unclean.then(|| stale.iter().filter_map(started).max().unwrap_or(0));
+    // (Before the heartbeats of runs that are gone are taken away below.)
+    let last_beat = last_end::last_beat(&stale);
     // (The same process number twice: this run's own marker, written anew below.)
     for old in stale.iter().filter(|old| **old != lock) {
         copies::forget(old);
@@ -399,6 +402,9 @@ fn begin() -> Option<LastRun> {
     if let Ok(f) = std::fs::OpenOptions::new().create(true).truncate(true).write(true).read(true).open(&lock) {
         let _ = f.try_lock();
         *SESSION_LOCK.lock().unwrap() = Some(f);
+    }
+    if let Some(last) = last_beat {
+        last_end::look(last);
     }
     // (An exported show always comes back: nobody may be there to ask.)
     if crate::show::bundled().is_none()

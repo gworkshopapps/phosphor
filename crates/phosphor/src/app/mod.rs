@@ -1577,6 +1577,9 @@ pub struct PhosphorApp {
     discard_on_quit: bool,
     /// The last run ended with unsaved changes to this file: keep them, or open the saved file (asked at launch).
     unsaved_at_start: Option<String>,
+    /// How the last run ended is still being looked into (`recovery::last_end`): its report goes when that's known.
+    #[cfg(not(target_arch = "wasm32"))]
+    report_due: bool,
     /// When to look for shows of copies that never came back (`keep_left_shows`).
     #[cfg(not(target_arch = "wasm32"))]
     keep_left_at: Option<f64>,
@@ -1844,6 +1847,9 @@ impl eframe::App for PhosphorApp {
             if !self.bench_session {
                 self.state.autosave_tick(now);
                 self.keep_left_shows(now);
+                if self.report_due {
+                    self.report_last_end();
+                }
             }
             self.state.poll_saves();
         }

@@ -12,6 +12,7 @@ Recordings and streams have their sound in step with the picture, and damaged pr
 - Clips keep an even pitch: their sound is only nudged when it's really out of step with the picture.
 - A project or venue with damaged slice groups opens repaired. Before, the Mapping Studio could end Phosphor.
 - Slices and masks whose group is missing are back in the Mapping Studio's list.
+- After a power cut or a crash of the whole computer, the problem report says so instead of nothing.
 
 ## 0.5.87 (2026-12-24)
 Sound that goes away comes back by itself.

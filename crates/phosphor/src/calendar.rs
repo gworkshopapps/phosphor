@@ -50,6 +50,13 @@ fn parse_time(v: &str, utc_offset: i64) -> Option<i64> {
     Some(if time.ends_with('Z') { at + utc_offset } else { at })
 }
 
+/// "20261224T191240" (UTC) → seconds since 1970.
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn utc_seconds(v: &str) -> Option<i64> {
+    parse_time(v, 0)
+}
+
 /// The events in an .ics file. `utc_offset` = local time minus UTC, in seconds (for times written in UTC).
 pub fn parse(text: &str, utc_offset: i64) -> Vec<Event> {
     // Long lines are folded: a line starting with a space continues the one before.
