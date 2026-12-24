@@ -123,7 +123,7 @@ impl Gpu {
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("phosphor"),
-            source: wgpu::ShaderSource::Wgsl(shaders::wgsl_source().into()),
+            source: wgpu::ShaderSource::Wgsl(shaders::for_device(shaders::wgsl_source()).into()),
         });
 
         let tex_entry = |binding| wgpu::BindGroupLayoutEntry {

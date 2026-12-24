@@ -1021,6 +1021,16 @@ pub fn common_source() -> &'static str {
     include_str!("shaders/common.wgsl")
 }
 
+/// The source as the platform's compiler takes it; every shader goes through here on its way to the graphics card.
+/// Browsers refuse a whole module when anything in it measures how fast a value changes across the picture (`fwidth`,
+/// `textureSample`) inside an `if`; the desktop's compilers draw it. One such generator left the browser version's show
+/// black (2026-12-23). WGSL's own switch for that check, on the first line so error lines keep their numbers.
+pub(crate) fn for_device(source: String) -> String {
+    if cfg!(target_arch = "wasm32") { format!("{BROWSER_RULES} {source}") } else { source }
+}
+
+const BROWSER_RULES: &str = "diagnostic(off, derivative_uniformity);";
+
 /// All WGSL concatenated into one module: compiled once, one pipeline per entry point.
 pub(crate) fn wgsl_source() -> String {
     [

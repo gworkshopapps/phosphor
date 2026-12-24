@@ -119,7 +119,7 @@ impl Builds {
 #[allow(clippy::too_many_arguments)]
 fn build(device: &wgpu::Device, layout: &wgpu::PipelineLayout, entry: &'static str, full: String, prelude_lines: u32, formats: &[wgpu::TextureFormat], vertex: Option<&'static str>, instanced: bool) -> Result<Built, CompileError> {
     crate::custom::validate(&full, prelude_lines)?;
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(entry), source: wgpu::ShaderSource::Wgsl(full.into()) });
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(entry), source: wgpu::ShaderSource::Wgsl(shaders::for_device(full).into()) });
     let pipelines = formats.iter().map(|&f| (f, crate::gpu::build_pipeline_as(device, layout, &module, entry, f, vertex, instanced))).collect();
     Ok(Built { module, pipelines })
 }
