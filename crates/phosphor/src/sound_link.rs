@@ -32,6 +32,19 @@ impl Ended {
     }
 }
 
+/// Call first on every thread that opens a sound stream: Windows gives each thread a mode (COM), cpal picks the one
+/// for windows, and after its sound service was started again Windows refused streams on such threads for good
+/// ("Cannot change thread mode after it is set", 2026-12-24). The mode is never given back: with no thread left in
+/// it Windows would take it down under the streams of the others.
+pub fn sound_thread() {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+        // (A thread that has a mode already keeps it.)
+        let _ = CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32);
+    }
+}
+
 /// How long to wait before the next try to open a stream again, after `tries` that didn't last: at once, then 1, 2
 /// and 4 seconds, then every 5.
 pub fn wait_before(tries: u32) -> Duration {

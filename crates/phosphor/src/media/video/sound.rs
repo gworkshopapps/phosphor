@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use ff::ffi;
 use ffmpeg_next as ff;
 
-use crate::sound_link::{Ended, LASTED, wait_before};
+use crate::sound_link::{Ended, LASTED, sound_thread, wait_before};
 
 /// Sound decoded ahead of what's heard (seconds).
 const AHEAD: f64 = 0.12;
@@ -152,6 +152,12 @@ pub fn set_program_tap(on: bool) {
 /// The stereo mix since the last call (interleaved L R, at `stats().0` Hz).
 pub fn take_program() -> Vec<f32> {
     PROGRAM.take()
+}
+
+/// A test's own sound in the mix a recording gets.
+#[cfg(test)]
+pub fn give_program(samples: &[f32]) {
+    PROGRAM.push(samples.iter().copied());
 }
 
 /// (output sample rate, 0 = closed; sample frames played from clips so far).
@@ -453,6 +459,7 @@ fn ensure_device_output(name: &str) {
     }
     let n = name.to_string();
     let spawned = std::thread::Builder::new().name(format!("sound out: {name}")).spawn(move || {
+        sound_thread();
         // A device that went away or isn't there is tried again for as long as a clip is set to it.
         let mut tries = 0;
         let mut said = false;
@@ -1025,6 +1032,7 @@ fn ensure_output() {
         return;
     }
     let started = std::thread::Builder::new().name("sound out".into()).spawn(|| {
+        sound_thread();
         // Runs until no clip has sound; starts again on the new device when the output is changed, and on the one
         // that's there when it went away (or none was there yet).
         let mut tries = 0;

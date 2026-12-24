@@ -5,7 +5,7 @@
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
-use std::sync::mpsc;
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use crate::media::video::sound;
@@ -30,23 +30,32 @@ pub fn input_args(port: u16) -> Vec<String> {
 /// The feed for one stream: dropping it stops the sound (FFmpeg then sees the end of its audio input).
 pub struct ProgramFeed {
     _stop: mpsc::Sender<()>,
+    began: Arc<OnceLock<Instant>>,
 }
 
 impl ProgramFeed {
-    /// Listens on a free local port (pass it to `input_args`); FFmpeg connects once it starts. The sound starts
-    /// `delay` seconds late: the picture takes that long to reach FFmpeg (rendered, read back, piped).
+    /// Listens on a free local port (pass it to `input_args`); FFmpeg connects once it starts. The sound goes in
+    /// `delay` seconds later than it was mixed.
     pub fn start(delay: f64) -> std::io::Result<(ProgramFeed, u16)> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let port = listener.local_addr()?.port();
         let (tx, rx) = mpsc::channel::<()>();
         sound::set_program_tap(true);
+        let began = Arc::new(OnceLock::new());
+        let from = began.clone();
         std::thread::Builder::new().name("stream sound".into()).spawn(move || {
             if let Some(conn) = accept(&listener, &rx) {
-                feed(conn, &rx, delay);
+                feed(conn, &rx, delay, *from.get_or_init(Instant::now));
             }
             sound::set_program_tap(false);
         })?;
-        Ok((ProgramFeed { _stop: tx }, port))
+        Ok((ProgramFeed { _stop: tx, began }, port))
+    }
+
+    /// The movie's time began at `at`: the sound counts from the same moment as the picture (FFmpeg takes a while to
+    /// start and connect; what was missed until then goes in as silence).
+    pub fn begin(&self, at: Instant) {
+        let _ = self.began.set(at);
     }
 }
 
@@ -78,11 +87,13 @@ struct Line {
     pending: std::collections::VecDeque<f32>,
     /// Frames sent so far.
     sent: u64,
+    /// Sound has come (the first goes exactly where it belongs).
+    flows: bool,
 }
 
 impl Line {
     fn new(delay: f64) -> Self {
-        Self { delay: delay.max(0.0), pending: Default::default(), sent: 0 }
+        Self { delay: delay.max(0.0), pending: Default::default(), sent: 0, flows: false }
     }
 
     /// Takes in what was mixed since the last call and gives what goes out now, `t` seconds after the start. `last`:
@@ -93,7 +104,8 @@ impl Line {
         let placed = self.sent + (self.pending.len() / 2) as u64;
         // Sound after silence (nothing was playing): put where it belongs. Blocks that only come late follow on.
         let missing = here.saturating_sub(placed + (mixed.len() / 2) as u64);
-        if !mixed.is_empty() && missing > frames(HOLD) {
+        let first = !mixed.is_empty() && !std::mem::replace(&mut self.flows, true);
+        if !mixed.is_empty() && (missing > frames(HOLD) || first) {
             self.pending.extend(std::iter::repeat_n(0.0, missing as usize * 2));
         }
         // What was held up comes on top of the silence that took its place: without this, all that follows stays late.
@@ -115,12 +127,10 @@ impl Line {
     }
 }
 
-fn feed(mut conn: TcpStream, rx: &mpsc::Receiver<()>, delay: f64) {
-    let start = Instant::now();
+fn feed(mut conn: TcpStream, rx: &mpsc::Receiver<()>, delay: f64, start: Instant) {
     let mut line = Line::new(delay);
     let mut resampler = Resampler::default();
     let mut bytes: Vec<u8> = Vec::new();
-    sound::take_program();
     loop {
         let last = stopped(rx);
         if !last {

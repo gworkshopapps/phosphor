@@ -393,9 +393,41 @@ impl Progress {
     }
 }
 
-enum Msg {
-    Frame(Vec<u8>),
-    Repeat,
+/// What goes to the thread that writes: a new picture (or none: the last one again), and how many frames longer the
+/// one before it stays first (`pacing::Timeline`).
+struct Msg {
+    picture: Option<Vec<u8>>,
+    hold: u32,
+}
+
+/// What was written so far, on the thread that writes.
+#[derive(Default)]
+struct Written {
+    last: Vec<u8>,
+    /// Frames due before there was any picture: the first one stays that much longer.
+    early: u32,
+}
+
+impl Written {
+    /// Writes a message's frames in order.
+    fn add<E>(&mut self, msg: Msg, mut write: impl FnMut(&[u8]) -> Result<(), E>) -> Result<(), E> {
+        let before = if self.last.is_empty() { 0 } else { msg.hold };
+        self.early += msg.hold - before;
+        for _ in 0..before {
+            write(&self.last)?;
+        }
+        if let Some(p) = msg.picture {
+            self.last = p;
+        }
+        if self.last.is_empty() {
+            self.early += 1;
+            return Ok(());
+        }
+        for _ in 0..=std::mem::take(&mut self.early) {
+            write(&self.last)?;
+        }
+        Ok(())
+    }
 }
 
 pub struct Streamer {
@@ -407,6 +439,7 @@ pub struct Streamer {
     hap_writer: Option<std::thread::JoinHandle<()>>,
     shared: Arc<Mutex<Shared>>,
     pacer: crate::pacing::FramePacer,
+    timeline: crate::pacing::Timeline,
     pub frame_size: (u32, u32),
     started: Option<f64>,
     /// A recording ended by itself, and why (`take_stopped`).
@@ -426,6 +459,11 @@ pub struct Streamer {
     #[cfg(not(target_arch = "wasm32"))]
     program_feed: Option<crate::stream_audio::ProgramFeed>,
 }
+
+/// How much later than it's mixed Phosphor's own sound goes into a stream or recording (seconds). Both count from the
+/// same moment (`ProgramFeed::begin`, `Timeline::begin`).
+#[cfg(not(target_arch = "wasm32"))]
+const SOUND_DELAY: f64 = 0.0;
 
 /// Seconds before reconnect attempt `n` (1, 2, 3…): 2, 4, 8, then every 15.
 pub fn reconnect_delay(n: u32) -> f64 {
@@ -511,6 +549,7 @@ impl Streamer {
             hap_writer: None,
             shared: Arc::new(Mutex::new(Shared::default())),
             pacer: Default::default(),
+            timeline: Default::default(),
             frame_size: (0, 0),
             started: None,
             stopped: None,
@@ -668,21 +707,19 @@ impl Streamer {
         let handle = std::thread::Builder::new()
             .name("phosphor-hap-record".into())
             .spawn(move || {
-                let mut last: Vec<u8> = Vec::new();
+                let mut written = Written::default();
                 while let Ok(msg) = rx.recv() {
-                    if let Msg::Frame(f) = msg {
-                        last = f;
-                    }
-                    if last.is_empty() {
-                        continue;
-                    }
-                    if let Err(e) = writer.write(&last) {
+                    let done = written.add(msg, |f| {
+                        writer.write(f)?;
+                        shared.lock().unwrap().sent += 1;
+                        Ok::<_, String>(())
+                    });
+                    if let Err(e) = done {
                         let mut s = shared.lock().unwrap();
                         s.status = format!("Recording stopped: {e}");
                         s.error = true;
                         break;
                     }
-                    shared.lock().unwrap().sent += 1;
                 }
                 if let Err(e) = writer.finish() {
                     let mut s = shared.lock().unwrap();
@@ -695,6 +732,7 @@ impl Streamer {
         self.tx = Some(tx);
         self.frame_size = (width, height);
         self.pacer.reset(now);
+        self.timeline.begin(now);
         self.started = Some(now);
         let name = self.settings.file_format.name().trim_end_matches(" (.mov)").trim_end_matches(" (.mov, better color)");
         *self.shared.lock().unwrap() = Shared { status: format!("Recording {name} · {path}"), ..Default::default() };
@@ -703,6 +741,8 @@ impl Streamer {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn start_native(&mut self, width: u32, height: u32, now: f64) -> Result<(), String> {
+        // `now` on the sound's clock (finding an encoder and starting FFmpeg take a moment).
+        let begun = std::time::Instant::now();
         self.close();
         if self.settings.destination == Destination::File && self.settings.file_format.hap().is_some() {
             return self.start_hap(width, height, now);
@@ -750,8 +790,7 @@ impl Streamer {
         }
         if program {
             // Phosphor's own sound (the movie-sound mix), fed on the clock from a local socket.
-            // Two frames: measured, the picture reaches FFmpeg that much after the sound is mixed.
-            let (feed, port) = crate::stream_audio::ProgramFeed::start(2.0 / fps as f64).map_err(|e| format!("Couldn't start the movie sound feed: {e}"))?;
+            let (feed, port) = crate::stream_audio::ProgramFeed::start(SOUND_DELAY).map_err(|e| format!("Couldn't start the movie sound feed: {e}"))?;
             args.extend(crate::stream_audio::input_args(port));
             self.program_feed = Some(feed);
         }
@@ -872,23 +911,19 @@ impl Streamer {
         std::thread::Builder::new()
             .name("phosphor-stream".into())
             .spawn(move || {
-                let mut last: Vec<u8> = Vec::new();
+                let mut written = Written::default();
                 while let Ok(msg) = rx.recv() {
-                    let data = match msg {
-                        Msg::Frame(f) => {
-                            last = f;
-                            &last
-                        }
-                        Msg::Repeat if !last.is_empty() => &last,
-                        Msg::Repeat => continue,
-                    };
-                    if let Err(e) = stdin.write_all(data) {
+                    let done = written.add(msg, |f| {
+                        stdin.write_all(f)?;
+                        shared.lock().unwrap().sent += 1;
+                        Ok::<_, std::io::Error>(())
+                    });
+                    if let Err(e) = done {
                         let mut s = shared.lock().unwrap();
                         s.status = format!("Stream ended: {e}");
                         s.error = true;
                         break;
                     }
-                    shared.lock().unwrap().sent += 1;
                 }
                 let _ = stdin.flush();
             })
@@ -896,6 +931,10 @@ impl Streamer {
         self.tx = Some(tx);
         self.frame_size = (width, height);
         self.pacer.reset(now);
+        self.timeline.begin(now);
+        if let Some(feed) = &self.program_feed {
+            feed.begin(begun);
+        }
         self.started = Some(now);
         let mut sh = self.shared.lock().unwrap();
         // A reconnect keeps the graph (the gap shows); a fresh Start begins a new one.
@@ -959,23 +998,29 @@ impl Streamer {
     /// True when the next frame at the stream's frame rate is due.
     pub fn frame_due(&mut self, now: f64) -> bool {
         self.keep_alive(now);
-        self.running() && self.pacer.due(now, self.settings.fps)
+        let due = self.running() && self.pacer.due(now, self.settings.fps);
+        if due {
+            self.timeline.frame(now, self.settings.fps);
+        }
+        due
     }
 
     pub fn push(&mut self, width: u32, height: u32, rgba: Vec<u8>) {
         if (width, height) != self.frame_size {
             return;
         }
-        self.send(Msg::Frame(rgba));
+        self.send(Some(rgba));
     }
 
     /// Keeps the timeline honest when a capture slot wasn't free: resend the previous frame.
     pub fn repeat_last(&mut self) {
-        self.send(Msg::Repeat);
+        self.send(None);
     }
 
-    fn send(&mut self, msg: Msg) {
+    fn send(&mut self, picture: Option<Vec<u8>>) {
         let Some(tx) = &self.tx else { return };
+        // (Offline every frame is made and kept: none to make up for, however long each one took.)
+        let msg = Msg { picture, hold: if self.offline { 0 } else { self.timeline.hold() } };
         if self.offline {
             if tx.send(msg).is_err() {
                 self.tx = None;
@@ -984,8 +1029,11 @@ impl Streamer {
             return;
         }
         match tx.try_send(msg) {
-            Ok(()) => {}
-            Err(TrySendError::Full(_)) => self.shared.lock().unwrap().dropped += 1,
+            Ok(()) => self.timeline.took(),
+            Err(TrySendError::Full(_)) => {
+                self.timeline.refused();
+                self.shared.lock().unwrap().dropped += 1;
+            }
             Err(TrySendError::Disconnected(_)) => {
                 self.tx = None;
                 // (A stream connects again: its time goes on.)
@@ -1002,6 +1050,20 @@ impl Streamer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_writes_its_frames_in_order() {
+        let mut w = Written::default();
+        let mut out = Vec::new();
+        for (picture, hold) in [(None, 1), (Some(1), 0), (Some(2), 2), (None, 1), (Some(3), 0)] {
+            w.add(Msg { picture: picture.map(|p| vec![p]), hold }, |f| {
+                out.push(f[0]);
+                Ok::<_, ()>(())
+            })
+            .unwrap();
+        }
+        assert_eq!(out, [1, 1, 1, 1, 1, 2, 2, 2, 3], "two due before the first picture, two lost before the second");
+    }
 
     /// An HEVC recording typed as x.mov was written as x.mov while the media bin was given x.mp4 (a file that wasn't there).
     #[test]
@@ -1087,6 +1149,52 @@ mod tests {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod record_tests {
     use super::*;
+
+    /// Flashes and beeps made at the same moment are at the same moment in the movie, also with a busy start and a
+    /// show that stands still for a moment (the picture ran 0.2 to 0.4 s ahead, 2026-12-24).
+    #[test]
+    fn picture_and_sound_of_a_recording_are_together() {
+        let Some(ffmpeg) = ffmpeg_path() else { return };
+        let path = std::env::temp_dir().join(format!("phosphor-sync-test-{}.mp4", std::process::id())).to_string_lossy().to_string();
+        let (w, h) = (640, 360);
+        let settings = StreamSettings { destination: Destination::File, file_path: path.clone(), fps: 30, height: 0, audio_device: -1, program_sound: true, ..Default::default() };
+        let mut s = Streamer::new(settings);
+        let clock = std::time::Instant::now();
+        s.start(w, h, 0.0).unwrap();
+        let from = clock.elapsed().as_secs_f64();
+        let mut made = (from * 48_000.0) as usize;
+        // On for a tenth of a second, half a second into each second.
+        let on = |t: f64| (t - from).fract() >= 0.5 && (t - from).fract() < 0.6;
+        let mut now = from;
+        while now - from < 5.0 {
+            if (2.7..3.1).contains(&(now - from)) {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                now = clock.elapsed().as_secs_f64();
+            }
+            if s.frame_due(now) {
+                s.push(w, h, vec![if on(now) { 255 } else { 0 }; (w * h * 4) as usize]);
+            }
+            let upto = (now * 48_000.0) as usize;
+            let mix: Vec<f32> = (made..upto).flat_map(|i| [if on(i as f64 / 48_000.0) { (i as f32 * 0.13).sin() * 0.8 } else { 0.0 }; 2]).collect();
+            made = upto;
+            crate::media::video::sound::give_program(&mix);
+            std::thread::sleep(std::time::Duration::from_millis(8));
+            now = clock.elapsed().as_secs_f64();
+        }
+        s.stop_and_wait();
+        let read = |args: &[&str]| crate::os::command(&ffmpeg).args(["-v", "error", "-i", &path]).args(args).arg("-").output().unwrap().stdout;
+        let gray = read(&["-vf", "scale=1:1,format=gray", "-f", "rawvideo"]);
+        let flashes: Vec<f64> = (1..gray.len()).filter(|&i| gray[i] > 128 && gray[i - 1] <= 128).map(|i| i as f64 / 30.0).collect();
+        let sound: Vec<f32> = read(&["-ac", "1", "-ar", "48000", "-f", "f32le"]).chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        let loud: Vec<bool> = sound.chunks(48).map(|c| c.iter().any(|v| v.abs() > 0.2)).collect();
+        let beeps: Vec<f64> = (50..loud.len()).filter(|&i| loud[i] && !loud[i - 50..i].contains(&true)).map(|i| i as f64 / 1000.0).collect();
+        let _ = std::fs::remove_file(&path);
+        assert!(flashes.len() >= 4 && beeps.len() >= 4, "flashes {flashes:?}, beeps {beeps:?}, {:?}", s.status());
+        for f in &flashes {
+            let off = beeps.iter().map(|b| b - f).min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap();
+            assert!(off.abs() < 0.07, "at {f:.2} s the sound is {:.0} ms off (flashes {flashes:.2?}, beeps {beeps:.2?})", off * 1000.0);
+        }
+    }
 
     #[test]
     fn recordings_come_out_in_their_codec() {
