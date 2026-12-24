@@ -621,6 +621,12 @@ impl Composition {
             o.id = ids[&o.id];
             let m = &mut o.mapping;
             m.masks_follow_curves();
+            // (Ids that only have to differ from the ones in this file: all of them are renewed just below.)
+            let mut spare = m.surfaces.iter().map(|s| s.id).chain(m.masks.iter().map(|k| k.id)).chain(m.groups.iter().map(|g| g.id)).max().unwrap_or(0);
+            m.repair_groups(|| {
+                spare += 1;
+                spare
+            });
             let mut fresh = std::collections::HashMap::new();
             let old: Vec<u64> = m.surfaces.iter().map(|s| s.id).chain(m.masks.iter().map(|k| k.id)).chain(m.groups.iter().map(|g| g.id)).collect();
             for id in old {
@@ -998,7 +1004,20 @@ impl Composition {
                 comp.next_id = top + 1;
             }
         }
+        comp.repair_slice_groups();
         Ok(comp)
+    }
+
+    /// Slice groups from a damaged file, on every output (after the id counter is right: some get new ids).
+    fn repair_slice_groups(&mut self) {
+        let mut next = self.next_id;
+        for m in std::iter::once(&mut self.mapping).chain(self.outputs.iter_mut().map(|o| &mut o.mapping)) {
+            m.repair_groups(|| {
+                next += 1;
+                next - 1
+            });
+        }
+        self.next_id = next;
     }
 
     /// Made by a newer Phosphor than this one (some of its settings may not survive a save here).

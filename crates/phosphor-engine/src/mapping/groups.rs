@@ -185,6 +185,24 @@ impl Mapping {
         }
     }
 
+    /// Repairs the groups of a mapping read from a file (damaged, edited by hand): a group with an id that's already
+    /// taken gets one from `new_id` (what refers to the id stays with the first), and a group that sits inside itself,
+    /// also by way of others, comes out to the top. Without this, anything that walks down the groups never ends.
+    pub fn repair_groups(&mut self, mut new_id: impl FnMut() -> u64) {
+        let mut taken = std::collections::HashSet::new();
+        for g in &mut self.groups {
+            while !taken.insert(g.id) {
+                g.id = new_id();
+            }
+        }
+        for i in 0..self.groups.len() {
+            let id = self.groups[i].id;
+            if self.inside(id, id) {
+                self.groups[i].parent = None;
+            }
+        }
+    }
+
     /// Whether what sits in `group` shows, and how much: every group up the chain on, their opacities multiplied.
     pub fn group_mix(&self, group: Option<u64>) -> (bool, f32) {
         let (mut on, mut opacity) = (true, 1.0);
@@ -379,6 +397,40 @@ mod tests {
         assert!(m.placed_masks().is_empty(), "and its masks");
         let mask = Mask { opacity: 0.25, ..Default::default() };
         assert!(mask.triangles().iter().all(|v| v[2] <= 0.25), "a mask's opacity is how dark it makes things");
+    }
+
+    /// Walks down the groups as the Studio's list does; gives up when it's deeper than there are groups.
+    fn walk(m: &Mapping, parent: Option<u64>, depth: usize) -> usize {
+        assert!(depth <= m.groups.len(), "a group inside itself");
+        m.groups.iter().filter(|g| g.parent == parent).map(|g| 1 + walk(m, Some(g.id), depth + 1)).sum()
+    }
+
+    #[test]
+    fn damaged_groups_are_repaired_when_a_project_opens() {
+        let group = |id, parent| SliceGroup { id, parent, name: format!("{id}"), ..Default::default() };
+        let mut c = crate::Composition { next_id: 50, ..Default::default() };
+        c.outputs.push(crate::OutputConfig { id: 1, mapping: three(), ..Default::default() });
+        // Two groups with one id, the second inside "itself", a slice in it; and a ring of two others.
+        c.outputs[0].mapping.groups = vec![group(10, None), group(10, Some(10)), group(20, Some(21)), group(21, Some(20)), group(30, Some(30))];
+        c.outputs[0].mapping.surfaces[0].group = Some(10);
+        c.outputs[0].mapping.surfaces[1].group = Some(20);
+        c.mapping = c.outputs[0].mapping.clone();
+        let venue = c.venue_json();
+        let back = crate::Composition::from_json(&c.to_json()).unwrap();
+        let mut hall = crate::Composition::default();
+        hall.apply_venue(&venue).unwrap();
+        for m in [&back.outputs[0].mapping, &back.mapping, &hall.outputs[0].mapping] {
+            assert_eq!(walk(m, None, 0), 5, "every group is in the list once");
+            let mut ids: Vec<u64> = m.groups.iter().map(|g| g.id).collect();
+            ids.sort();
+            ids.dedup();
+            assert_eq!(ids.len(), 5);
+            assert_eq!(m.surfaces[0].group, Some(m.groups[0].id), "the slice stays in the first of the two");
+            assert_eq!(m.surfaces[1].group, Some(m.groups[2].id));
+        }
+        let m = &back.outputs[0].mapping;
+        assert_eq!((m.groups[0].id, m.groups[1].parent), (10, Some(10)), "what was right stays");
+        assert!(back.next_id > m.groups.iter().map(|g| g.id).max().unwrap(), "new things get free ids");
     }
 
     #[test]
