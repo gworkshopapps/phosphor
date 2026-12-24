@@ -440,6 +440,8 @@ pub struct Streamer {
     shared: Arc<Mutex<Shared>>,
     pacer: crate::pacing::FramePacer,
     timeline: crate::pacing::Timeline,
+    /// When the movie's time began, on the sound's clock.
+    begun: web_time::Instant,
     pub frame_size: (u32, u32),
     started: Option<f64>,
     /// A recording ended by itself, and why (`take_stopped`).
@@ -557,6 +559,7 @@ impl Streamer {
             shared: Arc::new(Mutex::new(Shared::default())),
             pacer: Default::default(),
             timeline: Default::default(),
+            begun: web_time::Instant::now(),
             frame_size: (0, 0),
             started: None,
             stopped: None,
@@ -739,6 +742,7 @@ impl Streamer {
         self.tx = Some(tx);
         self.frame_size = (width, height);
         self.pacer.reset(now);
+        self.begun = web_time::Instant::now();
         self.timeline.begin(now);
         self.started = Some(now);
         let name = self.settings.file_format.name().trim_end_matches(" (.mov)").trim_end_matches(" (.mov, better color)");
@@ -938,6 +942,7 @@ impl Streamer {
         self.tx = Some(tx);
         self.frame_size = (width, height);
         self.pacer.reset(now);
+        self.begun = begun;
         self.timeline.begin(now);
         if let Some(feed) = &self.program_feed {
             feed.begin(begun);
@@ -1007,6 +1012,7 @@ impl Streamer {
         self.keep_alive(now);
         let due = self.running() && self.pacer.due(now, self.settings.fps);
         if due {
+            self.timeline.first(now, self.begun.elapsed().as_secs_f64());
             self.timeline.frame(now, self.settings.fps);
         }
         due

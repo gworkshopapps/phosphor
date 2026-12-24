@@ -51,6 +51,14 @@ impl Timeline {
         *self = Self { from: now, last: now, ..Default::default() };
     }
 
+    /// The first frame comes `ago` seconds (real ones) after the movie began. The show's own clock may have jumped in
+    /// between (it does while Phosphor starts), and frames nobody lost would be made up for.
+    pub fn first(&mut self, now: f64, ago: f64) {
+        if self.due == 0 {
+            self.from = now - ago;
+        }
+    }
+
     /// A frame is due (what `FramePacer` said); notes those that were skipped before it.
     pub fn frame(&mut self, now: f64, fps: u32) {
         (self.last, self.fps) = (now, fps.max(1) as f64);
@@ -115,6 +123,23 @@ mod tests {
         assert_eq!(recorded(20.0, |t| (0.1..2.9).contains(&t), |_| false), 600, "FFmpeg starting slowly");
         let stalled = recorded(20.0, |_| false, |t| (4.0..5.51).contains(&t) || (9.0..9.12).contains(&t));
         assert!((599..=601).contains(&stalled), "the show stood still twice: {stalled}");
+    }
+
+    #[test]
+    fn a_jump_of_the_shows_clock_at_the_start_loses_no_frames() {
+        let mut t = Timeline::default();
+        t.begin(0.0);
+        t.first(0.81, 0.03);
+        t.frame(0.81, 30);
+        assert_eq!(t.hold(), 0, "0.03 s went by, not 0.81");
+        t.first(0.9, 0.12);
+        t.frame(0.81 + 1.0 / 30.0, 30);
+        assert_eq!(t.hold(), 0, "only the first frame counts");
+        let mut slow = Timeline::default();
+        slow.begin(0.0);
+        slow.first(0.81, 0.5);
+        slow.frame(0.81, 30);
+        assert!((14..=15).contains(&slow.hold()), "half a second that really went by is made up for: {}", slow.hold());
     }
 
     /// An encoder that takes two frames in three all the time gets those and no more.
