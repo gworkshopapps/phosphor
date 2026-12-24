@@ -166,15 +166,36 @@ pub use stub::AudioInput;
 mod native {
     use std::collections::VecDeque;
     use std::f32::consts::TAU;
+    use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex};
+    use std::time::Instant;
 
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use rustfft::{Fft, FftPlanner, num_complex::Complex};
 
+    use crate::sound_link::{Ended, LASTED, wait_before};
+
     use super::{AudioAnalysis, BeatTracker, FFT_SIZE, SPECTRUM_BARS, FFT_BINS, WAVE_SAMPLES};
 
     /// The newest (left, right) samples; mono sources fill both.
-    type Ring = Arc<Mutex<VecDeque<[f32; 2]>>>;
+    type Ring = Arc<Mutex<Samples>>;
+
+    struct Samples {
+        newest: VecDeque<[f32; 2]>,
+        /// How many came in all: standing still = nothing comes any more.
+        came: u64,
+    }
+
+    impl Samples {
+        fn add(&mut self, frames: impl IntoIterator<Item = [f32; 2]>) {
+            let came = &mut self.came;
+            push_newest(&mut self.newest, frames.into_iter().inspect(|_| *came += 1));
+        }
+    }
+
+    /// Nothing new for this long = silence (a device that went, a Windows output nothing plays on): without it the
+    /// levels stood still at the last sound heard.
+    const SILENT_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
 
     /// How many samples the ring keeps (made this big up front).
     const RING_LEN: usize = FFT_SIZE * 2;
@@ -202,7 +223,7 @@ mod native {
     /// An input error in the log: the first one, then at most a line every ten seconds saying how many more there
     /// were. A sound card that drops blocks reports it for every block: 57 lines in six seconds filled a crash
     /// report's whole session log, and what the program had been doing was gone from it (report 2026-12-10).
-    fn log_input_error(e: cpal::Error) {
+    fn log_input_error(e: cpal::Error, ended: &Ended) {
         use std::sync::atomic::{AtomicU64, Ordering};
         static LAST: AtomicU64 = AtomicU64::new(0);
         static SKIPPED: AtomicU64 = AtomicU64::new(0);
@@ -210,7 +231,8 @@ mod native {
         // (Whole seconds since the first error, plus one so that 0 means "none logged yet".)
         let now = START.get_or_init(std::time::Instant::now).elapsed().as_secs() + 1;
         let last = LAST.load(Ordering::Relaxed);
-        if !input_error_due(last, now) {
+        // (The one that ends the stream always gets its line.)
+        if !ended.note(e.kind()) && !input_error_due(last, now) {
             SKIPPED.fetch_add(1, Ordering::Relaxed);
             return;
         }
@@ -228,7 +250,7 @@ mod native {
 
     /// An input stream of `T` samples handed on as floats (-1..1), in a buffer kept between calls (sized once, for
     /// the biggest block seen: no allocation on the sound thread after that).
-    fn input_as<T>(device: &cpal::Device, config: cpal::StreamConfig, mut push: impl FnMut(&[f32]) + Send + 'static) -> Result<cpal::Stream, cpal::Error>
+    fn input_as<T>(device: &cpal::Device, config: cpal::StreamConfig, mut push: impl FnMut(&[f32]) + Send + 'static, ended: Ended) -> Result<cpal::Stream, cpal::Error>
     where
         T: cpal::SizedSample,
         f32: cpal::FromSample<T>,
@@ -241,7 +263,7 @@ mod native {
                 floats.extend(d.iter().map(|s| <f32 as cpal::FromSample<T>>::from_sample_(*s)));
                 push(&floats);
             },
-            log_input_error,
+            move |e| log_input_error(e, &ended),
             None,
         )
     }
@@ -250,10 +272,125 @@ mod native {
         d.description().ok().map(|desc| desc.name().to_string())
     }
 
+    /// Where a device's samples go, on the system's sound thread.
+    #[derive(Clone)]
+    struct Sinks {
+        ring: Ring,
+        fresh: Arc<Mutex<Vec<[f32; 2]>>>,
+        through_on: Arc<AtomicBool>,
+        ltc: Arc<Mutex<Ltc>>,
+        ltc_on: Arc<AtomicBool>,
+    }
+
+    /// Starts listening on a device (`None` = the default input). Any thread.
+    fn open_device(name: Option<&str>, sinks: &Sinks) -> Result<Open, String> {
+        let host = cpal::default_host();
+        // Windows: the default output, listened to (WASAPI records what an output plays when it's opened as an
+        // input: cpal turns on loopback for it).
+        let loopback = cfg!(windows) && name == Some(super::SYSTEM_SOUND);
+        let device = match name {
+            _ if loopback => host.default_output_device().ok_or("No sound output to listen to")?,
+            Some(n) => host
+                .input_devices()
+                .map_err(|e| e.to_string())?
+                .find(|d| device_name(d).as_deref() == Some(n))
+                .ok_or_else(|| format!("Audio device '{n}' not found"))?,
+            None => host.default_input_device().ok_or("No audio input device available")?,
+        };
+        let supported = if loopback { device.default_output_config() } else { device.default_input_config() }.map_err(|e| e.to_string())?;
+        let channels = supported.channels().max(1) as usize;
+        let rate = supported.sample_rate();
+        let config: cpal::StreamConfig = supported.config();
+        let Sinks { ring, fresh, through_on, ltc, ltc_on } = sinks.clone();
+        *lock(&ltc) = Ltc::new(rate);
+        let ended = Ended::default();
+        // Keeps the first two channels (one channel = both sides) and only the newest samples. Runs on the
+        // system's sound thread: no allocations (buffers were made big enough), no panics.
+        let push = move |data: &[f32]| {
+            if ltc_on.load(std::sync::atomic::Ordering::Relaxed)
+                && let Ok(mut l) = ltc.lock()
+            {
+                let l = &mut *l;
+                for (ch, d) in l.decoders.iter_mut().enumerate().take(channels) {
+                    d.push(data.iter().skip(ch).step_by(channels).copied());
+                    l.clock.update(d);
+                }
+            }
+            let frames = data.chunks(channels).map(|frame| [frame[0], frame.get(1).copied().unwrap_or(frame[0])]);
+            if through_on.load(std::sync::atomic::Ordering::Relaxed)
+                && let Ok(mut f) = fresh.lock()
+            {
+                let room = FRESH_MAX.saturating_sub(f.len());
+                f.extend(frames.clone().take(room));
+            }
+            lock(&ring).add(frames);
+        };
+        // Every sample format cpal has for an interface (24- and 32-bit ones are common on pro interfaces): as
+        // floats, the way the analysis takes them.
+        use cpal::SampleFormat as F;
+        let stream = match supported.sample_format() {
+            F::F32 => device.build_input_stream(config, move |d: &[f32], _| push(d), { let ended = ended.clone(); move |e| log_input_error(e, &ended) }, None),
+            F::F64 => input_as::<f64>(&device, config, push, ended.clone()),
+            F::I8 => input_as::<i8>(&device, config, push, ended.clone()),
+            F::I16 => input_as::<i16>(&device, config, push, ended.clone()),
+            F::I24 => input_as::<cpal::I24>(&device, config, push, ended.clone()),
+            F::I32 => input_as::<i32>(&device, config, push, ended.clone()),
+            F::I64 => input_as::<i64>(&device, config, push, ended.clone()),
+            F::U8 => input_as::<u8>(&device, config, push, ended.clone()),
+            F::U16 => input_as::<u16>(&device, config, push, ended.clone()),
+            F::U24 => input_as::<cpal::U24>(&device, config, push, ended.clone()),
+            F::U32 => input_as::<u32>(&device, config, push, ended.clone()),
+            F::U64 => input_as::<u64>(&device, config, push, ended.clone()),
+            other => return Err(format!("Unsupported audio sample format {other:?}")),
+        }
+        .map_err(|e| e.to_string())?;
+        stream.play().map_err(|e| e.to_string())?;
+        Ok(Open { _stream: Box::new(stream), rate, ended, since: Instant::now() })
+    }
+
+    /// A device being listened to.
+    struct Open {
+        /// (Kept for as long as it plays: dropping it closes the device.)
+        _stream: Box<dyn Send>,
+        rate: u32,
+        ended: Ended,
+        since: Instant,
+    }
+
+    /// A device that went away, being opened again (on a thread of its own: asking the system for devices can take
+    /// most of a second). Dropping this gives up on it.
+    struct Again {
+        done: std::sync::mpsc::Receiver<Result<Open, String>>,
+        tries: u32,
+        /// The person was told it went.
+        said: bool,
+    }
+
+    impl Again {
+        /// Closes `old`, waits as long as `tries` says and opens `name` (None = the default input) again.
+        fn start(name: Option<String>, sinks: Sinks, old: Option<Open>, tries: u32, said: bool) -> Self {
+            let (tx, done) = std::sync::mpsc::channel();
+            let _ = std::thread::Builder::new().name("sound-in-again".into()).spawn(move || {
+                drop(old);
+                std::thread::sleep(wait_before(tries));
+                let _ = tx.send(open_device(name.as_deref(), &sinks));
+            });
+            Self { done, tries, said }
+        }
+    }
+
     // "Make a joyful noise unto the LORD, all the earth: make a loud noise, and rejoice, and sing praise." Psalm 98:4 (KJV)
     pub struct AudioInput {
-        stream: Option<cpal::Stream>,
+        stream: Option<Open>,
+        /// The device went away: being opened again.
+        again: Option<Again>,
+        /// Tries that opened it but didn't last, for the wait before the next one.
+        tries: u32,
+        /// The input went or came back: a line for the person.
+        news: Option<String>,
         ring: Ring,
+        /// `Samples::came` when something last came, and when that was.
+        heard_at: (u64, Instant),
         sample_rate: u32,
         devices: Vec<String>,
         current: Option<String>,
@@ -285,13 +422,13 @@ mod native {
         /// Play-through: hear the input on the sound output (`set_play_through`). New samples since the last frame
         /// wait in `fresh` while it's on.
         through: Option<crate::media::video::sound::PlayThrough>,
-        through_on: Arc<std::sync::atomic::AtomicBool>,
+        through_on: Arc<AtomicBool>,
         fresh: Arc<Mutex<Vec<[f32; 2]>>>,
         /// `fresh`'s twin: what the last frame handed to play-through (swapped with `fresh` each frame).
         heard: Vec<[f32; 2]>,
         /// LTC (audio timecode) on the first two channels, decoded only while `ltc_on`.
         ltc: Arc<Mutex<Ltc>>,
-        ltc_on: Arc<std::sync::atomic::AtomicBool>,
+        ltc_on: Arc<AtomicBool>,
     }
 
     struct Ltc {
@@ -310,7 +447,11 @@ mod native {
             let window = (0..FFT_SIZE).map(|i| 0.5 - 0.5 * (TAU * i as f32 / FFT_SIZE as f32).cos()).collect();
             let mut input = Self {
                 stream: None,
-                ring: Arc::new(Mutex::new(VecDeque::with_capacity(RING_LEN))),
+                again: None,
+                tries: 0,
+                news: None,
+                ring: Arc::new(Mutex::new(Samples { newest: VecDeque::with_capacity(RING_LEN), came: 0 })),
+                heard_at: (0, Instant::now()),
                 sample_rate: 48_000,
                 devices: Vec::new(),
                 current: None,
@@ -370,7 +511,7 @@ mod native {
             if self.ndi.is_some() {
                 return true;
             }
-            self.stream.is_some() || self.network
+            self.stream.is_some() || self.again.is_some() || self.network
         }
 
         pub fn is_network(&self) -> bool {
@@ -383,7 +524,7 @@ mod native {
 
         /// One line for the bench: where samples come from and how many are queued.
         pub fn debug_line(&self) -> String {
-            let n = self.ring.lock().map(|q| q.len()).unwrap_or(0);
+            let n = self.ring.lock().map(|q| q.newest.len()).unwrap_or(0);
             format!("source={} ring={n} rate={} level={:.3}", self.current.as_deref().unwrap_or("default input"), self.sample_rate, self.analysis.level)
         }
 
@@ -414,7 +555,7 @@ mod native {
                 self.sample_rate = rate;
                 self.beats = BeatTracker::default();
             }
-            push_newest(&mut lock(&self.ring), samples.chunks_exact(2).map(|lr| [lr[0], lr[1]]));
+            lock(&self.ring).add(samples.chunks_exact(2).map(|lr| [lr[0], lr[1]]));
         }
 
         /// Feeds viewer audio (mono, 48 kHz) into the analyzer.
@@ -422,7 +563,7 @@ mod native {
             if !self.network {
                 return;
             }
-            push_newest(&mut lock(&self.ring), samples.iter().map(|v| [*v; 2]));
+            lock(&self.ring).add(samples.iter().map(|v| [*v; 2]));
         }
 
         pub fn spectrum(&self) -> &[f32] {
@@ -494,71 +635,66 @@ mod native {
                 self.current = name.map(str::to_string);
                 return Ok(());
             }
-            let host = cpal::default_host();
-            // Windows: the default output, listened to (WASAPI records what an output plays when it's opened as an
-            // input: cpal turns on loopback for it).
-            let loopback = cfg!(windows) && name == Some(super::SYSTEM_SOUND);
-            let device = match name {
-                _ if loopback => host.default_output_device().ok_or("No sound output to listen to")?,
-                Some(n) => host
-                    .input_devices()
-                    .map_err(|e| e.to_string())?
-                    .find(|d| device_name(d).as_deref() == Some(n))
-                    .ok_or_else(|| format!("Audio device '{n}' not found"))?,
-                None => host.default_input_device().ok_or("No audio input device available")?,
-            };
-            let supported = if loopback { device.default_output_config() } else { device.default_input_config() }.map_err(|e| e.to_string())?;
-            let channels = supported.channels().max(1) as usize;
-            self.sample_rate = supported.sample_rate();
-            let config: cpal::StreamConfig = supported.config();
-            let ring = self.ring.clone();
-            let (fresh, through_on) = (self.fresh.clone(), self.through_on.clone());
-            *self.ltc.lock().unwrap() = Ltc::new(self.sample_rate);
-            let (ltc, ltc_on) = (self.ltc.clone(), self.ltc_on.clone());
-            // Keeps the first two channels (one channel = both sides) and only the newest samples. Runs on the
-            // system's sound thread: no allocations (buffers were made big enough), no panics.
-            let push = move |data: &[f32]| {
-                if ltc_on.load(std::sync::atomic::Ordering::Relaxed)
-                    && let Ok(mut l) = ltc.lock()
-                {
-                    let l = &mut *l;
-                    for (ch, d) in l.decoders.iter_mut().enumerate().take(channels) {
-                        d.push(data.iter().skip(ch).step_by(channels).copied());
-                        l.clock.update(d);
-                    }
-                }
-                let frames = data.chunks(channels).map(|frame| [frame[0], frame.get(1).copied().unwrap_or(frame[0])]);
-                if through_on.load(std::sync::atomic::Ordering::Relaxed)
-                    && let Ok(mut f) = fresh.lock()
-                {
-                    let room = FRESH_MAX.saturating_sub(f.len());
-                    f.extend(frames.clone().take(room));
-                }
-                push_newest(&mut lock(&ring), frames);
-            };
-            // Every sample format cpal has for an interface (24- and 32-bit ones are common on pro interfaces): as
-            // floats, the way the analysis takes them.
-            use cpal::SampleFormat as F;
-            let stream = match supported.sample_format() {
-                F::F32 => device.build_input_stream(config, move |d: &[f32], _| push(d), log_input_error, None),
-                F::F64 => input_as::<f64>(&device, config, push),
-                F::I8 => input_as::<i8>(&device, config, push),
-                F::I16 => input_as::<i16>(&device, config, push),
-                F::I24 => input_as::<cpal::I24>(&device, config, push),
-                F::I32 => input_as::<i32>(&device, config, push),
-                F::I64 => input_as::<i64>(&device, config, push),
-                F::U8 => input_as::<u8>(&device, config, push),
-                F::U16 => input_as::<u16>(&device, config, push),
-                F::U24 => input_as::<cpal::U24>(&device, config, push),
-                F::U32 => input_as::<u32>(&device, config, push),
-                F::U64 => input_as::<u64>(&device, config, push),
-                other => return Err(format!("Unsupported audio sample format {other:?}")),
-            }
-            .map_err(|e| e.to_string())?;
-            stream.play().map_err(|e| e.to_string())?;
-            self.stream = Some(stream);
+            let open = open_device(name, &self.sinks())?;
+            self.adopt(open);
             self.current = name.map(str::to_string);
             Ok(())
+        }
+
+        fn sinks(&self) -> Sinks {
+            Sinks { ring: self.ring.clone(), fresh: self.fresh.clone(), through_on: self.through_on.clone(), ltc: self.ltc.clone(), ltc_on: self.ltc_on.clone() }
+        }
+
+        fn adopt(&mut self, open: Open) {
+            self.sample_rate = open.rate;
+            self.stream = Some(open);
+        }
+
+        /// The device's name for a sentence.
+        fn called(&self) -> String {
+            self.current.clone().unwrap_or_else(|| "the default input".into())
+        }
+
+        /// A device that went away (unplugged, another format, the sound service started again) is opened again, for
+        /// as long as it takes. Only a device that isn't back at once is worth a word.
+        fn keep_open(&mut self) {
+            if self.stream.as_ref().is_some_and(|s| s.ended.is()) {
+                let old = self.stream.take();
+                if old.as_ref().is_some_and(|o| o.since.elapsed() >= LASTED) {
+                    self.tries = 0;
+                }
+                self.again = Some(Again::start(self.current.clone(), self.sinks(), old, self.tries, false));
+                self.tries += 1;
+                return;
+            }
+            let Some(again) = &self.again else { return };
+            use std::sync::mpsc::TryRecvError;
+            let failed = match again.done.try_recv() {
+                Ok(Ok(open)) => {
+                    let said = again.said;
+                    self.again = None;
+                    self.adopt(open);
+                    log::info!("audio input: listening to {} again at {} Hz", self.called(), self.sample_rate);
+                    if said {
+                        self.news = Some(format!("Sound input is back: {}", self.called()));
+                    }
+                    return;
+                }
+                Err(TryRecvError::Empty) => return,
+                Ok(Err(e)) => e,
+                Err(TryRecvError::Disconnected) => "no answer".into(),
+            };
+            let (tries, said) = (again.tries + 1, again.said);
+            if !said {
+                log::warn!("audio input: {} can't be opened again yet: {failed}", self.called());
+                self.news = Some(format!("Sound input went away: {}. Phosphor listens again as soon as it's back.", self.called()));
+            }
+            self.again = Some(Again::start(self.current.clone(), self.sinks(), None, tries, true));
+        }
+
+        /// What happened to the input since the last call, in words for the person.
+        pub fn take_news(&mut self) -> Option<String> {
+            self.news.take()
         }
 
         /// Hear the input on the sound output (`gain` = how loud), or stop.
@@ -591,6 +727,9 @@ mod native {
             if let Some(s) = &self.system {
                 return s.error();
             }
+            if self.again.as_ref().is_some_and(|a| a.said) {
+                return Some("This input went away. Phosphor listens again as soon as it's back.".into());
+            }
             None
         }
 
@@ -604,11 +743,14 @@ mod native {
             if self.ndi.is_some() {
                 return true;
             }
-            self.stream.is_some() || self.network || self.clips
+            self.stream.is_some() || self.again.is_some() || self.network || self.clips
         }
 
         pub fn close(&mut self) {
             self.stream = None;
+            self.again = None;
+            self.tries = 0;
+            self.news = None;
             #[cfg(target_os = "macos")]
             {
                 self.system = None;
@@ -619,7 +761,7 @@ mod native {
             }
             self.network = false;
             self.clips = false;
-            self.ring.lock().unwrap().clear();
+            lock(&self.ring).newest.clear();
             self.analysis = AudioAnalysis::default();
             self.spectrum.iter_mut().for_each(|v| *v = 0.0);
             self.beats.reset();
@@ -636,12 +778,13 @@ mod native {
                     let room = FRESH_MAX.saturating_sub(f.len());
                     f.extend_from_slice(&frames[..room.min(frames.len())]);
                 }
-                push_newest(&mut lock(&ring), frames.iter().copied());
+                lock(&ring).add(frames.iter().copied());
             }
         }
 
         /// Analyzes the newest samples; call once per frame.
         pub fn update(&mut self) -> AudioAnalysis {
+            self.keep_open();
             if !self.live() {
                 return AudioAnalysis::default();
             }
@@ -661,7 +804,14 @@ mod native {
             let dt = self.last_update.map_or(1.0 / 60.0, |t| (now - t).as_secs_f32()).clamp(0.001, 0.1);
             self.last_update = Some(now);
             {
-                let q = self.ring.lock().unwrap();
+                let mut samples = lock(&self.ring);
+                let came = samples.came;
+                if came != self.heard_at.0 {
+                    self.heard_at = (came, Instant::now());
+                } else if self.heard_at.1.elapsed() > SILENT_AFTER {
+                    push_newest(&mut samples.newest, std::iter::repeat_n([0.0; 2], RING_LEN));
+                }
+                let q = &samples.newest;
                 if q.len() < FFT_SIZE {
                     return self.analysis;
                 }
@@ -742,6 +892,64 @@ mod native {
             assert_eq!(q.capacity(), cap, "no new memory");
             assert_eq!(q.back(), Some(&[(RING_LEN * 3 - 1) as f32, -((RING_LEN * 3 - 1) as f32)]), "newest last");
             assert_eq!(q.front(), Some(&[(RING_LEN * 2) as f32, -((RING_LEN * 2) as f32)]), "oldest dropped");
+        }
+
+        /// Nothing comes any more: the levels fall to nothing instead of standing still at the last sound heard.
+        #[test]
+        fn an_input_that_stops_goes_quiet() {
+            let mut input = AudioInput::new();
+            input.use_network();
+            input.push_external(&(0..RING_LEN).map(|i| (i as f32 * 0.05).sin()).collect::<Vec<_>>());
+            for _ in 0..5 {
+                input.update();
+            }
+            assert!(input.analysis().level > 0.5, "heard: {}", input.analysis().level);
+            std::thread::sleep(SILENT_AFTER + std::time::Duration::from_millis(50));
+            for _ in 0..200 {
+                input.update();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(input.analysis().level < 0.02, "quiet: {}", input.analysis().level);
+            assert!(input.waveform().iter().all(|s| *s == [0.0; 2]));
+        }
+
+        fn open_at(rate: u32) -> Open {
+            Open { _stream: Box::new(()), rate, ended: Ended::default(), since: Instant::now() }
+        }
+
+        /// A device that goes away is tried again until it's there, says so once, and is listened to again.
+        #[test]
+        fn a_device_that_went_away_is_opened_again() {
+            let mut input = AudioInput::new();
+            input.adopt(open_at(48_000));
+            input.current = Some("Phosphor test device (not real)".into());
+            input.update();
+            assert!(input.again.is_none());
+            input.stream.as_ref().unwrap().ended.note(cpal::ErrorKind::DeviceNotAvailable);
+            let mut said = Vec::new();
+            let until = Instant::now() + std::time::Duration::from_secs(4);
+            while Instant::now() < until && input.again.as_ref().is_none_or(|a| a.tries < 2) {
+                input.update();
+                assert!(input.is_open(), "still the input in use: nothing else takes its place");
+                said.extend(input.take_news());
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert_eq!(said.len(), 1, "said once: {said:?}");
+            assert!(input.problem().is_some(), "the Audio panel says so");
+            // It's back, at another rate.
+            let (tx, done) = std::sync::mpsc::channel();
+            tx.send(Ok(open_at(44_100))).unwrap();
+            input.again.as_mut().unwrap().done = done;
+            input.update();
+            assert!(input.stream.is_some() && input.again.is_none() && input.problem().is_none());
+            assert_eq!(input.sample_rate, 44_100);
+            assert!(input.take_news().is_some_and(|n| n.contains("back")));
+            // Turned off meanwhile: no more tries.
+            input.stream.as_ref().unwrap().ended.note(cpal::ErrorKind::StreamInvalidated);
+            input.update();
+            input.close();
+            input.update();
+            assert!(!input.is_open() && input.again.is_none());
         }
 
         /// Play-through waits at most `FRESH_MAX` samples and the buffers keep their memory between frames.
