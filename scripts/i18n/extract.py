@@ -48,8 +48,9 @@ def template(s):
     return PLACE.sub(rep, s)
 
 def in_tests(text, pos):
-    i = text.rfind("#[cfg(test)]", 0, pos)
-    return i != -1 and "\nmod tests" in text[i:i + 80]
+    """Inside a `#[cfg(test)] mod …tests` (code may follow one: it ends at its closing brace)."""
+    i = text.rfind("#[cfg(test)]\nmod ", 0, pos)
+    return i != -1 and "\n}\n" not in text[i:pos]
 
 def main():
     keys = set()

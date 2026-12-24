@@ -53,7 +53,7 @@ pub(crate) fn cues(ui: &mut egui::Ui, st: &mut State) {
         if random.clicked() {
             st.cue_random(now);
         }
-        if crate::ui::command(ui, label(icon::RECORD, "Record cue")).on_hover_text("Save how every layer looks now (sources, on/off, opacity, blend, values, effects) as the next cue").clicked() {
+        if crate::ui::command(ui, label(icon::RECORD, "Record cue")).on_hover_text("Save how every layer looks now (sources, on/off, opacity, blend, values, effects) as the next cue. Position, size, speed, groups and the MASTER effects aren't part of a cue").clicked() {
             let n = st.comp.cues.cues.len() + 1;
             let cue = st.comp.record_cue(format!("Cue {n}"));
             let at = st.cue_run.current.map_or(st.comp.cues.cues.len(), |c| c + 1);
@@ -146,7 +146,7 @@ pub(crate) fn cues(ui: &mut egui::Ui, st: &mut State) {
                 st.comp.cues.calendar.clear();
             }
         }
-        help(ui, "Cues remember every layer, every mapping slice (on/off, opacity, corners) and every laser's look and brightness. GO fades to the next one; sources change through each layer's transition, slices glide into place, lasers switch looks.");
+        help(ui, "Cues remember every layer, every mapping slice (on/off, opacity, corners) and every laser's look and brightness. GO fades to the next one; sources change through each layer's transition, slices glide into place, lasers switch looks. A layer's position, size and speed, layer groups and the MASTER effects stay as they are.");
     });
     ui.add_space(4.0);
     let mut fire = None;
