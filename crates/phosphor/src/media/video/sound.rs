@@ -16,6 +16,8 @@ use crate::sound_link::{Ended, LASTED, wait_before};
 
 /// Sound decoded ahead of what's heard (seconds).
 const AHEAD: f64 = 0.12;
+/// A jump goes this much before its place (seconds), and what comes before the place is cut.
+const LEAD: f64 = 0.06;
 /// Picture and sound further apart than this (seconds) → the sound jumps to the picture.
 const DRIFT: f64 = 0.15;
 /// Less than that is closed by playing the sound a touch slower or faster (at most this much: a sixth of a semitone):
@@ -845,6 +847,11 @@ impl Track {
                     continue;
                 }
                 skip = (((target - start).max(0.0)) * dst_rate) as usize * 2;
+                // The first block is missing all the same: silence in its place, or the rest would play early.
+                let gap = (start - target).clamp(0.0, 1.0);
+                if gap > 0.0 && let Ok(mut b) = clip.buf.lock() {
+                    b.extend(std::iter::repeat_n(0.0, (gap * dst_rate) as usize * 2));
+                }
                 trim_to = None;
             }
             let kept = &samples[skip.min(samples.len())..];
@@ -894,7 +901,8 @@ impl Track {
     }
 
     fn seek(&mut self, t: f64) -> Result<(), String> {
-        let ts = ((t + self.origin).max(0.0) / self.tb) as i64;
+        // (A little early: decoders may give nothing for the first block after a jump. `run` cuts to the exact place.)
+        let ts = ((t - LEAD + self.origin).max(0.0) / self.tb) as i64;
         // SAFETY: seeking the demuxer this thread owns.
         let ok = unsafe { ffi::av_seek_frame(self.input.as_mut_ptr(), self.stream as i32, ts, ffi::AVSEEK_FLAG_BACKWARD) >= 0 };
         if !ok {
@@ -1388,7 +1396,7 @@ mod tests {
             heard
         };
         let samples = listen(48_000);
-        // (A second jump to compare with: a file's first one can land up to a sound block after its target, 21 ms.)
+        // (A second jump to compare with: a file's first one used to play a sound block too early on some FFmpegs.)
         clip.follow.lock().unwrap().generation = 2;
         std::thread::sleep(Duration::from_millis(60));
         clip.follow.lock().unwrap().generation = 3;
@@ -1406,6 +1414,8 @@ mod tests {
         let starts = |s: &[f32], rate: f64| s.chunks(2).position(|f| f[0].abs() > 0.1).expect("beep heard") as f64 / rate;
         let (was, now) = (starts(&before, 48_000.0), starts(&again, 44_100.0));
         assert!((was - now).abs() < 0.003, "the beep comes after {now:.4} s on the new output, {was:.4} s on the old one");
+        let first = starts(&samples, 48_000.0);
+        assert!((first - was).abs() < 0.003, "the first jump's beep comes after {first:.4} s, a later one's after {was:.4} s");
         let first_loud = samples.chunks(2).position(|f| f[0].abs() > 0.1).expect("beep heard");
         let at = first_loud as f64 / 48_000.0;
         assert!((at - 0.1).abs() < 0.02, "beep at {at:.3} s after the jump, expected 0.100");
