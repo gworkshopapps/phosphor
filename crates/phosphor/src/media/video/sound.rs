@@ -83,12 +83,14 @@ static PLAYED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(
 struct Tap {
     on: AtomicBool,
     buf: Mutex<VecDeque<f32>>,
+    /// Blocks that came while someone was taking the others: they go in with the next one (only the sound thread's).
+    late: Mutex<Vec<f32>>,
     max: usize,
 }
 
 impl Tap {
     const fn new(max: usize) -> Self {
-        Tap { on: AtomicBool::new(false), buf: Mutex::new(VecDeque::new()), max }
+        Tap { on: AtomicBool::new(false), buf: Mutex::new(VecDeque::new()), late: Mutex::new(Vec::new()), max }
     }
 
     fn set(&self, on: bool) {
@@ -96,6 +98,9 @@ impl Tap {
             && let Ok(mut t) = self.buf.lock()
         {
             t.clear();
+            if let Ok(mut late) = self.late.lock() {
+                late.clear();
+            }
         }
     }
 
@@ -103,15 +108,21 @@ impl Tap {
         self.buf.lock().map(|mut t| t.drain(..).collect()).unwrap_or_default()
     }
 
-    /// From the sound thread: never waits for the lock (a missed block is better than a glitch).
+    /// From the sound thread: never waits for the lock. A block that finds it taken comes with the next one: thrown
+    /// away, each left a click in the recording and the sound 10 ms ahead of the picture from then on (2026-12-24).
     fn push(&self, samples: impl Iterator<Item = f32>) {
-        if self.on.load(Ordering::Relaxed)
-            && let Ok(mut t) = self.buf.try_lock()
-        {
+        if !self.on.load(Ordering::Relaxed) {
+            return;
+        }
+        let Ok(mut late) = self.late.try_lock() else { return };
+        if let Ok(mut t) = self.buf.try_lock() {
+            t.extend(late.drain(..));
             t.extend(samples);
             while t.len() > self.max {
                 t.pop_front();
             }
+        } else if late.len() < self.max {
+            late.extend(samples);
         }
     }
 }
@@ -1218,9 +1229,19 @@ fn mix_clips(out: &mut [f32], pairs: usize) {
 /// Adds the next samples of the clips that play on output `device` (None = the main one) into their pair's block
 /// of `out` (`pairs` stereo blocks), ramping gain changes.
 fn mix_clips_for(out: &mut [f32], pairs: usize, device: Option<&str>) {
-    // Runs on the sound thread: no allocations (the list is walked under its lock: nobody takes CLIPS while holding a
-    // clip's own locks, so this can't deadlock, and the lock is only tried).
-    let Ok(list) = CLIPS.try_lock() else { return };
+    // Runs on the sound thread, which never waits: the list's lock is only tried, and while someone else has it the
+    // clips of the last block play on (a whole block of silence was a crackle).
+    thread_local!(static PLAYING: std::cell::RefCell<Vec<Weak<Clip>>> = const { std::cell::RefCell::new(Vec::new()) });
+    PLAYING.with_borrow_mut(|list| {
+        if let Ok(now) = CLIPS.try_lock() {
+            list.clear();
+            list.extend(now.iter().cloned());
+        }
+        mix_these(list, out, pairs, device);
+    });
+}
+
+fn mix_these(list: &[Weak<Clip>], out: &mut [f32], pairs: usize, device: Option<&str>) {
     let frames = out.len() / 2 / pairs.max(1);
     let level = AUTO_LEVEL.load(Ordering::Relaxed);
     for clip in list.iter().filter_map(Weak::upgrade).filter(|clip| clip.device.lock().is_ok_and(|d| plays_on(d.as_deref(), device))) {
@@ -1443,6 +1464,34 @@ mod tests {
 #[cfg(test)]
 mod resample_tests {
     use super::*;
+
+    /// A block that comes while the others are being taken isn't lost, and a busy clip list is no silence.
+    #[test]
+    fn a_busy_lock_loses_no_sound() {
+        let tap = Tap::new(1000);
+        tap.set(true);
+        tap.push([1.0, 2.0].into_iter());
+        {
+            let _taking = tap.buf.lock().unwrap();
+            tap.push([3.0, 4.0].into_iter());
+            tap.push([5.0, 6.0].into_iter());
+        }
+        tap.push([7.0, 8.0].into_iter());
+        assert_eq!(tap.take(), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]);
+
+        let clip = Arc::new(Clip { buf: Mutex::new(std::iter::repeat_n(0.5, 16).collect()), gain: AtomicU32::new(1f32.to_bits()), applied: AtomicU32::new(1f32.to_bits()), loudness: AtomicU32::new(0), pair: AtomicU32::new(0), device: Mutex::new(Some("Busy test device (not real)".into())), follow: Mutex::new(Follow::default()), quit: AtomicBool::new(false) });
+        CLIPS.lock().unwrap().push(Arc::downgrade(&clip));
+        let heard = || {
+            let mut out = [0.0; 8];
+            mix_clips_for(&mut out, 1, Some("Busy test device (not real)"));
+            out
+        };
+        assert_eq!(heard(), [0.5; 8]);
+        let busy = CLIPS.lock().unwrap();
+        // (Another thread has the list; the sound thread is this one.)
+        assert_eq!(heard(), [0.5; 8], "plays on while the list is in use");
+        drop(busy);
+    }
 
     /// A sound that's in its place plays as it is, however rarely the picture says where it is.
     #[test]
