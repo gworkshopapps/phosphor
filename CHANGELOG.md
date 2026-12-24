@@ -13,7 +13,7 @@ Sound that goes away comes back by itself.
 - The levels fall to zero when nothing comes in any more. They used to stand still at the last sound heard.
 - Clips keep their pitch when you change to a sound output with another sample rate.
 - Movie sound in recordings and streams no longer has tiny crackles when the computer hands the sound over late.
-- Picture and sound stay together in recordings and streams. The picture used to run up to half a second ahead of the
+- Picture and sound stay together in recordings and streams. The picture used to run about a fifth of a second ahead of the
   sound, most of all when a recording was started while the computer was busy.
 
 ## 0.5.86 (2026-12-24)
