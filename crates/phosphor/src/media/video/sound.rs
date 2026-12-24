@@ -214,6 +214,20 @@ pub(super) struct Follow {
     pub range: Option<(f64, f64)>,
     /// Bumped by every seek: the sound jumps straight away.
     pub generation: u64,
+    /// When the picture was at `pos` (set as it's told, `ClipAudio::follow`).
+    pub at: Option<std::time::Instant>,
+}
+
+impl Follow {
+    /// Where the picture is at this very moment: `pos` is told once per picture, and a sound that's right on time
+    /// looked half a picture early by it (up to 17 ms at 30 fps), so it was steered for nothing.
+    fn now(&self) -> f64 {
+        self.at_moment(std::time::Instant::now())
+    }
+
+    fn at_moment(&self, now: std::time::Instant) -> f64 {
+        self.pos + self.at.map_or(0.0, |at| now.saturating_duration_since(at).as_secs_f64().min(0.05)) * self.rate
+    }
 }
 
 struct Clip {
@@ -348,7 +362,7 @@ impl ClipAudio {
 
     pub fn follow(&self, f: Follow) {
         if let Ok(mut cur) = self.clip.follow.lock() {
-            *cur = f;
+            *cur = Follow { at: Some(std::time::Instant::now()), ..f };
         }
     }
 
@@ -838,7 +852,7 @@ impl Track {
                 log::warn!("{}: can't play this sound format", self.path);
                 return;
             };
-            r.slower = heard.map_or(0.0, |h| steering.slower((h - f.pos) / f.rate, dur / f.rate));
+            r.slower = heard.map_or(0.0, |h| steering.slower((h - f.now()) / f.rate, dur / f.rate));
             let Some(samples) = r.run(&self.frame) else { continue };
             let mut skip = 0;
             if let Some(target) = trim_to {
@@ -1380,7 +1394,7 @@ mod tests {
             loudness: AtomicU32::new(0),
             pair: AtomicU32::new(0),
             device: Mutex::new(None),
-            follow: Mutex::new(Follow { pos: 0.9, playing: true, rate: 1.0, looping: true, range: None, generation: 1 }),
+            follow: Mutex::new(Follow { pos: 0.9, playing: true, rate: 1.0, looping: true, range: None, generation: 1, at: None }),
             quit: AtomicBool::new(false),
         });
         let c = clip.clone();
@@ -1429,6 +1443,23 @@ mod tests {
 #[cfg(test)]
 mod resample_tests {
     use super::*;
+
+    /// A sound that's in its place plays as it is, however rarely the picture says where it is.
+    #[test]
+    fn a_sound_in_its_place_isnt_steered() {
+        for told_every in [16, 33, 41] {
+            let began = std::time::Instant::now();
+            let ms = std::time::Duration::from_millis;
+            let mut steering = Steering::default();
+            // Asked every 23 ms (a block of 1024 samples at 44.1 kHz) for a minute, at made-up moments.
+            for i in 0..2600u64 {
+                let (t, told) = (i * 23, i * 23 / told_every * told_every);
+                let f = Follow { pos: told as f64 / 1000.0, rate: 1.0, at: Some(began + ms(told)), ..Default::default() };
+                let slower = steering.slower(t as f64 / 1000.0 - f.at_moment(began + ms(t)), 0.023);
+                assert_eq!(slower, 0.0, "told every {told_every} ms, after {t} ms");
+            }
+        }
+    }
 
     /// A sound that starts 0.12 s ahead of (or behind) the picture comes back to it without a jump or a click.
     #[test]

@@ -757,6 +757,7 @@ impl VideoPlayer {
             looping: self.looping,
             range: self.mode.range,
             generation: self.generation,
+            at: None,
         };
         s.follow(f);
     }
