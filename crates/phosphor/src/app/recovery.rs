@@ -215,7 +215,7 @@ impl PhosphorApp {
             detached: self.own_panels().1.to_vec(),
             outputs,
             session: st.net.running(),
-            audio_open: st.audio.is_open() && !st.audio.is_network(),
+            audio_open: st.audio.is_open_or_clips() && !st.audio.is_network(),
             audio_device: st.audio.current().map(str::to_string),
             streaming: st.stream.running(),
             selected: st.selected,

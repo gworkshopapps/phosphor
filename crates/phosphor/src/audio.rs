@@ -462,6 +462,10 @@ mod native {
         /// Starts listening on a device (`None` = system default input).
         pub fn open(&mut self, name: Option<&str>) -> Result<(), String> {
             self.close();
+            if name == Some("Clip sound") {
+                self.use_clips();
+                return Ok(());
+            }
             if name == Some("Session viewers") {
                 self.use_network();
                 return Ok(());

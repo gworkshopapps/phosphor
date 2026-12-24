@@ -93,7 +93,7 @@ impl PhosphorApp {
                         open_tab = Some(crate::panels::Tab::Inputs);
                     }
                 }
-                if st.audio.is_open() {
+                if st.audio.is_open_or_clips() {
                     if light(ui, "Sound", Flow::On(st.audio.analysis().level > 0.01), "Sound in (the input chosen under Audio): lit while it isn't silent").clicked() {
                         open_tab = Some(crate::panels::Tab::Audio);
                     }

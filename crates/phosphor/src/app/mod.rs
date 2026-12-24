@@ -1080,6 +1080,27 @@ impl State {
         }
     }
 
+    /// The app-wide controls kept outside the project, as 0..1 (`control::set_app_values`; the inverse of
+    /// `app_control`).
+    pub(crate) fn share_app_values(&self) {
+        use crate::control::to_unit;
+        use phosphor_engine::AppControl as A;
+        let on = |b: bool| b as u8 as f32;
+        #[allow(unused_mut)]
+        let mut v = vec![
+            (A::Tempo, to_unit(self.clock.bpm, 40.0, 300.0, false)),
+            (A::FollowAudio, on(self.clock.follow_audio)),
+            (A::AudioGain, to_unit(self.audio.gain, 0.1, 10.0, true)),
+            (A::KickThreshold, to_unit(self.audio.beats.sensitivity, 1.1, 3.0, false)),
+        ];
+        #[cfg(not(target_arch = "wasm32"))]
+        v.extend([(A::Link, on(self.link.is_some())), (A::ProjectorsShutter, on(self.projectors.shutter_closed))]);
+        if let Some(song) = self.current_song() {
+            v.push((A::Song, phosphor_engine::pick_unit(song, self.comp.cues.songs().len())));
+        }
+        crate::control::set_app_values(v);
+    }
+
     /// Carries out an app-wide control from a controller (value 0..1, or `control::FLIP`).
     pub fn app_control(&mut self, a: phosphor_engine::AppControl, v: f32, now: f64) {
         use crate::control::{FLIP, unit_to};

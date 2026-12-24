@@ -46,7 +46,7 @@ pub fn get_target(comp: &Composition, target: &ControlTarget) -> Option<f32> {
             None => on(comp.slice(*id)?.enabled),
         },
         ControlTarget::Layout(id) => comp.slice_group(*id).map(|g| on(g.enabled && g.opacity > 0.5))?,
-        ControlTarget::StopLayer(_) => 0.0,
+        ControlTarget::StopLayer(_) => return None,
         // A press with no value of its own (nothing to read back or send to a controller).
         ControlTarget::SelectLayer(_) => return None,
         ControlTarget::MaskTransform { mask, part } => comp.mask(*mask)?.transform.unit(*part as usize),
@@ -114,6 +114,7 @@ pub fn get_target(comp: &Composition, target: &ControlTarget) -> Option<f32> {
         ControlTarget::EffectEnabled(id) => on(effect(id)?.enabled),
         ControlTarget::Surface(id) => comp.surface.widgets.iter().find(|w| w.id == *id)?.value,
         ControlTarget::SurfaceY(id) => comp.surface.widgets.iter().find(|w| w.id == *id)?.value_y,
+        ControlTarget::SurfaceZ(id) => comp.surface.widgets.iter().find(|w| w.id == *id)?.value_z,
         ControlTarget::SurfaceBar { widget, bar } => comp.surface.widgets.iter().find(|w| w.id == *widget)?.bars.get(*bar as usize)?.value,
         ControlTarget::Modulator(id) => comp.modulators.iter().find(|m| m.id == *id)?.value,
         ControlTarget::Macro { owner, index } => comp.dials(*owner)?.get(*index as usize)?.value,
@@ -139,7 +140,8 @@ pub fn get_target(comp: &Composition, target: &ControlTarget) -> Option<f32> {
             AppControl::Crossfader => comp.crossfader,
             AppControl::SurfacePage => phosphor_engine::pick_unit(comp.surface.current_page(), comp.surface.pages.len()),
             AppControl::SurfacePreset => comp.surface.preset_unit()?,
-            _ => return None,
+            // The ones the app keeps itself (tempo, input gain, Link…): as they were at the start of this frame.
+            a => return super::app_value(*a),
         },
         ControlTarget::TriggerClip { .. } | ControlTarget::TriggerColumn(_) | ControlTarget::LayerScrub(_) | ControlTarget::LayerJump { .. } | ControlTarget::LayerText(_) | ControlTarget::LayerTextStep { .. } | ControlTarget::LayerClipPick(_) | ControlTarget::LayerRandomClip(_) | ControlTarget::LayerStepClip { .. } | ControlTarget::Menu(_) | ControlTarget::Button { .. } | ControlTarget::Slider { .. } => return None,
     })
@@ -200,9 +202,13 @@ fn set_target_depth(comp: &mut Composition, target: &ControlTarget, v: f32, out:
                 set_target_depth(comp, &b.target, b.value(value), out, depth + 1);
             }
         }
-        ControlTarget::Surface(id) | ControlTarget::SurfaceY(id) => {
+        ControlTarget::Surface(id) | ControlTarget::SurfaceY(id) | ControlTarget::SurfaceZ(id) => {
             let y = matches!(target, ControlTarget::SurfaceY(_));
+            let z = matches!(target, ControlTarget::SurfaceZ(_));
             let Some(w) = comp.surface.widget_mut(*id) else { return };
+            if z && w.kind != phosphor_engine::WidgetKind::Color {
+                return;
+            }
             if w.kind == phosphor_engine::WidgetKind::Multi && !y {
                 // The widget itself (a controller on it): every bar at once.
                 w.value = v.clamp(0.0, 1.0);
@@ -212,8 +218,10 @@ fn set_target_depth(comp: &mut Composition, target: &ControlTarget, v: f32, out:
                 return;
             }
             if w.kind == phosphor_engine::WidgetKind::Color {
-                // Hue (X) or saturation (Y) moved: red, green and blue go to their targets.
-                if y {
+                // Hue (X), saturation (Y) or brightness moved: red, green and blue go to their targets.
+                if z {
+                    w.value_z = v.clamp(0.0, 1.0);
+                } else if y {
                     w.value_y = v.clamp(0.0, 1.0);
                 } else {
                     w.value = v.clamp(0.0, 1.0);
@@ -614,10 +622,15 @@ pub fn all_targets(comp: &Composition) -> Vec<(ControlTarget, String)> {
         if matches!(w.kind, phosphor_engine::WidgetKind::XyPad | phosphor_engine::WidgetKind::Color) {
             out.push((ControlTarget::SurfaceY(w.id), format!("Surface · {} (Y)", w.label)));
         }
+        if w.kind == phosphor_engine::WidgetKind::Color {
+            out.push((ControlTarget::SurfaceZ(w.id), format!("Surface · {} (brightness)", w.label)));
+        }
         for i in 0..w.bars.len() {
             out.push((ControlTarget::SurfaceBar { widget: w.id, bar: i as u8 }, format!("Surface · {} · bar {}", w.label, i + 1)));
         }
     }
+    out.push((ControlTarget::StopLayer(phosphor_engine::MASTER_ID), "Stop all".to_string()));
+    out.extend(comp.layers.iter().map(|l| (ControlTarget::StopLayer(l.id), format!("{} · stop", l.name))));
     for m in comp.modulators.iter().filter(|m| m.signal.source == phosphor_engine::ModSource::Hand) {
         out.push((ControlTarget::Modulator(m.id), format!("Modulator · {}", m.name)));
     }
@@ -786,6 +799,16 @@ pub fn all_targets(comp: &Composition) -> Vec<(ControlTarget, String)> {
     out
 }
 
+/// A plain button or settings slider by the address its menu shows (they have a key, no place in the project, so
+/// they aren't among `all_targets`).
+pub(super) fn keyed_target(address: &str) -> Option<ControlTarget> {
+    let key = |s: &str| u64::from_str_radix(s, 16).ok();
+    if let Some(k) = address.strip_prefix("/phosphor/button/") {
+        return Some(ControlTarget::Button { key: key(k)?, name: String::new() });
+    }
+    Some(ControlTarget::Slider { key: key(address.strip_prefix("/phosphor/slider/")?)?, name: String::new() })
+}
+
 /// The OSC address every control answers to without a mapping (values 0..1; 1 = press for triggers).
 /// An address by place, as the address by id it means, so one controller page works on any project:
 /// - `/phosphor/layers/2/opacity` = the second layer from the bottom of the open comp (`/phosphor/layer/<id>/opacity`);
@@ -894,6 +917,7 @@ pub fn default_osc_address(target: &ControlTarget) -> String {
         ControlTarget::LayerCorner { layer, point } => format!("/phosphor/layer/{layer}/corner/{}/{}", point / 2 + 1, if point % 2 == 0 { "x" } else { "y" }),
         ControlTarget::Surface(id) => format!("/phosphor/surface/{id}"),
         ControlTarget::SurfaceY(id) => format!("/phosphor/surface/{id}/y"),
+        ControlTarget::SurfaceZ(id) => format!("/phosphor/surface/{id}/brightness"),
         ControlTarget::SurfaceBar { widget, bar } => format!("/phosphor/surface/{widget}/bar/{}", bar + 1),
         ControlTarget::Modulator(id) => format!("/phosphor/modulator/{id}"),
         ControlTarget::Macro { owner, index } if *owner == phosphor_engine::MASTER_ID => format!("/phosphor/master/dial/{}", index + 1),

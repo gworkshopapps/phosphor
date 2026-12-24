@@ -57,7 +57,7 @@ pub(crate) fn track_editor(ui: &mut egui::Ui, track: &mut StepTrack, beats: f32,
             track.randomize(seed);
         }
         if crate::ui::danger_button(ui, "Clear").clicked() {
-            track.steps.iter_mut().for_each(|s| *s = 0.0);
+            track.clear();
         }
         if crate::ui::small_command(ui, "Plain signal").on_hover_text("Back to an ordinary signal (LFO, audio…)").clicked() {
             back_to_signal = true;

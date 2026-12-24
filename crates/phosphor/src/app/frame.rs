@@ -146,6 +146,7 @@ impl PhosphorApp {
             self.state.read_back(phosphor_engine::ReadSource::OutputPixel(uv), readbacks::ReadFor::Eyedropper);
         }
         self.run_readbacks(&ctx);
+        self.state.share_app_values();
         self.state.run_timeline(now);
         #[cfg(not(target_arch = "wasm32"))]
         self.state.run_timeline_sound(now);
@@ -410,7 +411,13 @@ impl PhosphorApp {
             self.open_my_panel(page);
         }
         if let Some(page) = ctx.data_mut(|d| d.remove_temp::<usize>(egui::Id::new(panels::MY_PANEL_GONE))) {
+            self.state.comp.play.page_removed(page);
             self.my_panel_gone(page);
+        }
+        if let Some((owner, i)) = ctx.data_mut(|d| d.remove_temp::<(u64, usize)>(egui::Id::new(panels::DIAL_GONE))) {
+            self.state.comp.remove_dial(owner, i);
+            // (The dials after it moved up: not a turn of any of them.)
+            self.state.dial_seen.clear();
         }
         if let Some(src) = ctx.data_mut(|d| {
             let id = egui::Id::new(panels::PREVIEW_REQUEST);

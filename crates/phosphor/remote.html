@@ -444,6 +444,8 @@ function renderSurface() {
     else if (w.kind === 'XyPad' || w.kind === 'Color') el.setValue(w.value, w.value_y);
     else if (w.kind === 'Choices') el.setValue(w.value);
     else if (w.kind === 'Multi') el.setValue(w.bars);
+    // (Not while someone types in it.)
+    else if (w.kind === 'Text') { const t = el.querySelector('input'); if (t && document.activeElement !== t && t.value !== (w.text || '')) t.value = w.text || ''; }
     else if (w.kind === 'Computed' || w.kind === 'Meter') el.setValue(w.value);
     else if (w.kind === 'Button' || w.kind === 'Toggle') { const on = w.value > 0.5 || el.classList.contains('held'); el.style.background = on ? el.dataset.color : '#1b1f22'; el.style.color = on ? '#000' : '#eee'; el.style.borderColor = el.dataset.color; }
   });

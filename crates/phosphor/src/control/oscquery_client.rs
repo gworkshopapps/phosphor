@@ -84,7 +84,7 @@ mod tests {
     #[test]
     fn reads_an_oscquery_namespace() {
         // Phosphor's own namespace, as another app would read it.
-        let entries = vec![("/phosphor/master".to_string(), "Master fade".to_string(), Some(0.5)), ("/phosphor/cue/go".to_string(), "Cue go".to_string(), None)];
+        let entries = vec![("/phosphor/master".to_string(), "Master fade".to_string(), Some(0.5), false), ("/phosphor/cue/go".to_string(), "Cue go".to_string(), None, false)];
         let json = super::super::oscquery::namespace(&entries).to_string();
         let params = parse(&json).unwrap();
         assert_eq!(params.len(), 2, "{params:?}");
@@ -102,7 +102,7 @@ mod tests {
     #[test]
     fn fetches_from_a_running_server() {
         let server = super::super::oscquery::Server::start(9123, None).unwrap();
-        server.publish(&[("/phosphor/master".into(), "Master fade".into(), Some(0.5))]);
+        server.publish(&[("/phosphor/master".into(), "Master fade".into(), Some(0.5), false)]);
         let into: Arc<Mutex<Option<Fetched>>> = Arc::default();
         fetch(&format!("127.0.0.1:{}", server.port), into.clone(), eframe::egui::Context::default());
         let start = std::time::Instant::now();

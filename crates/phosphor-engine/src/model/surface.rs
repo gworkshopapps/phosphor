@@ -522,6 +522,16 @@ impl ControlSurface {
         self.page = self.current_page();
     }
 
+    /// Everything `w` drives, by the part of it that does (None = the widget as a whole).
+    pub fn wires(w: &SurfaceWidget) -> Vec<(Option<String>, &Vec<Binding>)> {
+        let part = |s: &str| Some(s.to_string());
+        let own = match w.kind {
+            WidgetKind::Color => vec![(part("Red"), &w.bindings), (part("Green"), &w.bindings_y), (part("Blue"), &w.bindings_z)],
+            _ => vec![(None, &w.bindings), (part("Y"), &w.bindings_y)],
+        };
+        own.into_iter().chain(w.bars.iter().enumerate().map(|(i, b)| (Some(format!("Bar {}", i + 1)), &b.bindings))).filter(|(_, b)| !b.is_empty()).collect()
+    }
+
     pub fn widget(&self, id: u64) -> Option<&SurfaceWidget> {
         self.widgets.iter().find(|w| w.id == id)
     }
@@ -680,7 +690,7 @@ impl crate::Composition {
     pub fn remove_widget(&mut self, id: u64) {
         use super::ControlTarget;
         self.surface.remove(id);
-        self.control_maps.retain(|m| !matches!(m.target, ControlTarget::Surface(i) | ControlTarget::SurfaceY(i) | ControlTarget::SurfaceBar { widget: i, .. } if i == id));
+        self.control_maps.retain(|m| !matches!(m.target, ControlTarget::Surface(i) | ControlTarget::SurfaceY(i) | ControlTarget::SurfaceZ(i) | ControlTarget::SurfaceBar { widget: i, .. } if i == id));
     }
 
     /// A Text field widget's words: kept on the widget and put on its text layer (live text off, so they stay).

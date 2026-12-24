@@ -149,6 +149,35 @@ macro_rules! walk_modulations {
                 }
             }
         }
+        // (Clips that aren't playing: their motion comes back with them.)
+        for l in &$($m)? comp.layers {
+            for c in &$($m)? l.clips {
+                let super::SourceSpec::Generator(g) = &c.source else { continue };
+                let Some(desc) = crate::shaders::generator(g) else { continue };
+                let clip = if c.name.is_empty() { desc.name } else { c.name.as_str() };
+                for pm in &$($m)? c.mods {
+                    let what = format!("Clip {clip} · {}", desc.params.get(pm.index).map_or("setting", |p| p.name));
+                    $f(what, &$($m)? pm.m);
+                }
+            }
+        }
+        for w in &$($m)? comp.surface.widgets {
+            let what = format!("Surface · {}", w.label);
+            if let Some(m) = &$($m)? w.motion {
+                $f(what, m);
+            }
+        }
+        for look in &$($m)? comp.lasers.looks {
+            for s in &$($m)? look.shapes {
+                let name = format!("Laser · {} · {}", look.name, s.kind.name());
+                let t = &$($m)? s.mods;
+                for (part, m) in [("position X", &$($m)? t.x), ("position Y", &$($m)? t.y), ("size", &$($m)? t.size), ("rotation", &$($m)? t.rotate), ("drawn", &$($m)? t.draw)] {
+                    if let Some(m) = m {
+                        $f(format!("{name} · {part}"), m);
+                    }
+                }
+            }
+        }
         for fx in comp.$effects() {
             let Some(desc) = crate::shaders::effect(&fx.effect) else { continue };
             for pm in &$($m)? fx.mods {

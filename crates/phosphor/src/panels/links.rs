@@ -45,14 +45,26 @@ pub(crate) fn links(ui: &mut egui::Ui, st: &mut State) {
 
         // Control Surface widgets: each target's own part, effects and range.
         let mut any_widget = false;
-        for (k, w) in comp.surface.widgets.iter_mut().enumerate().filter(|(_, w)| !w.bindings.is_empty() || !w.bindings_y.is_empty()) {
+        for (k, w) in comp.surface.widgets.iter_mut().enumerate().filter(|(_, w)| !phosphor_engine::ControlSurface::wires(w).is_empty()) {
             any_widget = true;
             let label = if w.label.is_empty() { format!("{} (surface)", w.kind.name()) } else { format!("{} (surface)", w.label) };
             crate::ui::heading(ui, &label);
+            let color = w.kind == phosphor_engine::WidgetKind::Color;
+            if color && !w.bindings.is_empty() {
+                hint(ui, "Red:");
+            }
             binding_list(ui, ("links_w", k), &targets, &mut w.bindings);
             if !w.bindings_y.is_empty() {
-                hint(ui, "Up / down:");
+                hint(ui, if color { "Green:" } else { "Up / down:" });
                 binding_list(ui, ("links_wy", k), &targets, &mut w.bindings_y);
+            }
+            if !w.bindings_z.is_empty() {
+                hint(ui, "Blue:");
+                binding_list(ui, ("links_wz", k), &targets, &mut w.bindings_z);
+            }
+            for (i, b) in w.bars.iter_mut().enumerate().filter(|(_, b)| !b.bindings.is_empty()) {
+                hint(ui, format!("Bar {}:", i + 1));
+                binding_list(ui, ("links_wbar", k, i), &targets, &mut b.bindings);
             }
         }
 

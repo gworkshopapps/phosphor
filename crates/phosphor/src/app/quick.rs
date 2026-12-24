@@ -95,7 +95,7 @@ impl State {
         let mut d = dice();
         let now32 = now as f32;
         // Every Quick action adds motion that listens to the music (except Shuffle): make sure something is listening.
-        if q != Quick::Shuffle && !self.audio.is_open() && !self.audio_declined {
+        if q != Quick::Shuffle && !self.audio.is_open_or_clips() && !self.audio_declined {
             match self.audio.open(None) {
                 Ok(()) => self.notice = Some("Listening to the default audio input (Audio panel to change it)".into()),
                 // No input or no permission: the motion still runs from the LFOs; say so once.

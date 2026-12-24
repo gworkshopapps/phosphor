@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 
+/// The longest fade into a cue and wait after one (seconds): the same in the panel and from a CSV.
+pub const MAX_FADE: f32 = 600.0;
+pub const MAX_FOLLOW: f32 = 86_400.0;
+
 /// One layer as a cue remembers it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -97,13 +101,16 @@ pub struct Cue {
     pub sets_slices: bool,
     /// Laser looks and brightness.
     pub sets_lasers: bool,
+    /// Layers switched off for this cue by hand (Changes › Layers): recording it again leaves them out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<u64>,
     /// A cue group (a song, a scene): cues with the same group name in a row are one group (empty = none).
     pub group: String,
 }
 
 impl Default for Cue {
     fn default() -> Self {
-        Self { id: 0, name: "Cue".into(), layers: Vec::new(), slices: Vec::new(), lasers: Vec::new(), laser_master: 1.0, sets_lasers: true, master_fade: 1.0, fade: 2.0, follow: 0.0, loop_back: false, at: None, daily: None, days: 0, sets_sources: true, sets_master: true, sets_slices: true, group: String::new() }
+        Self { id: 0, name: "Cue".into(), layers: Vec::new(), slices: Vec::new(), lasers: Vec::new(), laser_master: 1.0, sets_lasers: true, master_fade: 1.0, fade: 2.0, follow: 0.0, loop_back: false, at: None, daily: None, days: 0, sets_sources: true, sets_master: true, sets_slices: true, left_out: Vec::new(), group: String::new() }
     }
 }
 
@@ -237,12 +244,13 @@ impl Composition {
     }
 
     /// Records cue `index` again from how everything looks now: its layers (a cue narrowed to some layers stays that
-    /// way), the master fade, the mapping slices and the lasers. Its name, timing and switches stay.
+    /// way; layers made since come in), the master fade, the mapping slices and the lasers. Its name, timing and switches stay.
     pub fn rerecord_cue(&mut self, index: usize) {
         let fresh = self.record_cue(String::new());
         let Some(c) = self.cues.cues.get_mut(index) else { return };
         let keep: Vec<u64> = c.layers.iter().map(|l| l.id).collect();
-        c.layers = fresh.layers.into_iter().filter(|l| keep.contains(&l.id)).collect();
+        // (Ids only go up: a layer older than the cue that isn't in it was switched off for it, also in older saves.)
+        c.layers = fresh.layers.into_iter().filter(|l| keep.contains(&l.id) || (l.id > c.id && !c.left_out.contains(&l.id))).collect();
         c.master_fade = fresh.master_fade;
         c.slices = fresh.slices;
         (c.lasers, c.laser_master) = (fresh.lasers, fresh.laser_master);
@@ -314,6 +322,13 @@ impl Composition {
             } else if !c.enabled && l.enabled {
                 fade.turn_off.push(l.id);
             }
+            // An effect another cue has on this layer and this one doesn't: it came for that other look, so it's off
+            // here. (One no cue knows is left alone: put on for the whole show after recording.)
+            for e in l.effects.iter_mut().filter(|e| c.effects.iter().all(|(id, ..)| *id != e.id)) {
+                if self.cues.cues.iter().flat_map(|q| &q.layers).any(|q| q.id == c.id && q.effects.iter().any(|(id, ..)| *id == e.id)) {
+                    e.enabled = false;
+                }
+            }
             let fx_from = l
                 .effects
                 .iter_mut()
@@ -323,7 +338,14 @@ impl Composition {
                     Some((e.id, e.mix, e.values.clone()))
                 })
                 .collect();
-            let values_from = if switching { c.generator_values.clone() } else { l.generator_values.clone() };
+            // (Sources off and another generator playing: the recorded numbers aren't its settings.)
+            let values_from = if switching {
+                c.generator_values.clone()
+            } else if l.source == c.source {
+                l.generator_values.clone()
+            } else {
+                Vec::new()
+            };
             fade.layers.push((l.id, from_opacity, values_from, fx_from));
         }
         for c in cue.slices.iter().filter(|_| cue.sets_slices) {
@@ -494,10 +516,10 @@ impl CueList {
                 cue.name = n;
             }
             if let Some(v) = get(fade).and_then(|v| v.parse::<f32>().ok()) {
-                cue.fade = v.clamp(0.0, 600.0);
+                cue.fade = v.clamp(0.0, MAX_FADE);
             }
             if let Some(v) = get(follow).and_then(|v| v.parse::<f32>().ok()) {
-                cue.follow = v.max(0.0);
+                cue.follow = v.clamp(0.0, MAX_FOLLOW);
             }
             if let Some(v) = get(tc) {
                 cue.at = v.parse::<f32>().ok();

@@ -39,7 +39,7 @@ impl MacroDial {
 /// A control that drives others through its own list of targets (a Control Surface widget, one of its bars, a
 /// dial): a link dropped on or from it goes into that list rather than making a follow.
 pub fn is_driver(t: &ControlTarget) -> bool {
-    matches!(t, ControlTarget::Surface(_) | ControlTarget::SurfaceY(_) | ControlTarget::SurfaceBar { .. } | ControlTarget::Macro { .. })
+    matches!(t, ControlTarget::Surface(_) | ControlTarget::SurfaceY(_) | ControlTarget::SurfaceZ(_) | ControlTarget::SurfaceBar { .. } | ControlTarget::Macro { .. })
 }
 
 /// Who drives whom when control `carried` is dropped on control `landed`: a driver carried onto a control drives it;
@@ -108,6 +108,7 @@ impl Composition {
         match t {
             ControlTarget::Surface(id) => Some(&mut self.surface.widget_mut(*id)?.bindings),
             ControlTarget::SurfaceY(id) => Some(&mut self.surface.widget_mut(*id)?.bindings_y),
+            ControlTarget::SurfaceZ(id) => Some(&mut self.surface.widget_mut(*id)?.bindings_z),
             ControlTarget::SurfaceBar { widget, bar } => Some(&mut self.surface.widget_mut(*widget)?.bars.get_mut(*bar as usize)?.bindings),
             ControlTarget::Macro { owner, index } => Some(&mut self.dials_mut(*owner)?.get_mut(*index as usize)?.targets),
             _ => None,
@@ -126,6 +127,23 @@ impl Composition {
         }
         list.push(Binding::new(target));
         true
+    }
+
+    /// Takes dial `index` off `owner`. Dials are known by their place, so whatever moves the ones after it (mappings,
+    /// timeline tracks, widgets) goes with them, and what moved this one goes.
+    pub fn remove_dial(&mut self, owner: u64, index: usize) {
+        let Some(dials) = self.dials_mut(owner).filter(|d| index < d.len()) else { return };
+        dials.remove(index);
+        self.retain_controls(&mut |t| match t {
+            ControlTarget::Macro { owner: o, index: i } if *o == owner => {
+                let gone = *i as usize == index;
+                if *i as usize > index {
+                    *i -= 1;
+                }
+                !gone
+            }
+            _ => true,
+        });
     }
 
     /// Dials whose value changed since `seen` was last filled: what each of their targets gets now. A dial seen for

@@ -296,7 +296,7 @@ pub(super) fn where_is(comp: &phosphor_engine::Composition, target: &ControlTarg
         T::SliceOpacity(id) | T::SliceEnabled(id) | T::MaskTransform { mask: id, .. } | T::SliceTransform { slice: id, .. } | T::MaskFeather(id) | T::MaskEnabled(id) | T::MaskInvert(id) | T::SliceFeather(id) | T::Layout(id) => Some((Tab::Mapping, None, Some(*id))),
         T::Color { owner, .. } if comp.outputs.iter().any(|o| o.id == *owner) => Some((Tab::Output, None, None)),
         T::Color { owner, .. } => Some((Tab::Mapping, None, Some(*owner))),
-        T::Surface(_) | T::SurfaceY(_) | T::SurfaceBar { .. } => Some((Tab::Surface, None, None)),
+        T::Surface(_) | T::SurfaceY(_) | T::SurfaceZ(_) | T::SurfaceBar { .. } => Some((Tab::Surface, None, None)),
         T::Modulator(_) => Some((Tab::Modulators, None, None)),
         // A clip's dial: the layer holding the clip.
         T::Macro { owner, .. } => item(comp.layers.iter().find(|l| l.clips.iter().any(|c| c.id == *owner)).map_or(*owner, |l| l.id)),

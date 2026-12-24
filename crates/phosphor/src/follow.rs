@@ -39,7 +39,7 @@ pub struct Leader {
 impl Leader {
     /// `positions`: (layer, seconds) of each playing movie.
     pub fn publish(&mut self, feed: &SharedFeed, comp: &Composition, now: f64, beats: f64, bpm: f32, positions: &[(u64, f64)]) {
-        let clock = json!({"t": "clock", "now": now, "beats": beats, "bpm": bpm, "pos": positions}).to_string();
+        let clock = json!({"t": "clock", "now": now, "beats": beats, "bpm": bpm, "pos": positions, "blackout": comp.blackout_on}).to_string();
         let mut f = feed.lock().unwrap();
         f.clock = (f.clock.0 + 1, Arc::new(clock));
         f.stamp = Some((now, Instant::now()));
@@ -162,6 +162,10 @@ pub struct Link {
     nudged: Vec<(u64, f64)>,
     /// Projects received.
     pub projects: u64,
+    /// The leader's Blackout as last heard.
+    blackout: Option<bool>,
+    /// Whether the clock followed the sound / MIDI clock before the leader's beat took over.
+    clock_was: Option<(bool, bool)>,
 }
 
 impl Drop for Link {
@@ -170,18 +174,39 @@ impl Drop for Link {
     }
 }
 
+/// The leader's Session (`host:port`) from whatever was typed or pasted: its name or address, with or without a port,
+/// or a link copied from its Session (http, or the secure one: following and its picture use the plain port).
+pub fn leader_host(typed: &str) -> String {
+    let t = typed.trim();
+    let (scheme, t) = t.split_once("://").unwrap_or(("", t));
+    let host = t.split(['/', '?', '#']).next().unwrap_or_default();
+    match host.rsplit_once(':') {
+        // (The secure page is one port above the plain one.)
+        Some((h, port)) if scheme.eq_ignore_ascii_case("https") => format!("{h}:{}", port.parse::<u16>().map_or(crate::net::DEFAULT_PORT, |p| p.saturating_sub(1))),
+        Some(_) => host.to_string(),
+        None => format!("{host}:{}", crate::net::DEFAULT_PORT),
+    }
+}
+
 impl Link {
+    /// The leader's Blackout, when it changed since last asked (None before it's known: an older leader never says).
+    pub fn blackout_change(&mut self) -> Option<bool> {
+        let on = self.clock.as_ref()?.get("blackout")?.as_bool()?;
+        let changed = self.blackout.replace(on).unwrap_or(false) != on;
+        changed.then_some(on)
+    }
+
     /// Starts following the Phosphor at `address` ("host" or "host:port"; the session's port by default).
     /// `password` = the leader's session password (needed when it has one).
     pub fn connect(address: &str, password: &str) -> Link {
-        let address = address.trim().trim_start_matches("http://").trim_end_matches('/').to_string();
-        let host = if address.contains(':') { address.clone() } else { format!("{address}:{}", crate::net::DEFAULT_PORT) };
+        let host = leader_host(address);
+        let address = address.trim().to_string();
         let (tx, rx) = mpsc::channel();
         let fix: Arc<Mutex<Option<TimeFix>>> = Arc::new(Mutex::new(None));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (fix2, stop2, password) = (fix.clone(), stop.clone(), password.to_string());
         let _ = std::thread::Builder::new().name("follow".into()).spawn(move || run(&host, &password, tx, fix2, stop2));
-        Link { address, rx, fix, stop, status: "connecting…".into(), clock: None, nudged: Vec::new(), projects: 0 }
+        Link { address, rx, fix, stop, status: "connecting…".into(), clock: None, nudged: Vec::new(), projects: 0, blackout: None, clock_was: None }
     }
 
     /// The leader's show time now (None until the first ping came back).
@@ -350,6 +375,8 @@ pub fn merge(mut leader: Composition, local: &Composition) -> Composition {
     leader.lasers.armed = local.lasers.armed;
     leader.outputs_on_open = local.outputs_on_open;
     leader.next_id = leader.next_id.max(local.next_id);
+    // Blackout isn't in a project: the one here stays as it is (the leader's comes with its clock).
+    (leader.blackout_on, leader.blackout, leader.blackout_clock) = (local.blackout_on, local.blackout, local.blackout_clock);
     leader
 }
 
@@ -382,6 +409,32 @@ mod tests {
         let merged = merge(leader.clone(), &local);
         assert_eq!(merged.layers.len(), 1);
         assert_eq!(merged.outputs[0].name, "Left wall");
+    }
+
+    /// Blackout isn't part of a project: the leader's edits don't lift the one here, and its own comes with the clock.
+    #[test]
+    fn blackout_reaches_followers_and_edits_dont_lift_theirs() {
+        let local = Composition { blackout_on: true, blackout: 1.0, ..Default::default() };
+        let merged = merge(Composition::default(), &local);
+        assert_eq!((merged.blackout_on, merged.blackout), (true, 1.0));
+        let feed = SharedFeed::default();
+        let mut leader = Leader::default();
+        let (_tx, rx) = mpsc::channel();
+        let mut l = Link { address: String::new(), rx, fix: Arc::new(Mutex::new(None)), stop: Default::default(), status: String::new(), clock: None, nudged: Vec::new(), projects: 0, blackout: None, clock_was: None };
+        let mut heard = |on: bool| {
+            leader.publish(&feed, &Composition { blackout_on: on, ..Default::default() }, 1.0, 0.0, 120.0, &[]);
+            l.clock = serde_json::from_str(&feed.lock().unwrap().clock.1).ok();
+            l.blackout_change()
+        };
+        assert_eq!([heard(false), heard(true), heard(true), heard(false)], [None, Some(true), None, Some(false)]);
+    }
+
+    #[test]
+    fn a_session_link_is_an_address() {
+        for typed in ["10.0.0.5", " 10.0.0.5:8777 ", "http://10.0.0.5:8777/remote", "https://10.0.0.5:8778/remote?x=1", "https://10.0.0.5/"] {
+            assert_eq!(leader_host(typed), "10.0.0.5:8777", "{typed}");
+        }
+        assert_eq!(leader_host("stage.local:9001"), "stage.local:9001");
     }
 
     #[test]
@@ -430,7 +483,7 @@ mod tests {
     #[test]
     fn drift_is_corrected_once_in_a_while() {
         let (_tx, rx) = mpsc::channel();
-        let mut l = Link { address: String::new(), rx, fix: Arc::new(Mutex::new(None)), stop: Default::default(), status: String::new(), clock: Some(json!({"t":"clock","now": 10.0, "beats": 20.0, "bpm": 120.0, "pos": [[7, 3.0]]})), nudged: Vec::new(), projects: 0 };
+        let mut l = Link { address: String::new(), rx, fix: Arc::new(Mutex::new(None)), stop: Default::default(), status: String::new(), clock: Some(json!({"t":"clock","now": 10.0, "beats": 20.0, "bpm": 120.0, "pos": [[7, 3.0]]})), nudged: Vec::new(), projects: 0, blackout: None, clock_was: None };
         assert_eq!(l.beats(11.0), Some((120.0, 22.0)));
         assert!(l.drifted(&[(7, 3.05)], 10.0).is_empty(), "close enough");
         assert_eq!(l.drifted(&[(7, 2.5)], 10.0), vec![(7, 3.0)]);
@@ -439,6 +492,13 @@ mod tests {
 }
 
 impl crate::app::State {
+    /// Stops following: the clock listens to the sound and MIDI clock again if it did before.
+    pub fn stop_following(&mut self) {
+        if let Some((audio, midi)) = self.following.take().and_then(|l| l.clock_was) {
+            (self.clock.follow_audio, self.clock.follow_midi) = (audio, midi);
+        }
+    }
+
     /// Once per rendered frame: a follower loads the leader's latest project, follows its beat and movies and
     /// returns the leader's show time; a leader with followers publishes. Returns the time to render at.
     pub fn follow_frame(&mut self, now: f64) -> f64 {
@@ -457,7 +517,11 @@ impl crate::app::State {
         }
         if let Some(link) = self.following.as_mut() {
             let Some(show) = link.show_time() else { return now };
+            if let Some(on) = link.blackout_change() {
+                self.comp.blackout_on = on;
+            }
             if let Some((bpm, beats)) = link.beats(show) {
+                link.clock_was.get_or_insert((self.clock.follow_audio, self.clock.follow_midi));
                 self.clock.follow_audio = false;
                 self.clock.follow_midi = false;
                 self.clock.bpm = bpm;

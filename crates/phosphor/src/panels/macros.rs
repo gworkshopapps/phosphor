@@ -8,6 +8,9 @@ use super::*;
 
 const HELP: &str = "Named dials saved with this, each moving any settings you link to it: Alt-drag a slider onto a dial (or a dial onto a slider), or pick them in the dial's menu. Map a knob to a dial and it plays them all.";
 
+/// Temp-data key: dial N of an owner was removed (the app takes it off, with what moved it).
+pub(crate) const DIAL_GONE: &str = "phosphor_dial_gone";
+
 /// The Dials section for `owner` (a layer, group or clip id, or `MASTER_ID`).
 pub(crate) fn dials_section(ui: &mut egui::Ui, owner: u64, dials: &mut Vec<MacroDial>) {
     let title = if dials.is_empty() { format!("{} Dials", icon::FADERS_HORIZONTAL) } else { format!("{} Dials · {}", icon::FADERS_HORIZONTAL, dials.len()) };
@@ -22,7 +25,7 @@ pub(crate) fn dials_section(ui: &mut egui::Ui, owner: u64, dials: &mut Vec<Macro
             });
         }
         if let Some(i) = remove {
-            dials.remove(i);
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(DIAL_GONE), (owner, i)));
         }
         if dials.len() < MAX_DIALS && crate::ui::small_command(ui, label(icon::PLUS, "Dial")).on_hover_text(format!("Add a dial (up to {MAX_DIALS})")).clicked() {
             dials.push(MacroDial::numbered(dials.len() + 1));

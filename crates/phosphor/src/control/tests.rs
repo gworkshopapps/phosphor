@@ -342,7 +342,7 @@ fn faders_take_over_softly() {
     let source = ControlSource::Osc { address: "/fader1".into() };
     comp.control_maps.push(phosphor_engine::ControlMap::new(source.clone(), ControlTarget::MasterFade));
     let send = |hub: &mut ControlHub, comp: &mut Composition, v: f32| {
-        hub.fresh.insert(source.clone(), v);
+        hub.keep_fresh(source.clone(), v, false);
         hub.apply(comp, 0.0);
     };
     send(&mut hub, &mut comp, 0.9);
@@ -1507,4 +1507,80 @@ fn bundles_nested_too_deep_are_refused() {
     assert!(deep.len() < 65_507, "fits one packet");
     assert!(std::thread::spawn(move || decode_osc(&deep).is_none()).join().unwrap());
     assert!(decode_osc(b"#bundle\0").is_none() && decode_osc(b"").is_none(), "cut short: no packet, no panic");
+}
+
+/// Every control in the list, and the plain buttons and sliders, answer at the address their menu shows.
+#[test]
+fn the_address_in_the_menu_reaches_the_control() {
+    let mut comp = Composition::starter();
+    let id = comp.layers[0].id;
+    let all = all_targets(&comp);
+    for t in [ControlTarget::StopLayer(id), ControlTarget::StopLayer(phosphor_engine::MASTER_ID)] {
+        assert!(all.iter().any(|(x, _)| *x == t), "{t:?} can be picked and has a name");
+    }
+    let mut hub = ControlHub::new();
+    for t in [ControlTarget::StopLayer(id), ControlTarget::Button { key: 0xabc, name: "x".into() }, ControlTarget::Slider { key: 0xdef, name: "y".into() }] {
+        hub.keep_fresh(ControlSource::Osc { address: default_osc_address(&t) }, 1.0, false);
+        hub.apply(&mut comp, 0.0);
+        assert_eq!(std::mem::take(&mut hub.triggers).len(), 1, "{t:?}");
+    }
+}
+
+/// A tap that comes and goes within one frame is a press; three clicks of an endless knob are three.
+#[test]
+fn quick_taps_and_clicks_all_count() {
+    let mut hub = ControlHub::new();
+    let mut comp = Composition::starter();
+    let (pad, knob) = (ControlSource::MidiNote { channel: 0, note: 40 }, ControlSource::MidiCc { channel: 0, cc: 9 });
+    comp.control_maps = vec![ControlMap::new(pad.clone(), ControlTarget::App(phosphor_engine::AppControl::Blackout)), ControlMap { fx: vec![phosphor_engine::ValueFx::Endless(0.1)], ..ControlMap::new(knob.clone(), ControlTarget::MasterFade) }];
+    comp.master_fade = 0.2;
+    for (source, value) in [(&pad, 1.0), (&knob, 1.0 / 127.0), (&pad, 0.0), (&knob, 1.0 / 127.0), (&knob, 1.0 / 127.0)] {
+        hub.inject(&mut comp, Incoming { source: source.clone(), value });
+    }
+    hub.apply(&mut comp, 0.0);
+    assert!(comp.blackout_on, "the press counted");
+    assert!((comp.master_fade - 0.5).abs() < 1e-4, "{}", comp.master_fade);
+    hub.apply(&mut comp, 0.1);
+    assert!((comp.master_fade - 0.5).abs() < 1e-4, "once");
+}
+
+#[test]
+fn a_pad_turns_a_mask_over() {
+    let mut comp = Composition::starter();
+    comp.ensure_outputs();
+    comp.outputs[0].mapping.masks.push(phosphor_engine::mapping::Mask { id: 77, enabled: false, ..Default::default() });
+    let pad = ControlSource::MidiNote { channel: 0, note: 41 };
+    comp.control_maps = vec![ControlMap::new(pad.clone(), ControlTarget::MaskEnabled(77))];
+    let mut hub = ControlHub::new();
+    for v in [1.0, 0.0] {
+        hub.inject(&mut comp, Incoming { source: pad.clone(), value: v });
+        hub.apply(&mut comp, 0.0);
+    }
+    assert!(comp.mask_mut(77).unwrap().enabled, "on after the pad is let go");
+}
+
+/// What goes back to a motor fader is where it would have to stand, limits and curve included.
+#[test]
+fn feedback_undoes_limits_and_curves() {
+    let mut comp = Composition::starter();
+    let cc = ControlSource::MidiCc { channel: 0, cc: 1 };
+    let mut map = ControlMap::new(cc, ControlTarget::MasterFade);
+    comp.control_prefs.set_limit(&ControlTarget::MasterFade, false, Some(0.5));
+    assert_eq!(shown_on_controller(&comp, &map, 0.5), Some(1.0));
+    map.fx = vec![phosphor_engine::ValueFx::Curve(2.0)];
+    let set = comp.control_prefs.within_limits(&map.target, map.range.apply(map.shape(0.6)));
+    assert!((shown_on_controller(&comp, &map, set).unwrap() - 0.6).abs() < 1e-4);
+    map.fx = vec![phosphor_engine::ValueFx::Formula("1 - $VAL".into())];
+    assert_eq!(shown_on_controller(&comp, &map, 0.5), None);
+}
+
+#[test]
+fn a_colors_brightness_is_a_control() {
+    let mut comp = Composition::starter();
+    let id = comp.surface.add(phosphor_engine::WidgetKind::Color);
+    comp.surface.widget_mut(id).unwrap().bindings = vec![phosphor_engine::Binding::new(ControlTarget::MasterFade)];
+    let t = ControlTarget::SurfaceZ(id);
+    set_target(&mut comp, &t, 0.0, &mut Vec::new());
+    assert_eq!((get_target(&comp, &t), comp.master_fade), (Some(0.0), 0.0), "black: red's target is at 0");
+    assert!(all_targets(&comp).iter().any(|(x, _)| *x == t));
 }

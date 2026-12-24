@@ -44,7 +44,7 @@ pub(crate) fn audio(ui: &mut egui::Ui, st: &mut State) {
         if crate::ui::command(ui, icon::ARROWS_CLOCKWISE).on_hover_text("Rescan audio devices").clicked() {
             audio.refresh_devices();
         }
-        let mut on = audio.is_open();
+        let mut on = audio.is_open_or_clips();
         if toggle(ui, &mut on, label(icon::MICROPHONE, "Listen")).clicked() {
             if on {
                 if let Err(e) = audio.open(audio.current().map(str::to_string).as_deref()) {

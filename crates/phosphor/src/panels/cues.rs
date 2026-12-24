@@ -185,13 +185,13 @@ pub(crate) fn cues(ui: &mut egui::Ui, st: &mut State) {
                         fire = Some(i);
                     }
                     crate::ui::text_field(ui, &mut cue.name, "", Some(140.0));
-                    guarded!(ui, cue.fade, egui::DragValue::new(&mut cue.fade).range(0.0..=60.0).speed(0.05).prefix("fade ").suffix(" s"));
+                    guarded!(ui, cue.fade, egui::DragValue::new(&mut cue.fade).range(0.0..=phosphor_engine::MAX_FADE).speed(0.05).prefix("fade ").suffix(" s"));
                     let mut follows = cue.follow > 0.0;
                     if toggle(ui, &mut follows, "then next").on_hover_text("Go to the next cue by itself after this many seconds").changed() {
                         cue.follow = if follows { 5.0 } else { 0.0 };
                     }
                     if follows {
-                        guarded!(ui, cue.follow, egui::DragValue::new(&mut cue.follow).range(0.1..=3600.0).speed(0.1).prefix("after ").suffix(" s"));
+                        guarded!(ui, cue.follow, egui::DragValue::new(&mut cue.follow).range(0.1..=phosphor_engine::MAX_FOLLOW).speed(0.1).prefix("after ").suffix(" s"));
                         toggle(ui, &mut cue.loop_back, label(icon::ARROW_COUNTER_CLOCKWISE, "Loop"))
                             .on_hover_text("Instead of the next cue, go back to the first cue of this group (of the list if it has no group): the group plays round and round until you GO elsewhere");
                     }
@@ -234,9 +234,11 @@ pub(crate) fn cues(ui: &mut egui::Ui, st: &mut State) {
                         for (id, name) in &layer_now {
                             let mut on = cue.layers.iter().any(|c| c.id == *id);
                             if toggle(ui, &mut on, name).on_hover_text("On: the cue sets this layer (as it is now, when you switch it on)").changed() {
+                                cue.left_out.retain(|l| l != id);
                                 if on {
                                     add_layer = Some((i, *id));
                                 } else {
+                                    cue.left_out.push(*id);
                                     cue.layers.retain(|c| c.id != *id);
                                 }
                             }

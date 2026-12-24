@@ -11,6 +11,17 @@ use crate::net::PeerKind;
 pub const QR_LAYER: &str = "Scan to play";
 /// Name of the text layer that shows who's playing.
 pub const NOW_PLAYING_LAYER: &str = "Now playing";
+const NAMES_BEGIN: &str = "Now playing: ";
+
+/// The layer Phosphor made for the players' names, if it's there. Never another one that happens to have that name.
+/// (Saves from before it was remembered: the text layer of that name that holds the names.)
+fn names_layer(comp: &mut phosphor_engine::Composition) -> Option<usize> {
+    let words = |l: &phosphor_engine::LayerState| matches!(&l.source, phosphor_engine::SourceSpec::Text(t) if t.text.starts_with(NAMES_BEGIN));
+    if comp.play.names_layer == 0 {
+        comp.play.names_layer = comp.layers.iter().find(|l| l.name == NOW_PLAYING_LAYER && words(l)).map_or(0, |l| l.id);
+    }
+    comp.layers.iter().position(|l| l.id == comp.play.names_layer && words(l))
+}
 
 #[derive(Default)]
 pub struct Jam {
@@ -19,7 +30,7 @@ pub struct Jam {
     /// Identities that already had a turn this round (cleared when everyone waiting has played).
     served: Vec<String>,
     /// When each identity first showed up: the line is in arrival order even across reconnects.
-    seen: std::collections::HashMap<String, f64>,
+    seen: std::collections::HashMap<String, (f64, f64)>,
     /// When each identity's last turn ended (they sit out `AudiencePlay::rest_secs` from then).
     rested: std::collections::HashMap<String, f64>,
 }
@@ -61,6 +72,23 @@ impl Pad {
 #[cfg(test)]
 mod pad_tests {
     use super::*;
+
+    /// A layer of the user's that is called "Now playing" isn't Phosphor's to change or take away.
+    #[test]
+    fn only_its_own_names_layer() {
+        let mut comp = phosphor_engine::Composition::default();
+        comp.add_layer().name = NOW_PLAYING_LAYER.into();
+        let text = |t: &str| phosphor_engine::SourceSpec::Text(phosphor_engine::TextStyle { text: t.into(), ..crate::text::default_style() });
+        comp.layers[0].source = text("Now playing at the bar");
+        assert_eq!(names_layer(&mut comp), None);
+        // One from a save before it was remembered.
+        let l = comp.add_layer();
+        (l.name, l.source) = (NOW_PLAYING_LAYER.into(), text("Now playing: Ada"));
+        assert_eq!(names_layer(&mut comp), Some(1));
+        assert_eq!(comp.play.names_layer, comp.layers[1].id);
+        comp.layers[1].name = "Names".into();
+        assert_eq!(names_layer(&mut comp), Some(1), "renamed, still the one");
+    }
 
     /// A held button changes once however often the phone repeats it; the arrows make a direction; a button that
     /// falls silent (the turn ended, the phone dropped off) is let go by itself, a repeated one isn't.
@@ -126,12 +154,11 @@ impl State {
             if out.iter().any(|g| g.who == who) {
                 continue;
             }
-            self.jam.seen.entry(who.clone()).or_insert(now);
+            self.jam.seen.entry(who.clone()).or_insert((now, now)).1 = now;
             out.push(Guest { who, seat: p.id });
         }
         // Forget people who've been gone a while (a token that comes back later starts at the end).
-        let present: Vec<String> = out.iter().map(|g| g.who.clone()).collect();
-        self.jam.seen.retain(|k, t| present.contains(k) || now - *t < 600.0);
+        self.jam.seen.retain(|_, (_, last)| now - *last < 600.0);
         let seen = &self.jam.seen;
         out.sort_by(|a, b| seen.get(&a.who).partial_cmp(&seen.get(&b.who)).unwrap_or(std::cmp::Ordering::Equal));
         out
@@ -240,32 +267,35 @@ impl State {
         } else {
             Vec::new()
         };
-        let existing = self.comp.layers.iter().position(|l| l.name == NOW_PLAYING_LAYER);
+        let existing = names_layer(&mut self.comp);
         if names.is_empty() {
             if let Some(i) = existing {
                 let id = self.comp.layers[i].id;
                 crate::panels::remove_layer(self, id);
             }
+            self.comp.play.names_layer = 0;
             return;
         }
-        let text = format!("Now playing: {}", names.join("  ·  "));
-        let style = phosphor_engine::TextStyle { text, size: 0.07, outline: 0.08, ..crate::text::default_style() };
+        let text = format!("{NAMES_BEGIN}{}", names.join("  ·  "));
         match existing {
             Some(i) => {
-                if let phosphor_engine::SourceSpec::Text(cur) = &self.comp.layers[i].source
-                    && cur.text == style.text
+                // (Only the words: its look is the user's to change.)
+                if let phosphor_engine::SourceSpec::Text(cur) = &mut self.comp.layers[i].source
+                    && cur.text != text
                 {
-                    return;
+                    cur.text = text;
                 }
-                self.comp.layers[i].source = phosphor_engine::SourceSpec::Text(style);
             }
             None => {
+                let style = phosphor_engine::TextStyle { text, size: 0.07, outline: 0.08, ..crate::text::default_style() };
                 let layer = self.comp.add_layer();
+                let id = layer.id;
                 layer.name = NOW_PLAYING_LAYER.into();
                 layer.blend = phosphor_engine::BlendMode::Normal;
                 layer.source = phosphor_engine::SourceSpec::Text(style);
                 // Along the bottom edge, out of the way of the picture.
                 layer.transform.y = -0.42;
+                self.comp.play.names_layer = id;
             }
         }
     }
@@ -371,7 +401,7 @@ impl State {
             "set" => {
                 let Some(t) = cmd.get("target").and_then(|t| serde_json::from_value::<ControlTarget>(t.clone()).ok()) else { return false };
                 let widget = match t {
-                    ControlTarget::Surface(id) | ControlTarget::SurfaceY(id) | ControlTarget::SurfaceBar { widget: id, .. } => id,
+                    ControlTarget::Surface(id) | ControlTarget::SurfaceY(id) | ControlTarget::SurfaceZ(id) | ControlTarget::SurfaceBar { widget: id, .. } => id,
                     _ => return false,
                 };
                 self.comp.surface.widgets.iter().any(|w| w.id == widget && w.guests && page.is_none_or(|pg| w.page == pg))
@@ -435,10 +465,25 @@ impl State {
     /// Redraws the code layer after a style or title change (no-op when it isn't shown).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn refresh_play_qr(&mut self, now: f64) {
-        if self.comp.layers.iter().any(|l| l.name == QR_LAYER) {
-            self.toggle_play_qr(now);
-            self.toggle_play_qr(now);
+        let Some(id) = self.comp.layers.iter().find(|l| l.name == QR_LAYER).map(|l| l.id) else { return };
+        // The same layer with the new picture: where it was put, its size and its place in the stack stay.
+        if let Some(source) = self.play_qr_picture() {
+            self.launch_source(id, source, Vec::new(), QR_LAYER.into(), now);
         }
+    }
+
+    /// The code's picture for the title and style set now, written to a file of its own (so a new one is loaded).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn play_qr_picture(&mut self) -> Option<phosphor_engine::SourceSpec> {
+        let url = self.net.play_url();
+        let dir = crate::show::storage_dir()?;
+        let png = qr_card(&url, &self.comp.play.title, self.comp.play.qr_style, self.comp.play.qr_caption)?;
+        let path = dir.join(format!("scan-to-play-{:x}.png", phosphor_engine::stable_hash(&[&png])));
+        if std::fs::write(&path, png).is_err() {
+            self.notice = Some(crate::ui::notice::failure("Couldn't write the QR picture"));
+            return None;
+        }
+        Some(phosphor_engine::SourceSpec::Image { name: QR_LAYER.into(), path: Some(path.to_string_lossy().to_string()) })
     }
 
     /// Puts the play page's QR code on the output as a picture layer (or takes it off again).
@@ -449,21 +494,13 @@ impl State {
             crate::panels::remove_layer(self, id);
             return;
         }
-        let url = self.net.play_url();
-        let Some(dir) = crate::show::storage_dir() else { return };
-        let path = dir.join(format!("scan-to-play-{:?}{}.png", self.comp.play.qr_style, if self.comp.play.qr_caption { "" } else { "-plain" }).to_lowercase());
-        let Some(png) = qr_card(&url, &self.comp.play.title, self.comp.play.qr_style, self.comp.play.qr_caption) else { return };
-        if std::fs::write(&path, png).is_err() {
-            self.notice = Some(crate::ui::notice::failure("Couldn't write the QR picture"));
-            return;
-        }
+        let Some(spec) = self.play_qr_picture() else { return };
         let layer = self.comp.add_layer();
         layer.name = QR_LAYER.into();
         // Normal: on Add a QR code over a bright picture lost its contrast and phones couldn't read it.
         layer.blend = phosphor_engine::BlendMode::Normal;
         layer.fit = phosphor_engine::FitMode::Fit;
         let id = layer.id;
-        let spec = phosphor_engine::SourceSpec::Image { name: QR_LAYER.into(), path: Some(path.to_string_lossy().to_string()) };
         self.launch_source(id, spec, Vec::new(), QR_LAYER.into(), now);
         self.selected = Some(id);
     }

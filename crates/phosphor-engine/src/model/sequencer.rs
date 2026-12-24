@@ -70,6 +70,12 @@ impl StepTrack {
         (last.is_some_and(|l| self.lit(l)), self.lit(now))
     }
 
+    /// Every step off (a color track: black).
+    pub fn clear(&mut self) {
+        self.steps.iter_mut().for_each(|s| *s = 0.0);
+        self.colours.iter_mut().for_each(|c| *c = [0.0; 3]);
+    }
+
     pub fn is_colour(&self) -> bool {
         !self.colours.is_empty()
     }

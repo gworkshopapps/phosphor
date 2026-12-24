@@ -32,6 +32,9 @@ impl ControlSurface {
                 WidgetKind::XyPad | WidgetKind::Color => {
                     out.push((ControlTarget::Surface(w.id), w.value));
                     out.push((ControlTarget::SurfaceY(w.id), w.value_y));
+                    if w.kind == WidgetKind::Color {
+                        out.push((ControlTarget::SurfaceZ(w.id), w.value_z));
+                    }
                 }
                 WidgetKind::Multi => out.extend(w.bars.iter().enumerate().map(|(i, b)| (ControlTarget::SurfaceBar { widget: w.id, bar: i as u8 }, b.value))),
                 WidgetKind::Button | WidgetKind::Label | WidgetKind::Text | WidgetKind::Computed | WidgetKind::Meter => {}
@@ -74,7 +77,7 @@ impl ControlSurface {
             .iter()
             .filter_map(|(target, value)| {
                 let id = match target {
-                    ControlTarget::Surface(id) | ControlTarget::SurfaceY(id) => *id,
+                    ControlTarget::Surface(id) | ControlTarget::SurfaceY(id) | ControlTarget::SurfaceZ(id) => *id,
                     ControlTarget::SurfaceBar { widget, .. } => *widget,
                     _ => return None,
                 };

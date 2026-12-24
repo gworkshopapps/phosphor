@@ -334,6 +334,9 @@ impl State {
                 self.go_cue(i, now);
             }
             self.cue_run.sched_prev = Some(secs);
+        } else {
+            // (A schedule switched on later looks from then on, not back over the time there was none.)
+            self.cue_run.sched_prev = None;
         }
         match self.timecode(now).map(|t| t as f32) {
             Some(tc) => {
@@ -343,7 +346,8 @@ impl State {
                 }
                 self.cue_run.tc_prev = Some(tc);
             }
-            None => self.cue_run.tc_prev = None,
+            // (Kept: a timecode that starts again somewhere else catches up with the cue that should be on there.)
+            None => {}
         }
     }
 }

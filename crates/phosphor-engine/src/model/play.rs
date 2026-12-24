@@ -26,6 +26,8 @@ pub struct AudiencePlay {
     pub title: String,
     /// Keep a "Now playing: …" text layer on the output with the players' names.
     pub show_names: bool,
+    /// The text layer Phosphor made for those names (0 = none): only that one is changed and taken away again.
+    pub names_layer: u64,
     /// How the code looks on the output layer.
     pub qr_style: QrStyle,
     /// Title and address under the code.
@@ -33,6 +35,20 @@ pub struct AudiencePlay {
     /// A game pad on the play page (up / down / left / right, A, B): each press is a control you can map, and
     /// goes out as OSC to a 3D project (Unreal, Unity) flying a camera.
     pub pad: PadSettings,
+}
+
+impl AudiencePlay {
+    /// Control Surface page `i` was deleted: places keep the page they had (later pages moved up); a place on the
+    /// deleted one goes back to its usual page.
+    pub fn page_removed(&mut self, i: usize) {
+        for p in self.place_pages.iter_mut().chain(std::iter::once(&mut self.surface_page)) {
+            *p = match *p {
+                Some(n) if n == i => None,
+                Some(n) if n > i => Some(n - 1),
+                other => other,
+            };
+        }
+    }
 }
 
 /// The audience game pad: on or off, and where its presses go as OSC (`/pad/<player>/<button> 1|0`,
@@ -92,6 +108,6 @@ impl QrStyle {
 
 impl Default for AudiencePlay {
     fn default() -> Self {
-        Self { enabled: false, turn_secs: 60, rest_secs: 0, players: 1, surface_page: None, place_pages: Vec::new(), columns: true, surprise: true, title: "Take the controls".into(), show_names: false, qr_style: QrStyle::default(), qr_caption: true, pad: PadSettings::default() }
+        Self { enabled: false, turn_secs: 60, rest_secs: 0, players: 1, names_layer: 0, surface_page: None, place_pages: Vec::new(), columns: true, surprise: true, title: "Take the controls".into(), show_names: false, qr_style: QrStyle::default(), qr_caption: true, pad: PadSettings::default() }
     }
 }

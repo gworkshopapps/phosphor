@@ -148,7 +148,7 @@ fn tools() -> Value {
         },
         {
             "name": "trigger",
-            "description": "Presses a button control (a clip, a column, a cue, Surprise, Blackout…): any listed address without a value.",
+            "description": "Presses a button control (a clip, a column, a cue, Surprise, Blackout…): any listed address without a value. An on / off control is turned over.",
             "inputSchema": { "type": "object", "required": ["address"], "properties": { "address": { "type": "string" } } }
         },
         {
@@ -197,10 +197,14 @@ pub(crate) fn call(name: &str, args: &Value, link: &impl Fn() -> Option<Link>) -
         }
         "trigger" => {
             let address = args.get("address").and_then(Value::as_str).ok_or("address: the button's OSC address")?;
-            // Pressed, then let go (clips that play while held stop on the release).
-            send(&link, address, 1.0)?;
-            std::thread::sleep(Duration::from_millis(60));
-            send(&link, address, 0.0)?;
+            let all = controls(&link).unwrap_or_default();
+            let presses = presses(all.iter().find(|c| c.address == address));
+            for (i, v) in presses.iter().enumerate() {
+                if i > 0 {
+                    std::thread::sleep(Duration::from_millis(60));
+                }
+                send(&link, address, *v)?;
+            }
             Ok(json!([{ "type": "text", "text": format!("Pressed {address}.") }]))
         }
         "look" => {
@@ -214,10 +218,22 @@ pub(crate) fn call(name: &str, args: &Value, link: &impl Fn() -> Option<Link>) -
     }
 }
 
+#[derive(Default)]
 struct Control {
     address: String,
     name: String,
     value: Option<f64>,
+    /// On / off: a press turns it over.
+    switch: bool,
+}
+
+/// What pressing a control sends, in order. An on / off control is turned over and stays; anything else is pressed,
+/// then let go (clips that play while held stop on the release).
+fn presses(c: Option<&Control>) -> Vec<f32> {
+    match c {
+        Some(Control { switch: true, value: Some(v), .. }) => vec![if *v > 0.5 { 0.0 } else { 1.0 }],
+        _ => vec![1.0, 0.0],
+    }
 }
 
 impl Control {
@@ -246,6 +262,7 @@ fn flatten(node: &Value, out: &mut Vec<Control>) {
             address: address.to_string(),
             name: node.get("DESCRIPTION").and_then(Value::as_str).unwrap_or("").to_string(),
             value: node.get("VALUE").and_then(|v| v.get(0)).and_then(Value::as_f64),
+            switch: node.get("TAGS").and_then(Value::as_array).is_some_and(|t| t.iter().any(|t| t == "switch")),
         });
     }
     if let Some(children) = node.get("CONTENTS").and_then(Value::as_object) {
@@ -277,14 +294,30 @@ fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
 
+    /// `Phosphor ctl blackout`: on stays on, and pressed again it's off (not on and straight off again).
+    #[test]
+    fn pressing_an_on_off_control_turns_it_over() {
+        let mut tree = Vec::new();
+        let mut comp = phosphor_engine::Composition::starter();
+        for lit in [true, false] {
+            tree.clear();
+            flatten(&crate::control::oscquery::namespace(&crate::control::oscquery::entries(&comp)), &mut tree);
+            for v in presses(tree.iter().find(|c| c.address == "/phosphor/blackout")) {
+                crate::control::set_target(&mut comp, &phosphor_engine::ControlTarget::App(phosphor_engine::AppControl::Blackout), v, &mut Vec::new());
+            }
+            assert_eq!(comp.blackout_on, lit);
+        }
+        assert_eq!(presses(tree.iter().find(|c| c.address == "/phosphor/column/1")), [1.0, 0.0], "a button is pressed and let go");
+    }
+
     /// The assistant's whole round: start, list tools, find a control, set it (arrives as OSC), a bad address.
     #[test]
     fn lists_and_sets_controls_over_osc() {
         let query = crate::control::oscquery::Server::start(0, None).unwrap();
         query.publish(&[
-            ("/phosphor/master".into(), "Master fade".into(), Some(0.5)),
-            ("/phosphor/layer/3/opacity".into(), "Layer 3 · Opacity".into(), Some(0.25)),
-            ("/phosphor/column/1".into(), "Column 1".into(), None),
+            ("/phosphor/master".into(), "Master fade".into(), Some(0.5), false),
+            ("/phosphor/layer/3/opacity".into(), "Layer 3 · Opacity".into(), Some(0.25), false),
+            ("/phosphor/column/1".into(), "Column 1".into(), None, false),
         ]);
         let osc = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         osc.set_read_timeout(Some(Duration::from_secs(2))).unwrap();

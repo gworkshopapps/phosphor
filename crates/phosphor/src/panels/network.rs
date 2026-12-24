@@ -296,9 +296,7 @@ fn audience_play(ui: &mut egui::Ui, st: &mut State) {
 /// Where another Phosphor's Session hands out its output picture (`http://host:port/stream.mjpeg`), from what was typed.
 #[cfg(not(target_arch = "wasm32"))]
 fn leader_picture(typed: &str) -> String {
-    let host = typed.trim().trim_start_matches("http://").trim_start_matches("https://").split('/').next().unwrap_or_default().to_string();
-    let host = if host.contains(':') { host } else { format!("{host}:{}", crate::net::DEFAULT_PORT) };
-    format!("http://{host}/stream.mjpeg")
+    format!("http://{}/stream.mjpeg", crate::follow::leader_host(typed))
 }
 
 /// Follow another Phosphor: play its show (project, beat, clips) on this machine's own outputs (`crate::follow`).
@@ -316,7 +314,7 @@ fn follow_section(ui: &mut egui::Ui, st: &mut State) {
                 stop = crate::ui::command(ui, label(icon::STOP, "Stop following")).clicked();
             });
             if stop {
-                st.following = None;
+                st.stop_following();
                 st.follow_at_launch.clear();
                 return;
             }

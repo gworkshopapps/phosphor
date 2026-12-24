@@ -313,7 +313,7 @@ fn surface_page(ui: &mut egui::Ui, st: &mut State, only: Option<usize>) {
                         });
                         corner.on_hover_text(format!("Locked in place: click the padlock to unlock (or {})", crate::menu::with_command("L")));
                     }
-                    let wired = !w.bindings.is_empty() || !w.bindings_y.is_empty() || w.bars.iter().any(|b| !b.bindings.is_empty()) || (w.kind == WidgetKind::Meter && !w.inputs.is_empty());
+                    let wired = !phosphor_engine::ControlSurface::wires(w).is_empty() || (w.kind == WidgetKind::Meter && !w.inputs.is_empty());
                     if !wired && w.kind != WidgetKind::Label {
                         painter.text(rect.left_bottom() + egui::vec2(4.0, -3.0), egui::Align2::LEFT_BOTTOM, "not wired", egui::FontId::proportional(10.0), WARN);
                     }
@@ -325,8 +325,18 @@ fn surface_page(ui: &mut egui::Ui, st: &mut State, only: Option<usize>) {
                 match w.kind {
                     WidgetKind::Button => {
                         let down = resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
-                        if down != (w.value > 0.5) {
+                        // (Only this mouse's own press is let go here: one held from MIDI, OSC or a phone stays held.)
+                        let held = id.with("held");
+                        let was = ui.data(|d| d.get_temp::<bool>(held)).unwrap_or(false);
+                        if down != was {
                             sets.push((target.clone(), down as u8 as f32));
+                            ui.data_mut(|d| {
+                                if down {
+                                    d.insert_temp(held, true);
+                                } else {
+                                    d.remove::<bool>(held);
+                                }
+                            });
                         }
                     }
                     WidgetKind::Toggle => {
@@ -402,16 +412,29 @@ fn surface_page(ui: &mut egui::Ui, st: &mut State, only: Option<usize>) {
                     // Typed words go on the text layer when Enter is pressed (or the field is left).
                     WidgetKind::Text => {
                         let key = id.with("draft");
-                        let mut draft: String = ui.data_mut(|d| d.get_temp(key)).unwrap_or_else(|| w.text.clone());
+                        // What's being typed, and the words it began from; the field shows the widget's own words again as
+                        // soon as it's left.
+                        let (began, mut draft): (String, String) = ui.data_mut(|d| d.get_temp(key)).unwrap_or_else(|| (w.text.clone(), w.text.clone()));
                         let field = ui.put(rect.shrink(4.0), egui::TextEdit::singleline(&mut draft).hint_text(if w.label.is_empty() { "type, then Enter" } else { &w.label }));
-                        if field.lost_focus() && draft != w.text {
+                        if field.lost_focus() && draft != began {
                             text_sets.push((w.id, draft.clone()));
                         }
-                        ui.data_mut(|d| d.insert_temp(key, draft));
+                        let typing = field.has_focus();
+                        ui.data_mut(|d| {
+                            if typing {
+                                d.insert_temp(key, (began, draft));
+                            } else {
+                                d.remove::<(String, String)>(key);
+                            }
+                        });
                         continue;
                     }
                 }
-                draw_widget(&painter, w, rect, false);
+                if shows_its_look(&st.comp, w) && w.value <= 0.5 {
+                    draw_widget(&painter, &SurfaceWidget { value: 1.0, ..w.clone() }, rect, false);
+                } else {
+                    draw_widget(&painter, w, rect, false);
+                }
                 if w.kind == WidgetKind::Label {
                     continue;
                 }
@@ -690,12 +713,21 @@ fn designer_keys(ui: &egui::Ui, picked: &[u64], all_locked: bool, copied: bool, 
     })
 }
 
+/// A button that picks a laser look, while that look shows ("lit while it shows").
+pub(crate) fn shows_its_look(comp: &phosphor_engine::Composition, w: &SurfaceWidget) -> bool {
+    w.kind == WidgetKind::Button && w.bindings.iter().any(|b| matches!(b.target, ControlTarget::LaserLook { .. }) && crate::control::get_target(comp, &b.target).is_some_and(|v| v > 0.5))
+}
+
 fn binding_summary(w: &SurfaceWidget, targets: &[(ControlTarget, String)]) -> String {
     let names = |b: &[phosphor_engine::Binding]| b.iter().map(|b| targets.iter().find(|(t, _)| *t == b.target).map_or("(removed)".to_string(), |(_, n)| n.clone())).collect::<Vec<_>>().join(", ");
-    let mut s = if w.bindings.is_empty() { format!("Not wired to anything yet (Edit {} select it)", icon::ARROW_RIGHT) } else { format!("Drives: {}", names(&w.bindings)) };
-    if !w.bindings_y.is_empty() {
-        s += &format!("\nY drives: {}", names(&w.bindings_y));
-    }
+    let wires: Vec<String> = phosphor_engine::ControlSurface::wires(w)
+        .into_iter()
+        .map(|(part, b)| match part {
+            None => format!("Drives: {}", names(b)),
+            Some(part) => format!("{part} drives: {}", names(b)),
+        })
+        .collect();
+    let s = if wires.is_empty() { format!("Not wired to anything yet (Edit {} select it)", icon::ARROW_RIGHT) } else { wires.join("\n") };
     s + "\nRight-click to map it to MIDI / OSC / a key"
 }
 

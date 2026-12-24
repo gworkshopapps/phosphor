@@ -12,12 +12,12 @@ use phosphor_engine::Composition;
 use serde_json::{Map, Value, json};
 
 /// One address for the namespace: (OSC address, description, current value 0..1 or None for triggers).
-pub type Entry = (String, String, Option<f32>);
+pub type Entry = (String, String, Option<f32>, bool);
 
 /// The namespace tree (OSC Query JSON) for a list of addresses.
 pub fn namespace(entries: &[Entry]) -> Value {
     let mut root = Map::new();
-    for (addr, desc, value) in entries {
+    for (addr, desc, value, switch) in entries {
         let parts: Vec<&str> = addr.trim_start_matches('/').split('/').filter(|p| !p.is_empty()).collect();
         let mut node = &mut root;
         let mut path = String::new();
@@ -30,6 +30,10 @@ pub fn namespace(entries: &[Entry]) -> Value {
                 obj.insert("TYPE".into(), "f".into());
                 obj.insert("DESCRIPTION".into(), desc.clone().into());
                 obj.insert("RANGE".into(), json!([{ "MIN": 0.0, "MAX": 1.0 }]));
+                // An on / off control: one press turns it over (`Phosphor ctl trigger`).
+                if *switch {
+                    obj.insert("TAGS".into(), json!(["switch"]));
+                }
                 match value {
                     // Readable and writable, with its value.
                     Some(v) => {
@@ -64,7 +68,7 @@ fn subtree<'a>(tree: &'a Value, path: &str) -> Option<&'a Value> {
 pub fn entries(comp: &Composition) -> Vec<Entry> {
     super::all_targets(comp)
         .into_iter()
-        .map(|(t, name)| (super::default_osc_address(&t), name, super::get_target(comp, &t)))
+        .map(|(t, name)| (super::default_osc_address(&t), name, super::get_target(comp, &t), super::is_toggle(comp, &t)))
         .collect()
 }
 
@@ -180,7 +184,7 @@ mod tests {
     #[test]
     fn serves_the_namespace_over_http() {
         let server = Server::start(9000, None).unwrap();
-        server.publish(&[("/phosphor/master".into(), "Master fade".into(), Some(0.5)), ("/phosphor/column/1".into(), "Column 1".into(), None)]);
+        server.publish(&[("/phosphor/master".into(), "Master fade".into(), Some(0.5), false), ("/phosphor/column/1".into(), "Column 1".into(), None, false)]);
         let get = |path: &str| {
             let mut s = std::net::TcpStream::connect(("127.0.0.1", server.port)).unwrap();
             write!(s, "GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
@@ -201,7 +205,7 @@ mod tests {
     #[test]
     fn a_silent_client_does_not_hold_up_others() {
         let server = Server::start(9000, None).unwrap();
-        server.publish(&[("/phosphor/master".into(), "Master fade".into(), Some(0.5))]);
+        server.publish(&[("/phosphor/master".into(), "Master fade".into(), Some(0.5), false)]);
         let _silent = std::net::TcpStream::connect(("127.0.0.1", server.port)).unwrap();
         let mut endless = std::net::TcpStream::connect(("127.0.0.1", server.port)).unwrap();
         let _ = endless.write_all(&[b'x'; 64 * 1024]);

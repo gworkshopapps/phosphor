@@ -44,16 +44,56 @@ fn momentary(source: &ControlSource) -> bool {
 
 fn is_toggle(comp: &Composition, target: &ControlTarget) -> bool {
     match target {
-        ControlTarget::LayerEnabled(_) | ControlTarget::EffectEnabled(_) | ControlTarget::LayerFxBypass(_) | ControlTarget::SliceEnabled(_) => true,
+        ControlTarget::LayerEnabled(_) | ControlTarget::EffectEnabled(_) | ControlTarget::LayerFxBypass(_) | ControlTarget::SliceEnabled(_) | ControlTarget::MaskEnabled(_) | ControlTarget::MaskInvert(_) => true,
         ControlTarget::App(a) => a.is_toggle(),
         ControlTarget::Surface(id) => comp.surface.widget(*id).is_some_and(|w| w.kind == phosphor_engine::WidgetKind::Toggle),
         _ => false,
     }
 }
 
+/// The app-wide controls whose values the app keeps outside the project, filled once a frame (`State::share_app_values`)
+/// so they can be read like any other: keyed on the timeline, followed, sent out, shown on controllers.
+static APP_VALUES: std::sync::Mutex<Vec<(phosphor_engine::AppControl, f32)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn set_app_values(now: Vec<(phosphor_engine::AppControl, f32)>) {
+    if let Ok(mut v) = APP_VALUES.lock() {
+        *v = now;
+    }
+}
+
+pub(crate) fn app_value(a: phosphor_engine::AppControl) -> Option<f32> {
+    APP_VALUES.lock().ok()?.iter().find(|(x, _)| *x == a).map(|(_, v)| *v)
+}
+
+/// What a controller should show for `target` at `v`: the input that would set exactly that (limits, range and value
+/// effects undone). None when an effect can't be undone (a formula, a drawn curve): better silent than wrong.
+pub(crate) fn shown_on_controller(comp: &Composition, map: &ControlMap, v: f32) -> Option<f32> {
+    use phosphor_engine::ValueFx as F;
+    if momentary(&map.source) && is_toggle(comp, &map.target) {
+        return Some(map.range.unapply(v));
+    }
+    let v = match comp.control_prefs.limits_of(&map.target) {
+        Some((lo, hi)) if hi - lo > 1e-6 => ((v - lo) / (hi - lo)).clamp(0.0, 1.0),
+        Some(_) => return None,
+        None => v,
+    };
+    let mut v = map.range.unapply(v);
+    for fx in map.fx.iter().rev() {
+        match fx {
+            F::Curve(p) if *p > 0.0 => v = v.clamp(0.0, 1.0).powf(1.0 / p),
+            F::Formula(_) | F::Lookup(_) | F::Repeat(_) => return None,
+            _ => {}
+        }
+    }
+    Some(v)
+}
+
 fn toggled(current: bool, v: f32) -> bool {
     if v == FLIP { !current } else { v > 0.5 }
 }
+
+/// Messages of one pad or endless knob taken in one frame.
+const MAX_ROUNDS: usize = 64;
 
 pub const DEFAULT_OSC_PORT: u16 = 8000;
 /// Where controllers listen for feedback (TouchOSC's default receive port).
@@ -238,7 +278,9 @@ pub struct ControlHub {
     glides: HashMap<String, Glide>,
     /// Moves waiting for their Delay: (when, target, value, smoothing seconds).
     delayed: Vec<(f32, ControlTarget, f32, f32)>,
-    fresh: HashMap<ControlSource, f32>,
+    /// This frame's messages. The first list has the last value of every input; a pad, key or endless knob heard more
+    /// than once gets each message, in order, in the lists after it (a quick tap is a press and a release).
+    fresh: Vec<HashMap<ControlSource, f32>>,
     /// Last value sent to (or received from) each controller input: only changes go out, nothing echoes back.
     sent: HashMap<ControlSource, f32>,
     feedback_ips: Vec<String>,
@@ -579,7 +621,7 @@ impl ControlHub {
             #[cfg(not(target_arch = "wasm32"))]
             stream_deck: None,
             scripts: true,
-            fresh: HashMap::new(),
+            fresh: Vec::new(),
             sent: HashMap::new(),
             feedback_ips: Vec::new(),
             next_feedback: 0.0,
@@ -827,9 +869,19 @@ impl ControlHub {
                 self.recent.pop_front();
             }
         }
-        self.fresh.insert(msg.source.clone(), msg.value);
+        let each = momentary(&msg.source) || comp.control_maps.iter().any(|m| m.source == msg.source && m.endless().is_some());
+        self.keep_fresh(msg.source.clone(), msg.value, each);
         self.sent.insert(msg.source.clone(), msg.value);
         self.last = Some(msg);
+    }
+
+    /// Notes a message for this frame's `apply`; `each` = every one counts, not only the last.
+    fn keep_fresh(&mut self, source: ControlSource, v: f32, each: bool) {
+        let at = if each { self.fresh.iter().rposition(|f| f.contains_key(&source)).map_or(0, |i| (i + 1).min(MAX_ROUNDS)) } else { 0 };
+        if self.fresh.len() <= at {
+            self.fresh.push(HashMap::new());
+        }
+        self.fresh[at].insert(source, v);
     }
 
     /// One OSC message to `host:port` (the audience game pad's presses to a 3D project); never blocks.
@@ -988,7 +1040,9 @@ impl ControlHub {
                     continue;
                 }
                 if let Some(v) = get_target(comp, &map.target) {
-                    out.push((map.source.clone(), map.range.unapply(v)));
+                    if let Some(v) = shown_on_controller(comp, map, v) {
+                        out.push((map.source.clone(), v));
+                    }
                 }
             }
             if builtin {
@@ -1054,7 +1108,7 @@ impl ControlHub {
             let ControlSource::StreamDeck { key } = map.source else { continue };
             let on = match &map.target {
                 ControlTarget::TriggerClip { layer, slot } => clip_light(comp, *layer, *slot, [0, 1, 127]).is_some_and(|v| v == 127),
-                t => get_target(comp, t).is_some_and(|v| map.range.unapply(v) > 0.5),
+                t => get_target(comp, t).and_then(|v| shown_on_controller(comp, map, v)).is_some_and(|v| v > 0.5),
             };
             deck.show(key, crate::streamdeck::Look { label: crate::control::target_label(comp, &map.target), on });
         }
@@ -1066,10 +1120,14 @@ impl ControlHub {
         self.apply_texts(comp);
         self.glide(comp, now);
         self.land_delayed(comp, now);
-        if self.fresh.is_empty() {
-            self.apply_asks(comp);
-            return;
+        for fresh in std::mem::take(&mut self.fresh) {
+            self.apply_fresh(comp, &fresh, now);
         }
+        // (After the plain values: a whole number on a menu picks that item, not "full".)
+        self.apply_asks(comp);
+    }
+
+    fn apply_fresh(&mut self, comp: &mut Composition, fresh: &HashMap<ControlSource, f32>, now: f32) {
         for map in comp.control_maps.clone() {
             if !map.enabled {
                 continue;
@@ -1080,11 +1138,10 @@ impl ControlHub {
             }
             let v = match &map.source {
                 // An OSC address with wildcards (`/fader/*`, `/btn/[1-4]`, `/{a,b}/x`) takes any matching message.
-                ControlSource::Osc { address } if is_osc_pattern(address) => self
-                    .fresh
+                ControlSource::Osc { address } if is_osc_pattern(address) => fresh
                     .iter()
                     .find_map(|(s, v)| matches!(s, ControlSource::Osc { address: a } if osc_match(address, a)).then_some(*v)),
-                s => self.fresh.get(s).copied(),
+                s => fresh.get(s).copied(),
             };
             let Some(v) = v else { continue };
             // Endless knob: the message is a turn (clicks up / down), added to where the value is now.
@@ -1164,8 +1221,7 @@ impl ControlHub {
             set_target(comp, &map.target, v, &mut self.triggers);
         }
         // Built-in addresses work without any mapping: /phosphor/master, /phosphor/layer/3/opacity…
-        let osc: Vec<(String, f32)> = self
-            .fresh
+        let osc: Vec<(String, f32)> = fresh
             .iter()
             .filter_map(|(s, v)| match s {
                 // (By place first: /phosphor/layers/2/…, /phosphor/selected/layer/… become the address by id.)
@@ -1178,14 +1234,11 @@ impl ControlHub {
             let builtin = ask::Builtin::new(comp);
             for (address, v) in osc {
                 let hits: Vec<ControlTarget> = builtin.hits(&address).into_iter().map(|(t, _)| t.clone()).collect();
-                for t in hits {
+                for t in hits.into_iter().chain(targets::keyed_target(&address)) {
                     set_target(comp, &t, v, &mut self.triggers);
                 }
             }
         }
-        self.fresh.clear();
-        // (After the plain values: a whole number on a menu picks that item, not "full".)
-        self.apply_asks(comp);
     }
 }
 
