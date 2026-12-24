@@ -47,7 +47,13 @@ impl PhosphorApp {
             self.state.isf.poll(engine);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        crate::panels::set_shaders_loading(self.state.isf.scanning() || self.state.ffgl.scanning());
+        {
+            #[cfg(target_os = "macos")]
+            let plugins = self.state.ffgl.scanning();
+            #[cfg(not(target_os = "macos"))]
+            let plugins = false;
+            crate::panels::set_shaders_loading(self.state.isf.scanning() || plugins);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         for (id, old) in self.state.isf.changed_settings() {
             if let Some(d) = phosphor_engine::shaders::effect(&id).or_else(|| phosphor_engine::shaders::generator(&id)) {
