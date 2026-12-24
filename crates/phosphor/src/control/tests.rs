@@ -107,7 +107,21 @@ fn surface_widgets_drive_bindings() {
 /// Reading a control back gives what was set (feedback, surfaces and the remote rely on it).
 #[test]
 fn get_target_reads_back_what_set_target_wrote() {
-    let mut comp = Composition::starter();
+    reads_back(Composition::starter());
+}
+
+#[path = "../../../phosphor-engine/tests/common/mod.rs"]
+mod common;
+
+/// The same with one of everything: slices, masks, groups, comps, lasers, every Control Surface widget.
+#[test]
+fn every_control_of_a_full_project_reads_back() {
+    let mut comp = common::everything();
+    comp.control_prefs = Default::default();
+    reads_back(comp);
+}
+
+fn reads_back(mut comp: Composition) {
     let mut out = Vec::new();
     let mut checked = 0;
     for (t, name) in all_targets(&comp) {
@@ -118,7 +132,8 @@ fn get_target_reads_back_what_set_target_wrote() {
             set_target(&mut comp, &t, v, &mut out);
             let back = get_target(&comp, &t).unwrap();
             let toggle = is_toggle(&comp, &t);
-            let choice = matches!(t, ControlTarget::App(AppControl::LaunchTiming | AppControl::LaunchStyle | AppControl::SurfacePage) | ControlTarget::LayerDirection(_) | ControlTarget::LayerBlend(_));
+            let choice = matches!(t, ControlTarget::App(AppControl::LaunchTiming | AppControl::LaunchStyle | AppControl::SurfacePage) | ControlTarget::LayerDirection(_) | ControlTarget::LayerBlend(_))
+                || matches!(t, ControlTarget::Surface(id) if comp.surface.widgets.iter().any(|w| w.id == id && w.kind == phosphor_engine::WidgetKind::Choices));
             let want = if toggle { if v > 0.5 { 1.0 } else { 0.0 } } else { v };
             if choice {
                 let mut again = Vec::new();
