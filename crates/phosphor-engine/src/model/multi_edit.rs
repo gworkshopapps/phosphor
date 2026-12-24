@@ -15,8 +15,10 @@ impl Composition {
             return 0;
         };
         let launched = before.active_clip != after.active_clip;
+        // (A collection started or stopped sets its layer's autopilot itself.)
+        let collection = before.collection != after.collection || before.autopilot_before != after.autopilot_before;
         let changed: Vec<(String, serde_json::Value)> =
-            new.into_iter().filter(|(k, v)| !OWN.contains(&k.as_str()) && !(launched && LAUNCHED.contains(&k.as_str())) && old.get(k) != Some(v)).collect();
+            new.into_iter().filter(|(k, v)| !OWN.contains(&k.as_str()) && !(collection && k == "autopilot") && !(launched && LAUNCHED.contains(&k.as_str())) && old.get(k) != Some(v)).collect();
         if changed.is_empty() {
             return 0;
         }
@@ -154,5 +156,24 @@ mod tests {
         assert_eq!(c.copy_layer_changes(&before, &[2]), 2);
         assert_eq!((c.layers[1].opacity, c.layers[1].blend, c.layers[1].name.as_str()), (0.25, BlendMode::Add, "L2"), "names stay");
         assert_eq!(c.layers[2].opacity, 1.0, "not selected");
+    }
+
+    /// Stopping (or starting) a collection on one layer sets that layer's autopilot: the others go on by themselves.
+    #[test]
+    fn a_collection_stopped_leaves_the_others_autopilot() {
+        let mut c = Composition::default();
+        for id in 1..=2 {
+            c.layers.push(LayerState { id, autopilot: Autopilot::Next, ..Default::default() });
+        }
+        c.layers[0].collection = Some("Loops".into());
+        let before = c.layers[0].clone();
+        c.layers[0].collection = None;
+        c.layers[0].autopilot = Autopilot::Off;
+        c.copy_layer_changes(&before, &[2]);
+        assert_eq!(c.layers[1].autopilot, Autopilot::Next);
+        let before = c.layers[1].clone();
+        c.layers[1].autopilot = Autopilot::Random;
+        c.copy_layer_changes(&before, &[1]);
+        assert_eq!(c.layers[0].autopilot, Autopilot::Random, "picked by hand: it goes to both");
     }
 }

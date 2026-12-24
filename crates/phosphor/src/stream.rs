@@ -313,6 +313,14 @@ fn tee_slave(format: &str, target: &str) -> String {
     format!("[f={format}:onfail=ignore{live}]{target}")
 }
 
+/// All of them. The copy on this computer comes first: FFmpeg finishes them in this order, and one whose server doesn't
+/// answer any more takes until FFmpeg is stopped (the movie was left without its index then, and didn't open).
+fn tee_all(main_format: &str, main: &str, extra: &[(&str, String)]) -> String {
+    let mut all: Vec<(&str, &str)> = std::iter::once((main_format, main)).chain(extra.iter().map(|(f, url)| (*f, url.as_str()))).collect();
+    all.sort_by_key(|(f, _)| *f != "mp4");
+    all.iter().map(|(f, to)| tee_slave(f, to)).collect::<Vec<_>>().join("|")
+}
+
 #[derive(Default)]
 struct Shared {
     status: String,
@@ -806,14 +814,12 @@ impl Streamer {
         } else {
             // One encode, several outputs: FFmpeg's tee. A destination that drops out doesn't stop the others.
             let main_fmt = fmt.get(1).cloned().unwrap_or_else(|| "flv".into());
-            let mut slaves = vec![tee_slave(&main_fmt, &target)];
-            slaves.extend(extra.iter().map(|(f, url)| tee_slave(f, url)));
             // tee picks no streams by itself: name them (audio was mapped above when there is some).
             if !has_audio {
                 args.extend(["-map", "0:v"].map(String::from));
             }
             args.extend(["-f", "tee", "-flags", "+global_header"].map(String::from));
-            args.push(slaves.join("|"));
+            args.push(tee_all(&main_fmt, &target, &extra));
         }
 
         log::debug!("ffmpeg {}", s.hide_secrets(&args.join(" ")));
@@ -1223,5 +1229,8 @@ mod target_tests {
     fn a_copys_path_goes_through_the_tee_whole() {
         assert_eq!(tee_slave("mp4", r"C:\Shows\a|b.mp4"), r"[f=mp4:onfail=ignore]C:\\Shows\\a\|b.mp4");
         assert!(tee_slave("flv", "rtmp://h/k").contains("attempt_recovery=1"));
+        let all = tee_all("flv", "rtmp://one/k", &[("flv", "rtmp://two/k".into()), ("mp4", "copy.mp4".into())]);
+        let at = |s: &str| all.find(s).unwrap();
+        assert!(at("copy.mp4") < at("one") && at("one") < at("two"), "the copy is finished first: {all}");
     }
 }

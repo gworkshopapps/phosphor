@@ -1159,6 +1159,10 @@ pub struct Mask {
     /// Attached to this slice: the points are in the slice's own square (0..1) and follow it when it moves or warps.
     #[serde(default)]
     pub attached: Option<u64>,
+    /// Attached to a curved slice, its points follow the curve. Not in files from before 0.5.86, which placed them by
+    /// the slice's corners: `Mapping::masks_follow_curves` keeps those where they were.
+    #[serde(default)]
+    pub on_curve: bool,
     /// Locked: it can't be dragged on the canvas (nothing moves by accident once it's lined up).
     #[serde(default)]
     pub locked: bool,
@@ -1226,7 +1230,7 @@ impl crate::model::Choice for MaskEdge {
 
 impl Default for Mask {
     fn default() -> Self {
-        Self { id: 0, name: "Mask".into(), enabled: true, points: vec![[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]], invert: false, feather: 0.0, smooth: false, corners: Vec::new(), attached: None, locked: false, handles: Vec::new(), edge: MaskEdge::Centre, transform: ShapeTransform::default(), feather_mod: None, group: None, opacity: 1.0 }
+        Self { id: 0, name: "Mask".into(), enabled: true, points: vec![[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]], invert: false, feather: 0.0, smooth: false, corners: Vec::new(), attached: None, on_curve: true, locked: false, handles: Vec::new(), edge: MaskEdge::Centre, transform: ShapeTransform::default(), feather_mod: None, group: None, opacity: 1.0 }
     }
 }
 
@@ -2338,6 +2342,30 @@ pub fn surface_to_output(s: &Surface, p: [f32; 2]) -> [f32; 2] {
     [(h[0] * p[0] + h[1] * p[1] + h[2]) / w, (h[3] * p[0] + h[4] * p[1] + h[5]) / w]
 }
 
+impl Mapping {
+    /// Masks from older files on a curved slice: their points are set so they show where they did then.
+    pub(crate) fn masks_follow_curves(&mut self) {
+        let surfaces = &self.surfaces;
+        for m in self.masks.iter_mut().filter(|m| !m.on_curve) {
+            m.on_curve = true;
+            let Some(s) = m.attached.and_then(|id| surfaces.iter().find(|s| s.id == id)).filter(|s| s.mesh.is_some() || s.bend.is_some()) else { continue };
+            // Where a point was: on the mesh (up to its edge), else by the corners.
+            let corners = Surface { mesh: None, bend: None, ..s.clone() };
+            let was = |p: [f32; 2]| s.mesh.as_ref().map_or_else(|| surface_to_output(&corners, p), |mesh| mesh.eval(p[0], p[1]));
+            let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-5;
+            let points: Vec<[f32; 2]> = m.points.iter().map(|p| if near(was(*p), surface_to_output(s, *p)) { *p } else { warped_from_output(s, was(*p)) }).collect();
+            for (i, h) in m.handles.iter_mut().enumerate() {
+                if let (Some(h), Some(p), Some(new)) = (h, m.points.get(i), points.get(i)) {
+                    let tip = [p[0] + h[0], p[1] + h[1]];
+                    let tip = if near(was(tip), surface_to_output(s, tip)) { tip } else { warped_from_output(s, was(tip)) };
+                    *h = [tip[0] - new[0], tip[1] - new[1]];
+                }
+            }
+            m.points = points;
+        }
+    }
+}
+
 /// How far a warped slice's point moves on the output per step along its own s and t, at (s, t).
 fn warp_slope(s: &Surface, q: [f32; 2]) -> [[f32; 2]; 2] {
     [0, 1].map(|d| {
@@ -3012,5 +3040,47 @@ mod triangle_tests {
             }
         }
         assert!(square_to_quad(&[[0.5, 0.5]; 4]).iter().all(|v| v.is_finite()));
+    }
+
+    /// A mask of an older file on a curved slice shows where it did there; one made now is left as it is.
+    #[test]
+    fn an_older_files_masks_stay_where_they_were() {
+        let mut m = Mapping::default();
+        let mut bend = Bend::default();
+        bend.handles[0] = [[0.0, 0.2], [0.0, 0.2]];
+        m.surfaces.push(Surface { id: 1, corners: [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]], bend: Some(bend), ..Default::default() });
+        let points = vec![[0.3, 0.1], [0.7, 0.1], [0.7, 0.6], [0.3, 0.6]];
+        m.masks.push(Mask { id: 2, attached: Some(1), points: points.clone(), handles: vec![Some([0.1, 0.05])], ..Default::default() });
+        let new: Mapping = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        let mut old = new.clone();
+        old.masks[0].on_curve = false;
+        old.masks_follow_curves();
+        let mut same = new.clone();
+        same.masks_follow_curves();
+        assert_eq!(same, m, "made now: untouched");
+        let straight = Surface { bend: None, ..m.surfaces[0].clone() };
+        let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-3;
+        let placed = old.masks[0].placed(&old.surfaces);
+        for (p, at) in points.iter().zip(&placed.points) {
+            assert!(near(surface_to_output(&straight, *p), *at), "{p:?} {at:?}");
+        }
+        let (a, tip) = (surface_to_output(&straight, points[0]), surface_to_output(&straight, [0.4, 0.15]));
+        assert!(near(placed.handles[0].unwrap(), [tip[0] - a[0], tip[1] - a[1]]));
+        assert!(!near(new.masks[0].placed(&new.surfaces).points[0], a), "without it the mask moves");
+        // And through a project and a saved venue.
+        let mut c = crate::Composition::default();
+        c.outputs.push(crate::OutputConfig { id: 9, mapping: m.clone(), ..Default::default() });
+        for (text, project) in [(c.to_json(), true), (c.venue_json(), false)] {
+            let text = text.replace("\"on_curve\": true,", "").replace("\"on_curve\":true,", "");
+            assert!(!text.contains("on_curve"));
+            let mut d = crate::Composition::default();
+            if project {
+                d = crate::Composition::from_json(&text).unwrap();
+            } else {
+                d.apply_venue(&text).unwrap();
+            }
+            let m = &d.outputs[0].mapping;
+            assert!(near(m.masks[0].placed(&m.surfaces).points[0], a));
+        }
     }
 }

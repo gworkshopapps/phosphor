@@ -172,10 +172,14 @@ impl Composition {
         for i in 0..self.layers.len() {
             let id = self.layers[i].active_clip.filter(|id| self.layers[i].clips.iter().all(|k| k.id != *id));
             let home = id.and_then(|id| self.layers.iter().enumerate().find_map(|(li, l)| l.clips.iter().position(|k| k.id == id).map(|s| (li, s))));
+            let set = std::mem::take(&mut self.layers[i].guest_end_set);
             let Some((li, slot)) = home else {
                 self.layers[i].guest_end = ClipEnd::Layer;
                 continue;
             };
+            if set {
+                self.layers[li].clips[slot].at_end = self.layers[i].guest_end;
+            }
             let k = &self.layers[li].clips[slot];
             let (end, keeps) = (k.at_end, k.own.as_ref().map(|o| o.with_effects));
             self.layers[i].guest_end = if end == ClipEnd::Next { ClipEnd::Layer } else { end };
@@ -266,6 +270,10 @@ impl LayerState {
         let id = self.playing_clip();
         if let Some(k) = self.clips.iter_mut().find(|k| Some(k.id) == id && !k.at_end.is_layer()) {
             k.at_end = ClipEnd::of(looping, black);
+        } else if !self.guest_end.is_layer() && self.own_playing_clip().is_none() {
+            // A clip from another layer's row: `keep_guest_clips` writes it there.
+            self.guest_end = ClipEnd::of(looping, black);
+            self.guest_end_set = true;
         } else {
             (self.looping, self.black_at_end) = (looping, black);
         }
@@ -300,7 +308,14 @@ impl LayerState {
                 true
             }
             // A second flash while one is held: what was on before the first comes back at the end, not the first flash.
-            TriggerMode::Flash if !is_active && self.flash_return.is_some() && self.active_slot().is_some_and(|s| self.clips[s].trigger == TriggerMode::Flash) => self.trigger_clip(slot, now, secs),
+            TriggerMode::Flash if !is_active && self.flash_return.is_some() && self.active_slot().is_some_and(|s| self.clips[s].trigger == TriggerMode::Flash) => {
+                // (The first one may have left the opacity alone: this one gives back what it changes.)
+                let opacity = clip.opacity.map(|_| self.opacity);
+                if let Some(back) = &mut self.flash_return {
+                    back.opacity = back.opacity.or(opacity);
+                }
+                self.trigger_clip(slot, now, secs)
+            }
             TriggerMode::Flash if !is_active => {
                 self.flash_return = Some(Box::new(Clip {
                     id: self.active_clip.unwrap_or(0),
@@ -592,5 +607,35 @@ mod sync_tests {
         l.sync_beats = 0.0;
         l.rate = 0.5;
         assert_eq!(l.play_rate(Some(4.0), 240.0), 0.5);
+    }
+
+    /// Two flashes over each other, only the second sets the opacity: letting go gives the old opacity back.
+    #[test]
+    fn a_second_flash_gives_the_opacity_back() {
+        let clip = |id, trigger, opacity| Clip { id, trigger, opacity, source: SourceSpec::Generator("plasma".into()), ..Default::default() };
+        let mut l = LayerState { id: 1, opacity: 1.0, clips: vec![clip(10, TriggerMode::Normal, None), clip(11, TriggerMode::Flash, None), clip(12, TriggerMode::Flash, Some(0.3))], ..Default::default() };
+        l.press_clip(0, 0.0, 0.0);
+        l.press_clip(1, 1.0, 0.0);
+        l.press_clip(2, 2.0, 0.0);
+        assert_eq!(l.opacity, 0.3);
+        l.release_clip(1, 3.0, 0.0);
+        l.release_clip(2, 4.0, 0.0);
+        assert_eq!((l.active_clip, l.opacity), (Some(10), 1.0));
+    }
+
+    /// The Loop switch of a layer playing a clip of another layer's row changes that clip's own ending.
+    #[test]
+    fn the_loop_switch_reaches_a_clip_from_another_row() {
+        let mut c = Composition::default();
+        let movie = SourceSpec::Movie { name: "a".into(), path: Some("a.mp4".into()) };
+        c.layers.push(LayerState { id: 1, clips: vec![Clip { id: 10, source: movie.clone(), at_end: ClipEnd::Hold, ..Default::default() }], ..Default::default() });
+        c.layers.push(LayerState { id: 2, source: movie, active_clip: Some(10), looping: false, ..Default::default() });
+        c.keep_guest_clips();
+        assert_eq!(c.layers[1].ending(), (false, false));
+        c.layers[1].set_ending(true, false);
+        c.keep_guest_clips();
+        c.keep_guest_clips();
+        assert_eq!(c.layers[1].ending(), (true, false), "it stays on");
+        assert_eq!((c.layers[0].clips[0].at_end, c.layers[1].looping), (ClipEnd::Loop, false));
     }
 }

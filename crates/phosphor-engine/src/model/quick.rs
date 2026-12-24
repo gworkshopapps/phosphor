@@ -90,7 +90,7 @@ pub fn lively_generators() -> (Vec<&'static ShaderDesc>, Vec<&'static ShaderDesc
 /// so a shuffle doesn't fade the picture out.
 fn is_level(p: &Param) -> bool {
     let n = p.name.to_ascii_lowercase();
-    ["alpha", "opacity", "bright", "intensity", "gain", "level", "amount", "exposure"].iter().any(|w| n.contains(w))
+    ["alpha", "opacity", "bright", "intensity", "gain", "level", "amount", "exposure", "stars"].iter().any(|w| n.contains(w))
 }
 
 /// Parameters whose changes jump the picture (time is multiplied by them) rather than move it.
@@ -204,7 +204,7 @@ impl LayerState {
         }
         for k in &mut self.clips {
             k.mods.clear();
-            k.effects.iter_mut().for_each(|fx| fx.mods.clear());
+            k.effects.iter_mut().chain(k.own.iter_mut().flat_map(|o| &mut o.effects)).for_each(|fx| fx.mods.clear());
         }
         for fx in self.clip_effects.iter_mut().chain(&mut self.effects) {
             fx.mods.clear();
@@ -448,5 +448,27 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), comp.clip_columns * 3);
+    }
+
+    /// Starfield's Stars is its brightness: a shuffle never takes the picture away. And Stop the Motion reaches the
+    /// effects a clip brings back.
+    #[test]
+    fn a_shuffle_keeps_the_stars_and_still_reaches_a_clips_own_effects() {
+        let desc = shaders::generator("starfield").expect("starfield");
+        let i = desc.params.iter().position(|p| p.name == "Stars").expect("Stars");
+        let mut dice = Dice::new(7);
+        for _ in 0..500 {
+            let mut v = desc.defaults();
+            shuffle_values(desc.params, &mut v, 0.6, &mut dice);
+            assert!(v[i] > desc.params[i].default * 0.5, "{}", v[i]);
+        }
+        let m = ParamMod { index: 0, m: Default::default() };
+        let fx = EffectState { id: 5, effect: "invert".into(), enabled: true, values: vec![], mix: 1.0, mods: vec![m], blend: Default::default(), other: 0, light: 0 };
+        let mut l = LayerState { id: 1, effects: vec![fx], ..Default::default() };
+        let own = l.clip_settings_with(true);
+        assert!(own.effects.iter().any(|e| !e.mods.is_empty()));
+        l.clips = vec![Clip { id: 2, own: Some(own), ..Default::default() }];
+        l.still();
+        assert!(l.clips[0].own.as_ref().unwrap().effects.iter().all(|e| e.mods.is_empty()));
     }
 }

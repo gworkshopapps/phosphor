@@ -1,6 +1,18 @@
 //! Effect stacks: editor, reorder, add/remove.
 
 use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// The shader folders and plugins are still being read (set each frame): an effect not there yet isn't missing.
+static LOADING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_shaders_loading(on: bool) {
+    LOADING.store(on, Ordering::Relaxed);
+}
+
+fn shaders_loading() -> bool {
+    LOADING.load(Ordering::Relaxed)
+}
 
 pub enum FxAction {
     /// Copy the effect at this index right after itself (needs a fresh id from the composition).
@@ -84,6 +96,10 @@ fn effects_list_body(ui: &mut egui::Ui, heading: &str, empty: &str, effects: &mu
         let Some(desc) = shaders::effect(&fx.effect) else {
             // Its shader isn't here (another computer's): still shown, so it can be taken off.
             ui.horizontal(|ui| {
+                if shaders_loading() {
+                    hint(ui, "Loading…");
+                    return;
+                }
                 if crate::ui::small_command(ui, icon::X).on_hover_text("Remove this effect").clicked() {
                     remove = Some(i);
                 }

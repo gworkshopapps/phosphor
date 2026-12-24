@@ -70,8 +70,14 @@ impl Mapping {
         }
     }
 
-    /// Moves slices and masks `ids` together. Locked ones stay; a mask riding on a slice goes where its slice goes.
+    /// Moves slices and masks `ids` together. Locked ones stay; a mask riding on a slice that moves goes with it.
     pub fn move_shapes(&mut self, ids: &[u64], dx: f32, dy: f32) {
+        let moves = |surfaces: &[super::Surface], id: u64| ids.contains(&id) && surfaces.iter().any(|s| s.id == id && !s.locked);
+        for m in self.masks.iter_mut().filter(|m| ids.contains(&m.id) && !m.locked) {
+            if m.attached.is_some_and(|on| !moves(&self.surfaces, on)) {
+                m.points = m.points.iter().map(|p| super::mask_to_output(&self.surfaces, m, *p)).map(|p| super::output_to_mask(&self.surfaces, m, [p[0] + dx, p[1] + dy])).collect();
+            }
+        }
         for id in ids {
             let free = self.surfaces.iter().any(|s| s.id == *id && !s.locked) || self.masks.iter().any(|m| m.id == *id && !m.locked && m.attached.is_none());
             if free {
@@ -149,6 +155,29 @@ mod tests {
 
     fn left_top(m: &Mapping, id: u64) -> [f32; 2] {
         m.surfaces.iter().find(|s| s.id == id).unwrap().corners[0]
+    }
+
+    /// A mask riding on a slice moves too: with its slice, or by itself when the slice stays.
+    #[test]
+    fn a_mask_on_a_slice_moves_with_or_without_it() {
+        let mut m = Mapping::default();
+        m.surfaces.push(quad(1, 0.2, 0.2, 0.4, 0.4));
+        let mask = m.add_mask(2);
+        mask.attached = Some(1);
+        mask.points = vec![[0.25, 0.25], [0.75, 0.25], [0.75, 0.75], [0.25, 0.75]];
+        let shown = |m: &Mapping| crate::mapping::mask_to_output(&m.surfaces, &m.masks[0], m.masks[0].points[0]);
+        let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4;
+        assert!(near(shown(&m), [0.3, 0.3]));
+        m.move_shapes(&[2], 0.1, 0.0);
+        assert!(near(shown(&m), [0.4, 0.3]), "alone: {:?}", shown(&m));
+        m.move_shapes(&[1, 2], 0.1, 0.0);
+        assert!(near(shown(&m), [0.5, 0.3]), "with its slice, once: {:?}", shown(&m));
+        m.surfaces[0].locked = true;
+        m.move_shapes(&[1, 2], 0.0, 0.1);
+        assert!(near(shown(&m), [0.5, 0.4]), "its slice is locked: {:?}", shown(&m));
+        m.masks[0].locked = true;
+        m.move_shapes(&[2], 0.0, 0.1);
+        assert!(near(shown(&m), [0.5, 0.4]), "locked itself");
     }
 
     #[test]

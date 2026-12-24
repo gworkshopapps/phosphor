@@ -601,6 +601,8 @@ pub struct State {
     /// `history.generation()` as of the last save or open: the project is "edited" (window title, the question
     /// before New) while they differ.
     saved_generation: u64,
+    /// The last save of the open project didn't reach its file.
+    save_failed: bool,
     /// The project as last handed to a thread (saves, the recovery snapshot), shared: handed over again without a copy
     /// while it hasn't changed (`shared_comp`).
     #[cfg(not(target_arch = "wasm32"))]
@@ -843,6 +845,9 @@ impl State {
                 // The file holds the project as it was when this save was asked for.
                 self.saved_hash = done.hash;
                 self.saved_generation = done.generation;
+            }
+            if current {
+                self.save_failed = matches!(done.outcome, Outcome::Failed(_));
             }
             use crate::ui::notice::Kind;
             let (said, kind) = match done.outcome {

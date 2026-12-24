@@ -148,6 +148,8 @@ pub struct Probe {
     pub height: u32,
     pub fps: f64,
     pub seconds: f64,
+    /// How long its picture is, when the file says (its sound can go on much longer).
+    pub picture_secs: Option<f64>,
     pub bytes: u64,
     pub codec: String,
     pub has_audio: bool,
@@ -163,10 +165,11 @@ pub fn probe(path: &str) -> Result<Probe, String> {
     let rate = video.avg_frame_rate();
     let fps = if rate.denominator() > 0 && rate.numerator() > 0 { rate.numerator() as f64 / rate.denominator() as f64 } else { 30.0 };
     let seconds = if input.duration() > 0 { input.duration() as f64 / f64::from(ff::ffi::AV_TIME_BASE) } else { 0.0 };
+    let picture_secs = (video.duration() > 0).then(|| video.duration() as f64 * f64::from(video.time_base()));
     let codec = ff::codec::decoder::find(params.id()).map_or_else(|| format!("{:?}", params.id()), |c| c.name().to_string());
     let has_audio = input.streams().best(ff::media::Type::Audio).is_some();
     let bytes = std::fs::metadata(path).map_or(0, |m| m.len());
-    Ok(Probe { width, height, fps, seconds, bytes, codec, has_audio })
+    Ok(Probe { width, height, fps, seconds, picture_secs, bytes, codec, has_audio })
 }
 
 /// About how many bytes the converted file will take.
@@ -342,6 +345,11 @@ fn read_errors(stderr: Option<std::process::ChildStderr>) -> std::thread::JoinHa
     })
 }
 
+/// `frames` read at `fps` are less than half of a picture `picture_secs` long: the file breaks off.
+fn cut_short(frames: u64, fps: u32, picture_secs: Option<f64>) -> bool {
+    picture_secs.is_some_and(|s| (frames as f64) < s * fps as f64 * 0.5)
+}
+
 fn run(job: &Job, out: &str, s: &Shared) -> Result<(), String> {
     let ffmpeg = crate::stream::ffmpeg_path().ok_or_else(crate::stream::ffmpeg_missing)?;
     let (w, h) = job.size.apply(job.probe.width, job.probe.height);
@@ -352,7 +360,7 @@ fn run(job: &Job, out: &str, s: &Shared) -> Result<(), String> {
             let kind = job.format.hap().unwrap_or(crate::media::video::hap_encode::HapKind::Hap);
             // (A whole number of frames a second: 23.976 becomes 24 with a frame shown twice now and then, never faster.)
             let fps = job.probe.fps.round().max(1.0) as u32;
-            let total = (job.probe.seconds * fps as f64).max(1.0);
+            let total = (job.probe.picture_secs.unwrap_or(job.probe.seconds) * fps as f64).max(1.0);
             let mut child = Ffmpeg(
                 crate::os::command(&ffmpeg)
                     .args(["-hide_banner", "-loglevel", "error", "-i", &job.src, "-an", "-vf", &scale, "-r", &fps.to_string(), "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
@@ -374,7 +382,7 @@ fn run(job: &Job, out: &str, s: &Shared) -> Result<(), String> {
             if n == 0 {
                 return Err("no frames could be read from this file".into());
             }
-            if ended.is_ok_and(|e| !e.success()) || (n as f64) < total * 0.5 {
+            if ended.is_ok_and(|e| !e.success()) || cut_short(n, fps, job.probe.picture_secs) {
                 return Err(format!("the file couldn't be read past {:.0} s: it may be damaged", n as f64 / fps as f64));
             }
             writer.finish()
@@ -435,12 +443,20 @@ mod tests {
         assert_eq!(Size::Fit720.apply(1080, 1920), (720, 1280));
         assert_eq!(Size::Fit720.apply(3840, 2160), (1280, 720));
         assert_eq!(Size::Fit1080.apply(640, 360), (640, 360), "never enlarged");
-        let p = Probe { width: 1920, height: 1080, fps: 30.0, seconds: 10.0, bytes: 0, codec: "h264".into(), has_audio: false };
+        let p = Probe { width: 1920, height: 1080, fps: 30.0, seconds: 10.0, picture_secs: None, bytes: 0, codec: "h264".into(), has_audio: false };
         let hap = estimate(&p, Format::Hap, Quality::Balanced, Size::Original);
         let h264 = estimate(&p, Format::H264Keyframes, Quality::Balanced, Size::Original);
         assert!(hap > 150_000_000 && hap < 220_000_000, "{hap}");
         assert!(h264 < hap / 5, "{h264}");
         assert!(estimate(&p, Format::Hap, Quality::Balanced, Size::Fit720) < hap / 2);
+    }
+
+    /// Sound that goes on after the picture doesn't make a file damaged; a picture that breaks off does.
+    #[test]
+    fn a_long_sound_is_not_a_damaged_file() {
+        assert!(!cut_short(1800, 30, Some(60.0)), "1 minute of picture, however long the sound");
+        assert!(cut_short(500, 30, Some(60.0)));
+        assert!(!cut_short(500, 30, None), "the file doesn't say");
     }
 
     /// A convert that stops early stops its FFmpeg too; a program that writes a lot of errors doesn't hang it.

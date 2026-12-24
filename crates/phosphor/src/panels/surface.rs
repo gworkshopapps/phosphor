@@ -531,6 +531,8 @@ fn surface_page(ui: &mut egui::Ui, st: &mut State, only: Option<usize>) {
             let ws: Vec<SurfaceWidget> = st.comp.surface.widgets.iter().filter(|w| ids.contains(&w.id)).cloned().collect();
             if !ws.is_empty() {
                 st.notice = Some(format!("Copied {}: right-click an empty spot to paste", crate::ui::plural(ws.len(), "{0} widget", "{0} widgets")));
+                // (On the system's clipboard too: with nothing on it, the paste keys never arrive.)
+                ctx.copy_text(ws.iter().map(|w| w.label.as_str()).collect::<Vec<_>>().join("\n") + "\n");
                 ctx.data_mut(|d| d.insert_temp(egui::Id::new(CLIPBOARD), ws));
             }
         }

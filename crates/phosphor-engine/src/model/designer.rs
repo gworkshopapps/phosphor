@@ -929,8 +929,9 @@ impl Composition {
             NodeKind::Picture => match self.layer_mut(n.parts[0]) {
                 Some(LayerState { source: SourceSpec::Text(style), .. }) => {
                     const NUMBER: &str = "{text}";
-                    // The words typed so far stay, the number after them; unplugged, they're back.
-                    if from.is_some() && style.live_source.is_empty() {
+                    // The words typed so far stay, the number after them; unplugged, they're back. (Only when it's
+                    // plugged in: later the words are what's shown, number and all, and an emptied field stays empty.)
+                    if from.is_some() && style.live_source.is_empty() && !matches!(style.live, LiveText::Number(_)) {
                         style.live_source = format!("{} {NUMBER}", style.text).trim_start().to_string();
                     } else if from.is_none()
                         && matches!(style.live, LiveText::Number(id) if drop_link(id))

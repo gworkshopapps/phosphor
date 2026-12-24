@@ -47,6 +47,8 @@ impl PhosphorApp {
             self.state.isf.poll(engine);
         }
         #[cfg(not(target_arch = "wasm32"))]
+        crate::panels::set_shaders_loading(self.state.isf.scanning() || self.state.ffgl.scanning());
+        #[cfg(not(target_arch = "wasm32"))]
         for (id, old) in self.state.isf.changed_settings() {
             if let Some(d) = phosphor_engine::shaders::effect(&id).or_else(|| phosphor_engine::shaders::generator(&id)) {
                 let new: Vec<(&str, f32)> = d.params.iter().map(|p| (p.name, p.default)).collect();

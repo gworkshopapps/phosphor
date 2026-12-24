@@ -548,7 +548,13 @@ impl Composition {
             }
             adopt(self, &mut c.effects, &mut ids);
         }
-        adopt(self, &mut layer.clip_effects, &mut ids);
+        // (The playing clip's effects are on the layer and in the clip under the same ids: they stay the same ones.)
+        for e in &mut layer.clip_effects {
+            e.id = match ids.iter().find(|(old, _)| *old == e.id) {
+                Some((_, new)) => *new,
+                None => fresh(self, e.id, &mut ids),
+            };
+        }
         let new_id = |old: u64| ids.iter().find(|(o, _)| *o == old).map(|(_, n)| *n);
         for d in layer.dials.iter_mut().chain(layer.clips.iter_mut().flat_map(|c| c.dials.iter_mut())) {
             for b in &mut d.targets {
@@ -614,6 +620,7 @@ impl Composition {
         for o in &mut outputs {
             o.id = ids[&o.id];
             let m = &mut o.mapping;
+            m.masks_follow_curves();
             let mut fresh = std::collections::HashMap::new();
             let old: Vec<u64> = m.surfaces.iter().map(|s| s.id).chain(m.masks.iter().map(|k| k.id)).chain(m.groups.iter().map(|g| g.id)).collect();
             for id in old {
@@ -769,9 +776,14 @@ impl Composition {
     pub fn import_bank(&mut self, layer: u64, json: &str) -> Result<usize, String> {
         let mut clips: Vec<Clip> = serde_json::from_str(json).map_err(|e| format!("not a clip bank ({e})"))?;
         for c in &mut clips {
-            c.effects = self.adopt_effects(std::mem::take(&mut c.effects));
-            if let Some(own) = &mut c.own {
-                own.effects = self.adopt_effects(std::mem::take(&mut own.effects));
+            // Old id -> new id, so the clip's dials go on driving its own effects.
+            let mut ids: Vec<(u64, u64)> = Vec::new();
+            for e in c.effects.iter_mut().chain(c.own.iter_mut().flat_map(|o| &mut o.effects)) {
+                let new = self.new_id();
+                ids.push((std::mem::replace(&mut e.id, new), new));
+            }
+            for b in c.dials.iter_mut().flat_map(|d| &mut d.targets) {
+                b.target.remap_ids(|old| ids.iter().find(|(o, _)| *o == old).map(|(_, n)| *n));
             }
         }
         let ids: Vec<u64> = clips.iter().map(|_| self.new_id()).collect();
@@ -970,6 +982,8 @@ impl Composition {
             }
         };
         comp.migrate();
+        comp.mapping.masks_follow_curves();
+        comp.outputs.iter_mut().for_each(|o| o.mapping.masks_follow_curves());
         comp.normalize_groups();
         // Which clip each layer plays isn't in the file: known again from whose effects are on it, so its mute, its
         // ending and the autopilot go on as they were.
@@ -1053,6 +1067,26 @@ mod voice_tests {
     }
 
     use super::*;
+
+    /// A clip's dial goes on driving the clip's own effect in a copied layer and in an imported bank.
+    #[test]
+    fn a_clips_dials_follow_its_effects_into_a_copy() {
+        let mut c = Composition { next_id: 1000, ..Default::default() };
+        let fx = EffectState { id: 501, effect: "invert".into(), enabled: true, values: vec![], mix: 1.0, mods: Vec::new(), blend: Default::default(), other: 0, light: 0 };
+        let dial = crate::MacroDial { targets: vec![crate::Binding::new(crate::ControlTarget::EffectMix(501))], ..Default::default() };
+        let clip = Clip { id: 50, source: SourceSpec::Generator("plasma".into()), effects: vec![fx.clone()], dials: vec![dial], ..Default::default() };
+        c.layers.push(LayerState { id: 1, clips: vec![clip], active_clip: Some(50), clip_effects: vec![fx], clip_effects_from: crate::EffectsOwner::Clip(50), ..Default::default() });
+        let copy = c.adopt_layer(c.layers[0].clone());
+        let k = &copy.clips[0];
+        assert_ne!(k.effects[0].id, 501);
+        assert_eq!(copy.clip_effects[0].id, k.effects[0].id, "live and saved are the same effect");
+        assert_eq!(k.dials[0].targets[0].target, crate::ControlTarget::EffectMix(k.effects[0].id));
+        let bank = c.export_bank(1).unwrap();
+        c.import_bank(1, &bank).unwrap();
+        let k = &c.layers[0].clips[0];
+        assert_ne!(k.effects[0].id, 501);
+        assert_eq!(k.dials[0].targets[0].target, crate::ControlTarget::EffectMix(k.effects[0].id));
+    }
 
     #[test]
     fn a_bank_goes_out_and_comes_back_with_new_ids() {

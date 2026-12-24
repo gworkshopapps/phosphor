@@ -176,7 +176,8 @@ impl PhosphorApp {
                 return;
             }
             self.quit_when_saved = false;
-            if self.state.edited() {
+            // (Not `edited()`: a timeline or a fader moving the project makes it edited again at once.)
+            if self.state.save_failed {
                 crate::update::stay_open();
                 return;
             }

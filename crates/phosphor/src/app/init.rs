@@ -381,6 +381,7 @@ impl PhosphorApp {
                 autosave_at: 0.0,
                 saved_hash: 0,
                 saved_generation: 0,
+                save_failed: false,
                 #[cfg(not(target_arch = "wasm32"))]
                 shared: None,
                 #[cfg(not(target_arch = "wasm32"))]
@@ -639,7 +640,13 @@ impl PhosphorApp {
             app.show_tab(*tab);
         }
         // (Before an exported show's own lock: that one plays with the layout it was exported with.)
-        app.start_locked();
+        #[cfg(not(target_arch = "wasm32"))]
+        let show_locks = app.bench.is_none() && crate::show::bundled().is_some_and(|b| b.manifest.lock.is_some());
+        #[cfg(target_arch = "wasm32")]
+        let show_locks = false;
+        if !show_locks {
+            app.start_locked();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if app.bench.is_none() && crate::show::bundled().is_some() {
             app.show_start = Some(0);

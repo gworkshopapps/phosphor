@@ -289,6 +289,10 @@ impl Ffgl {
         }
     }
 
+    pub fn scanning(&self) -> bool {
+        self.scanning.is_some()
+    }
+
     /// Registers the plugins once the scan is done. Returns true when it just finished.
     pub fn poll(&mut self) -> bool {
         let Some(list) = self.scanning.as_ref().and_then(|rx| rx.try_recv().ok()) else { return false };

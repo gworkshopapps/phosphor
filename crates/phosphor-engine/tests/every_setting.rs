@@ -65,8 +65,8 @@ fn every_saved_setting_survives_save_and_open() {
     }
     eprintln!("{checked} settings checked, {} not kept", lost.len());
     eprintln!("{}", lost.join("\n"));
-    // (Links between parts are put right on opening: a layer whose group or comp is gone.)
-    let mended = ["version", "saved_by", "id", "comp", "parent"];
+    // (Links between parts are put right on opening: a layer whose group or comp is gone. on_curve = "made by an older version".)
+    let mended = ["version", "saved_by", "id", "comp", "parent", "on_curve"];
     lost.retain(|l| !mended.iter().any(|a| l.contains(&format!("({a})"))));
     assert!(checked > 500, "only {checked}");
     assert!(lost.is_empty(), "lost through save and open:\n{}", lost.join("\n"));
