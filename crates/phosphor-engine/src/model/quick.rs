@@ -245,7 +245,6 @@ impl Composition {
             l.source = SourceSpec::Generator(desc.id.to_string());
             l.generator_values = values;
             l.generator_mods.clear();
-            l.name = desc.name.to_string();
             l.active_clip = None;
             l.playing = true;
         }

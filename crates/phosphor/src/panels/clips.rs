@@ -162,22 +162,7 @@ pub(crate) fn apply_clip_act(st: &mut State, layer: u64, c: usize, act: ClipAct,
         }
         // The layer's source, values and modulation as this clip (and it's the playing one now).
         ClipAct::StoreCurrent => {
-            let Some(l) = st.comp.layer_mut(layer) else { return };
-            let (src, vals, mods, name, id) = (l.source.clone(), l.generator_values.clone(), l.generator_mods.clone(), l.name.clone(), l.id);
-            if src != SourceSpec::None {
-                let effects = l.clip_effects.clone();
-                let slot = l.clip_slot_mut(c);
-                slot.source = src;
-                slot.generator_values = vals;
-                slot.mods = mods;
-                slot.name = name;
-                slot.id = id * 1000 + c as u64 + 1;
-                // The effects playing with it now become the clip's.
-                slot.effects = effects;
-                let id = slot.id;
-                l.active_clip = Some(id);
-                l.clip_effects_from = phosphor_engine::EffectsOwner::Clip(id);
-            }
+            st.comp.store_current_as_clip(layer, c);
         }
         ClipAct::Thumbnail => st.clip_thumb_request = Some((layer, c)),
         ClipAct::Favorite => {

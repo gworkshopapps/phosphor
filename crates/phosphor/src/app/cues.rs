@@ -248,45 +248,35 @@ impl State {
         }
     }
 
-    /// Several layers selected: whatever changed on the selected one this frame goes to the others too. Costs a
-    /// comparison per frame only while more than one layer is selected.
-    pub(crate) fn run_multi_edit(&mut self) {
+    /// Before the panels are drawn: the selected layer and clip as they are. Only what changes while they're drawn is
+    /// an edit by hand; cues, pads, the timeline and controllers move the layer they're meant for and no other.
+    pub(crate) fn begin_multi_edit(&mut self) {
         self.also_selected.retain(|id| self.comp.layers.iter().any(|l| l.id == *id));
+        self.multi_selection = (self.selected, self.also_selected.clone());
+        self.multi_before = self.selected.filter(|_| !self.also_selected.is_empty()).and_then(|id| self.comp.layer(id)).cloned();
+        self.clip_before = self.selected_clip.filter(|_| !self.also_clips.is_empty()).and_then(|(l, c)| self.comp.layer(l)?.clips.get(c)).cloned();
+    }
+
+    /// After the panels: several layers selected, and whatever was changed on the selected one goes to the others too.
+    pub(crate) fn run_multi_edit(&mut self) {
+        // Another layer picked without Shift, in any panel: just that one (Shift-click leaves `selected` as it is).
+        if self.selected != self.multi_selection.0 && self.also_selected == self.multi_selection.1 {
+            self.also_selected.clear();
+        }
         self.run_clip_multi_edit();
-        let Some(sel) = self.selected.filter(|_| !self.also_selected.is_empty()) else {
-            self.multi_before = None;
-            return;
-        };
-        let Some(now) = self.comp.layer(sel) else { return };
-        match &self.multi_before {
-            Some(before) if before.id == sel => {
-                if before != now {
-                    let before = self.multi_before.take().expect("checked");
-                    let to = self.also_selected.clone();
-                    self.comp.copy_layer_changes(&before, &to);
-                    self.multi_before = self.comp.layer(sel).cloned();
-                }
-            }
-            _ => self.multi_before = Some(now.clone()),
+        let Some(before) = self.multi_before.take().filter(|b| self.selected == Some(b.id) && !self.also_selected.is_empty()) else { return };
+        if self.comp.layer(before.id).is_some_and(|now| *now != before) {
+            let to = self.also_selected.clone();
+            self.comp.copy_layer_changes(&before, &to);
         }
     }
 
     /// Several clips selected: what changed in how the selected clip plays goes to the others too.
     fn run_clip_multi_edit(&mut self) {
-        let Some(from) = self.selected_clip.filter(|_| !self.also_clips.is_empty()) else {
-            self.clip_before = None;
-            return;
-        };
-        let Some(now) = self.comp.layer(from.0).and_then(|l| l.clips.get(from.1)).cloned() else { return };
-        match &self.clip_before {
-            Some(before) if before.id == now.id => {
-                if *before != now {
-                    let (before, to) = (before.clone(), self.also_clips.clone());
-                    self.comp.copy_clip_changes(&before, from, &to);
-                    self.clip_before = Some(now);
-                }
-            }
-            _ => self.clip_before = Some(now),
+        let (Some(from), Some(before)) = (self.selected_clip.filter(|_| !self.also_clips.is_empty()), self.clip_before.take()) else { return };
+        if self.comp.layer(from.0).and_then(|l| l.clips.get(from.1)).is_some_and(|now| now.id == before.id && *now != before) {
+            let to = self.also_clips.clone();
+            self.comp.copy_clip_changes(&before, from, &to);
         }
     }
 

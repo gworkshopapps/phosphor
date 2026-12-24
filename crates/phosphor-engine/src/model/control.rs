@@ -450,6 +450,45 @@ impl FaderPart {
     }
 }
 
+impl super::Composition {
+    /// Every place the project keeps a control it drives or remembers: controller mappings and sends, follows, dials,
+    /// Control Surface widgets, step tracks, events, the timeline's tracks, locks / snap points / limits. `f` may
+    /// change it; false = that link goes. A new kind of link goes in here.
+    pub fn retain_controls(&mut self, f: &mut dyn FnMut(&mut ControlTarget) -> bool) {
+        fn bindings(v: &mut Vec<Binding>, f: &mut dyn FnMut(&mut ControlTarget) -> bool) {
+            v.retain_mut(|b| f(&mut b.target));
+        }
+        self.control_maps.retain_mut(|m| f(&mut m.target));
+        self.control_sends.retain_mut(|s| f(&mut s.target));
+        self.follows.retain_mut(|w| f(&mut w.source) && f(&mut w.to.target));
+        let layers = self.layers.iter_mut().flat_map(|l| l.dials.iter_mut().chain(l.clips.iter_mut().flat_map(|c| c.dials.iter_mut())));
+        for d in self.master_dials.iter_mut().chain(self.groups.iter_mut().flat_map(|g| g.dials.iter_mut())).chain(layers) {
+            bindings(&mut d.targets, f);
+        }
+        for w in &mut self.surface.widgets {
+            for list in [&mut w.bindings, &mut w.bindings_y, &mut w.bindings_z].into_iter().chain(w.bars.iter_mut().map(|b| &mut b.bindings)) {
+                bindings(list, f);
+            }
+        }
+        for m in &mut self.modulators {
+            if let Some(s) = &mut m.sequence {
+                bindings(&mut s.fires, f);
+            }
+            if let Some(e) = &mut m.event
+                && !e.target.as_mut().is_none_or(&mut *f)
+            {
+                e.target = None;
+            }
+        }
+        self.timeline.tracks.retain_mut(|t| f(&mut t.target));
+        let p = &mut self.control_prefs;
+        p.locked.retain_mut(&mut *f);
+        p.snaps.retain_mut(|(t, _)| f(t));
+        p.limits.retain_mut(|(t, _)| f(t));
+        p.clicks.retain_mut(|(t, _)| f(t));
+    }
+}
+
 /// One control following another (VDMX: every control is a data source): whenever `source` changes, the target
 /// gets its value through the binding's fader part, value effects and range.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

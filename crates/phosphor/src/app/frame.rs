@@ -146,7 +146,6 @@ impl PhosphorApp {
             self.state.read_back(phosphor_engine::ReadSource::OutputPixel(uv), readbacks::ReadFor::Eyedropper);
         }
         self.run_readbacks(&ctx);
-        self.state.run_multi_edit();
         self.state.run_timeline(now);
         #[cfg(not(target_arch = "wasm32"))]
         self.state.run_timeline_sound(now);
@@ -368,6 +367,7 @@ impl PhosphorApp {
             self.logged_notice = self.state.notice.clone();
             self.state.notice_since = now;
         }
+        self.state.begin_multi_edit();
         if self.lock.active {
             self.locked_top_bar(ui);
         } else {
@@ -401,6 +401,7 @@ impl PhosphorApp {
         {
             self.run_command(cmd, now);
         }
+        self.state.run_multi_edit();
         self.lock_window(&ctx);
         if let Some(tab) = self.state.open_tab.take() {
             self.show_tab_anywhere(tab);

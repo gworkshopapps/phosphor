@@ -280,6 +280,9 @@ pub struct LayerState {
     pub transition: Option<Transition>,
     #[serde(skip)]
     pub active_clip: Option<u64>,
+    /// What the clip playing does at its end when it's from another layer's row (`Composition::keep_guest_clips`).
+    #[serde(skip)]
+    pub guest_end: ClipEnd,
     /// The playing clip's (or file's) own effects: they run before the layer's and follow the clip / file.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub clip_effects: Vec<EffectState>,
@@ -462,6 +465,7 @@ impl Default for LayerState {
             flash_return: None,
             transition: None,
             active_clip: None,
+            guest_end: ClipEnd::Layer,
             clip_effects: Vec::new(),
             clip_effects_from: crate::EffectsOwner::None,
         }

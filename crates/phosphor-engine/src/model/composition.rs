@@ -439,13 +439,15 @@ impl Composition {
         let group = layer.parent.and_then(|g| self.group(g));
         // Solo works inside a comp.
         let soloed_out = !layer.solo && self.layers.iter().any(|l| l.enabled && l.solo && self.comp_of(l) == self.comp_of(layer));
-        let clip_muted = layer.active_clip.is_some_and(|id| layer.clips.iter().any(|k| k.id == id && k.muted));
-        if self.sound_muted || !layer.enabled || soloed_out || group.is_some_and(|g| !g.enabled) || layer.muted || clip_muted {
+        let clip_muted = self.clip_on(layer).is_some_and(|k| k.muted);
+        // Its comp off = out of the show, sound too.
+        let comp = self.comps.iter().find(|c| Some(c.id) == self.comp_of(layer));
+        if comp.is_some_and(|c| !c.enabled) || self.sound_muted || !layer.enabled || soloed_out || group.is_some_and(|g| !g.enabled) || layer.muted || clip_muted {
             return 0.0;
         }
         let mut g = layer.volume * self.volume;
         if layer.volume_follows_opacity {
-            g *= layer.opacity * layer.group.gain(self.crossfader, self.fader_curve) * group.map_or(1.0, |g| g.opacity);
+            g *= layer.opacity * layer.group.gain(self.crossfader, self.fader_curve) * group.map_or(1.0, |g| g.opacity) * comp.map_or(1.0, |c| c.opacity);
         }
         g.max(0.0)
     }
@@ -549,8 +551,27 @@ impl Composition {
                 b.target.remap_ids(new_id);
             }
         }
-        layer.clip_effects_from = crate::EffectsOwner::None;
-        layer.active_clip = None;
+        // What it plays goes on in the copy, from the copy's own clip: that clip's mute, ending and effects count.
+        // (A clip from another layer's row isn't in the copy: its effects stay as the layer's own, where they can be
+        // seen and taken off.)
+        let playing = layer.playing_clip();
+        layer.active_clip = playing.and_then(new_id).filter(|id| layer.clips.iter().any(|c| c.id == *id));
+        layer.clip_effects_from = match (layer.active_clip, &layer.clip_effects_from) {
+            (Some(id), _) => crate::EffectsOwner::Clip(id),
+            (None, crate::EffectsOwner::File(p)) => crate::EffectsOwner::File(p.clone()),
+            (None, _) => {
+                let mut fx = std::mem::take(&mut layer.clip_effects);
+                fx.append(&mut layer.effects);
+                layer.effects = fx;
+                crate::EffectsOwner::None
+            }
+        };
+        // Its own previous picture = the copy's own.
+        if let SourceSpec::Feed { id, .. } = &mut layer.source
+            && let Some(new) = new_id(*id)
+        {
+            *id = new;
+        }
         layer.transition = None;
         layer
     }
@@ -742,7 +763,13 @@ impl Composition {
 
     /// Replaces a layer's clip row with a bank file's clips (fresh ids). Returns how many came in.
     pub fn import_bank(&mut self, layer: u64, json: &str) -> Result<usize, String> {
-        let clips: Vec<Clip> = serde_json::from_str(json).map_err(|e| format!("not a clip bank ({e})"))?;
+        let mut clips: Vec<Clip> = serde_json::from_str(json).map_err(|e| format!("not a clip bank ({e})"))?;
+        for c in &mut clips {
+            c.effects = self.adopt_effects(std::mem::take(&mut c.effects));
+            if let Some(own) = &mut c.own {
+                own.effects = self.adopt_effects(std::mem::take(&mut own.effects));
+            }
+        }
         let ids: Vec<u64> = clips.iter().map(|_| self.new_id()).collect();
         let l = self.layer_mut(layer).ok_or("that layer is gone")?;
         l.clips = clips.into_iter().zip(ids).map(|(c, id)| Clip { id, ..c }).collect();
@@ -776,12 +803,13 @@ impl Composition {
 
     /// Each movie playing on a layer remembers its settings in the media bin (call a few times a second).
     pub fn remember_media_settings(&mut self) {
-        for l in &self.layers {
+        let muted: Vec<bool> = self.layers.iter().map(|l| l.muted || self.clip_on(l).is_some_and(|k| k.muted)).collect();
+        for (i, l) in self.layers.iter().enumerate() {
             let SourceSpec::Movie { path: Some(path), .. } = &l.source else { continue };
             let Some(item) = self.media_bin.iter_mut().find(|m| m.path == *path) else { continue };
             // (Not its effects: a file dropped somewhere else shouldn't bring back an effect taken off here.)
             let settings = l.clip_settings_with(false);
-            let muted = l.muted || l.active_clip.is_some_and(|id| l.clips.iter().any(|k| k.id == id && k.muted));
+            let muted = muted[i];
             if item.settings.as_ref() != Some(&settings) || item.muted != muted {
                 item.settings = Some(settings);
                 item.muted = muted;
@@ -804,6 +832,7 @@ impl Composition {
             l.expire_transition(now);
             l.keep_clip_settings();
         }
+        self.keep_guest_clips();
     }
 
     /// Adds a file to the media bin (no duplicates). Returns true if it was new.
@@ -924,6 +953,11 @@ impl Composition {
         };
         comp.migrate();
         comp.normalize_groups();
+        // Which clip each layer plays isn't in the file: known again from whose effects are on it, so its mute, its
+        // ending and the autopilot go on as they were.
+        for l in &mut comp.layers {
+            l.active_clip = l.playing_clip();
+        }
         // A file whose id counter is behind its ids (hand-edited, made by another tool, an old bug): new things
         // would get ids that are already taken. The counter moves past every id in the file.
         if let Ok(tree) = serde_json::from_str::<serde_json::Value>(json) {

@@ -381,13 +381,15 @@ pub struct State {
     pub selected: Option<u64>,
     /// More layers selected with Shift / Cmd-click: edits to the selected layer go to these too (`run_multi_edit`).
     pub also_selected: Vec<u64>,
-    /// The selected layer as of the last frame (what changed since is copied to `also_selected`).
+    /// What was selected when the panels began (`begin_multi_edit`).
+    pub(crate) multi_selection: (Option<u64>, Vec<u64>),
+    /// The selected layer as the panels began (what they change is copied to `also_selected`).
     pub multi_before: Option<phosphor_engine::LayerState>,
     /// The clip last clicked in the grid (layer, slot): the Inspector shows its settings while that layer is selected.
     pub selected_clip: Option<(u64, usize)>,
     /// More clips selected with Shift / Cmd-click: changes to the selected clip's play settings go to these too.
     pub also_clips: Vec<(u64, usize)>,
-    /// The selected clip as of the last frame (`run_multi_edit`).
+    /// The selected clip as the panels began (`run_multi_edit`).
     pub clip_before: Option<phosphor_engine::Clip>,
     pub selected_surface: Option<u64>,
     /// Output windows by output id.

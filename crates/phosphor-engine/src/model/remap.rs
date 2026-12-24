@@ -60,8 +60,8 @@ impl Composition {
                 mods(&mut c.mods);
             }
         }
-        self.control_maps.retain_mut(|m| {
-            let index = match &mut m.target {
+        self.retain_controls(&mut |t| {
+            let index = match t {
                 ControlTarget::EffectParam { effect, index } if effects.contains(effect) => index,
                 ControlTarget::GeneratorParam { layer, index } if layers.contains(layer) => index,
                 _ => return true,

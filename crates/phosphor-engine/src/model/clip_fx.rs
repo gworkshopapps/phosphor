@@ -306,8 +306,12 @@ mod tests {
         c.sync_clip_effects();
         let wave = fx(&mut c, "wave");
         c.layer_mut(id).unwrap().clip_effects.push(wave.clone());
-        let mut back: Composition = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
-        assert_eq!(back.layer(id).unwrap().active_clip, None);
+        let k = &mut c.layer_mut(id).unwrap().clips[0];
+        (k.muted, k.at_end) = (true, ClipEnd::Next);
+        let mut back = Composition::from_json(&serde_json::to_string(&c).unwrap()).unwrap();
+        let l = back.layer(id).unwrap();
+        assert_eq!(l.active_slot(), Some(0), "it knows which clip plays");
+        assert_eq!((back.sound_gain(l), l.goes_on()), (0.0, Autopilot::Next), "still silent, still goes on to the next");
         back.sync_clip_effects();
         assert_eq!(back.layer(id).unwrap().clip_effects, vec![wave.clone()]);
         assert_eq!(back.layer(id).unwrap().clips[0].effects, vec![wave], "and they're the clip's");

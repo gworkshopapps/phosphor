@@ -25,7 +25,14 @@ impl Composition {
         }
         // Where a column after the deleted ones lands now (None = it was deleted).
         let moved = |c: usize| (!cols.contains(&c)).then(|| c - cols.iter().filter(|d| **d < c).count());
-        self.control_maps.retain_mut(|m| match &mut m.target {
+        for p in &mut self.lasers.projectors {
+            for c in cols.iter().rev() {
+                if *c < p.clips.len() {
+                    p.clips.remove(*c);
+                }
+            }
+        }
+        self.retain_controls(&mut |t| match t {
             ControlTarget::TriggerColumn(c) | ControlTarget::TriggerClip { slot: c, .. } => match moved(*c) {
                 Some(n) => {
                     *c = n;
@@ -54,7 +61,13 @@ mod tests {
         comp.control_maps.push(ControlMap::new(key("a"), ControlTarget::TriggerColumn(1)));
         comp.control_maps.push(ControlMap::new(key("b"), ControlTarget::TriggerColumn(4)));
         comp.control_maps.push(ControlMap::new(key("c"), ControlTarget::TriggerClip { layer: 3, slot: 3 }));
+        comp.lasers.projectors.push(crate::LaserProjector { clips: vec![1, 2, 3, 4, 5], ..Default::default() });
+        let widget = |c| crate::SurfaceWidget { bindings: vec![crate::Binding::new(ControlTarget::TriggerColumn(c))], ..Default::default() };
+        comp.surface.widgets = vec![widget(4), widget(1)];
         assert_eq!(comp.delete_columns(&[1, 2]), 2);
+        assert_eq!(comp.lasers.projectors[0].clips, [1, 4, 5], "laser looks move with them");
+        assert_eq!(comp.surface.widgets[0].bindings[0].target, ControlTarget::TriggerColumn(2), "so do Control Surface buttons");
+        assert!(comp.surface.widgets[1].bindings.is_empty());
         assert_eq!(comp.clip_columns, 3);
         assert_eq!(comp.layers[0].clips.iter().map(|c| c.id).collect::<Vec<_>>(), [100, 103, 104]);
         let targets: Vec<_> = comp.control_maps.iter().map(|m| m.target.clone()).collect();

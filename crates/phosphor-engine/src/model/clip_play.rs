@@ -126,6 +126,67 @@ impl Autopilot {
 /// Clips without an end (stills, generators, live) move on after this many beats when autopilot waits for the end.
 pub const AUTOPILOT_DEFAULT_BEATS: f32 = 16.0;
 
+impl Clip {
+    fn keep_settings(&mut self, now: ClipSettings) {
+        if self.own.as_ref() != Some(&now) {
+            self.own = Some(now);
+        }
+    }
+}
+
+impl ClipSettings {
+    /// Whatever differs between `was` and `now`, taken over; the rest stays.
+    pub fn take_changes(&mut self, was: &ClipSettings, now: &ClipSettings) {
+        macro_rules! take {
+            ($($f:ident),*) => { $(if was.$f != now.$f { self.$f.clone_from(&now.$f); })* };
+        }
+        take!(rate, direction, loop_in, loop_out, loop_beats, sync_beats, effects, with_effects);
+    }
+}
+
+impl Composition {
+    /// What `layer` shows now (source, values, motion, the clip effects on it) as a new clip in `slot`, which is the
+    /// one playing then. Nothing of a clip that was in the slot stays (its mute, picture, ending). False = no source.
+    pub fn store_current_as_clip(&mut self, layer: u64, slot: usize) -> bool {
+        let id = self.new_id();
+        let Some(l) = self.layer(layer).filter(|l| l.source != SourceSpec::None) else { return false };
+        let k = Clip { id, name: l.name.clone(), source: l.source.clone(), generator_values: l.generator_values.clone(), mods: l.generator_mods.clone(), effects: l.clip_effects.clone(), ..Default::default() };
+        let effects = self.adopt_effects(k.effects.clone());
+        let Some(l) = self.layer_mut(layer) else { return false };
+        *l.clip_slot_mut(slot) = Clip { effects: effects.clone(), ..k };
+        l.active_clip = Some(id);
+        l.clip_effects = effects;
+        l.clip_effects_from = EffectsOwner::Clip(id);
+        true
+    }
+
+    /// The clip playing on `layer`, whichever layer's row it's in (Plays on: Next layer / Next free layer).
+    pub fn clip_on<'a>(&'a self, layer: &'a LayerState) -> Option<&'a Clip> {
+        let id = layer.playing_clip()?;
+        layer.clips.iter().chain(self.layers.iter().flat_map(|l| &l.clips)).find(|k| k.id == id)
+    }
+
+    /// Each frame, for clips playing on another layer than their row's: changes made while one plays are saved into
+    /// it, and what it does at its end counts there too. ("Play the next clip" needs the row: not there.)
+    pub(crate) fn keep_guest_clips(&mut self) {
+        for i in 0..self.layers.len() {
+            let id = self.layers[i].active_clip.filter(|id| self.layers[i].clips.iter().all(|k| k.id != *id));
+            let home = id.and_then(|id| self.layers.iter().enumerate().find_map(|(li, l)| l.clips.iter().position(|k| k.id == id).map(|s| (li, s))));
+            let Some((li, slot)) = home else {
+                self.layers[i].guest_end = ClipEnd::Layer;
+                continue;
+            };
+            let k = &self.layers[li].clips[slot];
+            let (end, keeps) = (k.at_end, k.own.as_ref().map(|o| o.with_effects));
+            self.layers[i].guest_end = if end == ClipEnd::Next { ClipEnd::Layer } else { end };
+            if let Some(with_effects) = keeps {
+                let now = self.layers[i].clip_settings_with(with_effects);
+                self.layers[li].clips[slot].keep_settings(now);
+            }
+        }
+    }
+}
+
 impl LayerState {
     /// The layer's playback settings, as a clip keeps them (a clip's effects are its own chain, `Clip::effects`).
     pub fn clip_settings(&self) -> ClipSettings {
@@ -174,12 +235,17 @@ impl LayerState {
         n
     }
 
+    /// The clip playing now, when it's one of this layer's own row.
+    fn own_playing_clip(&self) -> Option<&Clip> {
+        self.playing_clip().and_then(|id| self.clips.iter().find(|k| k.id == id))
+    }
+
     /// What the movie clip playing now does at its end, by its own choice (`Layer` = it has none).
     pub fn clip_end(&self) -> ClipEnd {
         if !matches!(self.source, SourceSpec::Movie { .. }) {
             return ClipEnd::Layer;
         }
-        self.playing_clip().and_then(|id| self.clips.iter().find(|k| k.id == id)).map_or(ClipEnd::Layer, |k| k.at_end)
+        self.own_playing_clip().map_or(self.guest_end, |k| k.at_end)
     }
 
     /// Does the movie playing now loop, and if not, does it go black at its end: (loop, black). The clip's own
@@ -215,9 +281,7 @@ impl LayerState {
         let Some(slot) = self.active_slot() else { return };
         let Some(with_effects) = self.clips[slot].own.as_ref().map(|o| o.with_effects) else { return };
         let now = self.clip_settings_with(with_effects);
-        if self.clips[slot].own.as_ref() != Some(&now) {
-            self.clips[slot].own = Some(now);
-        }
+        self.clips[slot].keep_settings(now);
     }
 
     /// The slot of the clip on the layer now.
@@ -235,6 +299,8 @@ impl LayerState {
                 self.stop(now, secs);
                 true
             }
+            // A second flash while one is held: what was on before the first comes back at the end, not the first flash.
+            TriggerMode::Flash if !is_active && self.flash_return.is_some() && self.active_slot().is_some_and(|s| self.clips[s].trigger == TriggerMode::Flash) => self.trigger_clip(slot, now, secs),
             TriggerMode::Flash if !is_active => {
                 self.flash_return = Some(Box::new(Clip {
                     id: self.active_clip.unwrap_or(0),

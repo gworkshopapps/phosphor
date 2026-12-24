@@ -235,6 +235,7 @@ impl PhosphorApp {
                 also_clips: Vec::new(),
                 clip_before: None,
                 also_selected: Vec::new(),
+                multi_selection: Default::default(),
                 multi_before: None,
                 selected_surface: None,
                 comp,
