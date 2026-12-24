@@ -1291,7 +1291,7 @@ impl State {
     }
 
     /// Puts a layer's movie back at its start point (in point, or out point playing backwards).
-    fn restart_movie(&mut self, layer: u64) {
+    pub(crate) fn restart_movie(&mut self, layer: u64) {
         let position = self.core.lock().media.position(layer);
         if let (Some((_, dur)), Some(l)) = (position, self.comp.layer(layer)) {
             let t = l.start_point(dur, self.comp.bpm);

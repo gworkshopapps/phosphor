@@ -899,7 +899,6 @@ impl MediaManager {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = layer;
             None
         }
     }
@@ -941,7 +940,11 @@ impl MediaManager {
     }
 
     /// How many times a layer's movie has played through (None = not a movie).
-    pub fn passes(&self, layer: u64) -> Option<u64> {
+    /// (None too while `source` is still being opened: the player there is the one before it.)
+    pub fn passes(&self, layer: u64, source: &SourceSpec) -> Option<u64> {
+        if self.loaded.get(&layer) != Some(source) {
+            return None;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             return self.players.get(&layer).filter(|p| p.duration().is_some()).map(|p| p.passes());

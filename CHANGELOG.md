@@ -11,6 +11,8 @@ What changed in each Phosphor release, newest first. Downloads are on the
 - Several clips selected with Shift-click: a change in the right-click menu now goes to all of them, as it already did
   in the Inspector.
 - "Keep speed, loop and direction" keeps Loop on or off too. Until now two clips on one layer always shared it.
+- Autopilot and collections set to move on "at the end" do so when the movie really ends. Some movies moved on after 16
+  beats instead, or not at all.
 - Clips show a small mark when they have their own "At the end".
 - The clip settings' lists are no longer cut off at the edge of a narrow Inspector.
 - Cameras on Windows and Linux: a camera that can't be opened says in plain words what to check.

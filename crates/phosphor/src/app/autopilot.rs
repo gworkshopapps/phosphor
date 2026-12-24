@@ -15,6 +15,19 @@ pub struct AutoRun {
     passes: Option<u64>,
 }
 
+impl AutoRun {
+    /// Has the movie come to its end since this clip started? None = there's no movie to ask (a picture, or one still
+    /// opening). A movie opens a moment after its clip starts, so its count begins when it's first seen; one opened
+    /// again (its file moved) begins at nothing again. (Counted from the clip's first frame, "next" waited 16 beats
+    /// however short the movie was, and cut a longer one off: 2026-12-23.)
+    fn movie_ended(&mut self, passes: Option<u64>) -> Option<bool> {
+        let now = passes?;
+        let from = self.passes.map_or(now, |p| p.min(now));
+        self.passes = Some(from);
+        Some(now > from)
+    }
+}
+
 /// The file a layer is showing, if it's a movie or picture.
 fn source_file(layer: &phosphor_engine::LayerState) -> Option<&str> {
     match &layer.source {
@@ -27,11 +40,11 @@ impl State {
     /// Moves autopilot layers on when their clip is done. Call once per frame.
     pub(crate) fn run_autopilot(&mut self, now: f64) {
         let beats = self.clock.beats(now);
-        let mut fire: Vec<(u64, usize)> = Vec::new();
+        let mut fire: Vec<(u64, usize, bool)> = Vec::new();
         let mut clear: Vec<u64> = Vec::new();
         self.run_collections(now, beats);
         for layer in self.comp.layers.iter().filter(|l| l.goes_on() != phosphor_engine::Autopilot::Off && l.collection.is_none()) {
-            let passes = self.core.lock().media.passes(layer.id);
+            let passes = self.core.lock().media.passes(layer.id, &layer.source);
             let run = self.autopilot.entry(layer.id).or_default();
             if run.clip != layer.active_clip {
                 *run = AutoRun { clip: layer.active_clip, file: None, launched: None, started_beats: beats, passes };
@@ -45,10 +58,11 @@ impl State {
                 run.started_beats = beats;
             }
             let played = beats - run.started_beats;
+            let ended = run.movie_ended(passes);
             let due = if layer.autopilot != phosphor_engine::Autopilot::Off && layer.autopilot_beats > 0.0 {
                 played >= layer.autopilot_beats as f64
-            } else if let (Some(now_passes), Some(at_start)) = (passes, run.passes) {
-                now_passes > at_start
+            } else if let Some(ended) = ended {
+                ended
             } else {
                 played >= phosphor_engine::AUTOPILOT_DEFAULT_BEATS as f64
             };
@@ -62,13 +76,18 @@ impl State {
             // A cheap random number is plenty for "pick another clip".
             let pick = ((now * 7919.0).fract() * 0.618_034 + (beats * 0.137).fract()).fract() as f32;
             if let Some(slot) = layer.autopilot_next_but(pick, |c| self.comp.is_skipped(&c.source)) {
-                fire.push((layer.id, slot));
+                fire.push((layer.id, slot, ended == Some(true) && !layer.ending().0));
             }
             // Wait for the new clip (or, if the same one is picked again, a fresh count).
-            *run = AutoRun { clip: layer.active_clip, file: None, launched: None, started_beats: beats, passes: self.core.lock().media.passes(layer.id) };
+            *run = AutoRun { clip: layer.active_clip, file: None, launched: None, started_beats: beats, passes: self.core.lock().media.passes(layer.id, &layer.source) };
         }
-        for (layer, slot) in fire {
+        for (layer, slot, at_its_end) in fire {
+            let before = self.comp.layer(layer).map(|l| l.source.clone());
             self.comp.trigger_clip(layer, slot, now as f32);
+            // The next clip shows the same movie (or is the only one): that stands at its end, so it starts again.
+            if at_its_end && before.as_ref() == self.comp.layer(layer).map(|l| &l.source) {
+                self.restart_movie(layer);
+            }
         }
         // Played once: empty the layer (with the launch fade, if Fade is on).
         let secs = if self.comp.launch.fade { self.comp.launch.fade_secs } else { 0.0 };
@@ -91,7 +110,7 @@ impl State {
         for layer in self.comp.layers.iter().filter(|l| l.collection.is_some() && l.enabled) {
             let Some(name) = layer.collection.as_deref() else { continue };
             let file = source_file(layer).map(str::to_string);
-            let passes = self.core.lock().media.passes(layer.id);
+            let passes = self.core.lock().media.passes(layer.id, &layer.source);
             let run = self.autopilot.entry(layer.id).or_default();
             // You put something else on this layer (a clip, a file): it stops following the collection.
             if run.launched.is_some() && file != run.launched {
@@ -102,13 +121,14 @@ impl State {
                 *run = AutoRun { clip: None, file: file.clone(), launched: run.launched.clone(), started_beats: beats, passes };
             }
             let in_it = file.as_deref().is_some_and(|f| self.comp.collection_items(name).iter().any(|&i| self.comp.media_bin[i].path == f));
+            let ended = run.movie_ended(passes);
             let due = if !in_it {
                 // Not showing one of its files yet (just picked, or the collection changed): start now.
                 true
             } else if layer.autopilot_beats > 0.0 {
                 beats - run.started_beats >= layer.autopilot_beats as f64
-            } else if let (Some(now_passes), Some(at_start)) = (passes, run.passes) {
-                now_passes > at_start
+            } else if let Some(ended) = ended {
+                ended
             } else {
                 beats - run.started_beats >= phosphor_engine::AUTOPILOT_DEFAULT_BEATS as f64
             };
@@ -150,5 +170,27 @@ impl State {
                 l.name = keep;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_movies_end_counts_from_when_it_opened() {
+        let mut run = AutoRun::default();
+        // Still opening: nothing to say.
+        assert_eq!(run.movie_ended(None), None);
+        assert_eq!(run.movie_ended(Some(0)), Some(false));
+        assert_eq!(run.movie_ended(Some(1)), Some(true));
+        // One that has been playing already (its clip pressed again): only its next end counts.
+        let mut run = AutoRun::default();
+        assert_eq!(run.movie_ended(Some(3)), Some(false));
+        assert_eq!(run.movie_ended(Some(4)), Some(true));
+        // Opened again: from nothing.
+        let mut run = AutoRun { passes: Some(5), ..AutoRun::default() };
+        assert_eq!(run.movie_ended(Some(0)), Some(false));
+        assert_eq!(run.movie_ended(Some(1)), Some(true));
     }
 }
