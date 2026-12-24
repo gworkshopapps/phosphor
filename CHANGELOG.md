@@ -4,6 +4,15 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.88 (unreleased)
+Recordings and streams have their sound in step with the picture, and damaged projects open.
+
+- The sound in recordings and streams is in step with the picture. On some computers it came up to 0.2 s late.
+- Recordings and streams no longer crackle when the computer is busy, and long recordings stay whole.
+- Clips keep an even pitch: their sound is only nudged when it's really out of step with the picture.
+- A project or venue with damaged slice groups opens repaired. Before, the Mapping Studio could end Phosphor.
+- Slices and masks whose group is missing are back in the Mapping Studio's list.
+
 ## 0.5.87 (2026-12-24)
 Sound that goes away comes back by itself.
 
