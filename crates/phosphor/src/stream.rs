@@ -460,6 +460,13 @@ pub struct Streamer {
     program_feed: Option<crate::stream_audio::ProgramFeed>,
 }
 
+/// How many pictures may wait to be written: a second or so at 1080p, and never more than 256 MB in all. FFmpeg takes
+/// none while it starts, and later none that are further ahead than the sound, which is handed over 0.1 s late
+/// (`stream_audio`): with room for only four, pictures were lost all along.
+fn queue_len(width: u32, height: u32) -> usize {
+    (256_000_000 / (width as usize * height as usize * 4).max(1)).clamp(8, 32)
+}
+
 /// How much later than it's mixed Phosphor's own sound goes into a stream or recording (seconds). Both count from the
 /// same moment (`ProgramFeed::begin`, `Timeline::begin`).
 #[cfg(not(target_arch = "wasm32"))]
@@ -702,7 +709,7 @@ impl Streamer {
             let _ = w.join();
         }
         let mut writer = crate::media::video::hap_encode::HapWriter::create(&path, width, height, fps, kind)?;
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Msg>(4);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Msg>(queue_len(width, height));
         let shared = self.shared.clone();
         let handle = std::thread::Builder::new()
             .name("phosphor-hap-record".into())
@@ -907,7 +914,7 @@ impl Streamer {
                 }
             });
         }
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Msg>(4);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Msg>(queue_len(width, height));
         std::thread::Builder::new()
             .name("phosphor-stream".into())
             .spawn(move || {
@@ -1156,7 +1163,7 @@ mod record_tests {
     fn picture_and_sound_of_a_recording_are_together() {
         let Some(ffmpeg) = ffmpeg_path() else { return };
         let path = std::env::temp_dir().join(format!("phosphor-sync-test-{}.mp4", std::process::id())).to_string_lossy().to_string();
-        let (w, h) = (640, 360);
+        let (w, h) = (1920, 1080);
         let settings = StreamSettings { destination: Destination::File, file_path: path.clone(), fps: 30, height: 0, audio_device: -1, program_sound: true, ..Default::default() };
         let mut s = Streamer::new(settings);
         let clock = std::time::Instant::now();
@@ -1181,6 +1188,8 @@ mod record_tests {
             std::thread::sleep(std::time::Duration::from_millis(8));
             now = clock.elapsed().as_secs_f64();
         }
+        let dropped = s.shared.lock().unwrap().dropped;
+        assert!(dropped == 0, "{dropped} pictures lost");
         s.stop_and_wait();
         let read = |args: &[&str]| crate::os::command(&ffmpeg).args(["-v", "error", "-i", &path]).args(args).arg("-").output().unwrap().stdout;
         let gray = read(&["-vf", "scale=1:1,format=gray", "-f", "rawvideo"]);

@@ -18,6 +18,26 @@ use crate::sound_link::{Ended, LASTED, wait_before};
 const AHEAD: f64 = 0.12;
 /// Picture and sound further apart than this (seconds) → the sound jumps to the picture.
 const DRIFT: f64 = 0.15;
+/// Less than that is closed by playing the sound a touch slower or faster (at most this much: a sixth of a semitone):
+/// a hitch at the start left the sound up to 0.15 s ahead of the picture for as long as the clip played (2026-12-24).
+const STEER: f64 = 0.01;
+
+/// How far the sound is ahead of the picture, evened out, and the speed that closes the gap.
+#[derive(Default)]
+struct Steering {
+    ahead: f64,
+    on: bool,
+}
+
+impl Steering {
+    /// `ahead` = seconds the sound is ahead now, asked once per decoded block of `secs`. Gives how much slower to
+    /// play it (0.01 = 1 % slower, below 0 = faster).
+    fn slower(&mut self, ahead: f64, secs: f64) -> f64 {
+        self.ahead += (ahead - self.ahead) * (secs / 0.5).min(1.0);
+        self.on = self.ahead.abs() > if self.on { 0.003 } else { 0.012 };
+        if self.on { (self.ahead / 3.0).clamp(-STEER, STEER) } else { 0.0 }
+    }
+}
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 /// The output device by name (`None` = the Mac's default) and a counter that moves when it changes.
@@ -720,6 +740,7 @@ impl Track {
         let mut trim_to: Option<f64> = None;
         let mut generation = 0;
         let mut at_end = false;
+        let mut steering = Steering::default();
         while !clip.quit.load(Ordering::Relaxed) {
             let f = clip.follow.lock().map(|f| *f).unwrap_or_default();
             // Another output at another rate: from here on at that one (the old samples would sound too high or low).
@@ -768,6 +789,7 @@ impl Track {
                 next_t = Some(target);
                 trim_to = Some(target);
                 res = None;
+                steering = Steering::default();
                 at_end = false;
                 continue;
             }
@@ -814,6 +836,7 @@ impl Track {
                 log::warn!("{}: can't play this sound format", self.path);
                 return;
             };
+            r.slower = heard.map_or(0.0, |h| steering.slower((h - f.pos) / f.rate, dur / f.rate));
             let Some(samples) = r.run(&self.frame) else { continue };
             let mut skip = 0;
             if let Some(target) = trim_to {
@@ -902,11 +925,13 @@ struct Resampler {
     pos: f64,
     /// The last source frame, for interpolating across frame boundaries.
     carry: Option<[f32; 2]>,
+    /// This much slower (0.01 = 1 %), to bring the sound back to the picture (`Steering`).
+    slower: f64,
 }
 
 impl Resampler {
     fn new(f: &ff::frame::Audio, dst_rate: u32) -> Option<Self> {
-        Some(Self { src: (f.format(), f.rate(), f.channels() as i32), dst_rate, pos: 0.0, carry: None })
+        Some(Self { src: (f.format(), f.rate(), f.channels() as i32), dst_rate, pos: 0.0, carry: None, slower: 0.0 })
     }
 
     fn matches(&self, f: &ff::frame::Audio) -> bool {
@@ -922,10 +947,15 @@ impl Resampler {
             return Some(Vec::new());
         }
         let src_rate = self.src.1.max(1) as f64;
-        let step = src_rate / self.dst_rate.max(1) as f64;
-        if (step - 1.0).abs() < 1e-6 {
+        let mut step = src_rate / self.dst_rate.max(1) as f64;
+        let as_is = (step - 1.0).abs() < 1e-6 && self.slower == 0.0;
+        if as_is && (self.carry.is_none() || self.pos == 1.0) {
+            // (Kept in case it's to be steered from the next block on.)
+            self.carry = Some([stereo[n * 2 - 2], stereo[n * 2 - 1]]);
+            self.pos = 1.0;
             return Some(stereo);
         }
+        step *= 1.0 - self.slower;
         // Source frames available: carry (index -1) then this frame's 0..n.
         let at = |i: i64| -> [f32; 2] {
             if i < 0 {
@@ -937,6 +967,11 @@ impl Resampler {
         };
         let mut out = Vec::with_capacity((n as f64 / step) as usize + 2);
         let mut pos = self.pos - 1.0; // relative to the carry frame at -1
+        if as_is {
+            // Steering is over: this block ends exactly on a sample, and the next ones go through untouched.
+            let count = (n as f64 - pos).floor().max(1.0);
+            step = (n as f64 - pos) / count;
+        }
         while pos < (n - 1) as f64 {
             let i = pos.floor();
             let t = (pos - i) as f32;
@@ -945,7 +980,7 @@ impl Resampler {
             out.push(a[1] + (b[1] - a[1]) * t);
             pos += step;
         }
-        self.pos = pos - (n - 1) as f64;
+        self.pos = if as_is { 1.0 } else { pos - (n - 1) as f64 };
         self.carry = Some(at(n as i64 - 1));
         Some(out)
     }
@@ -1377,6 +1412,56 @@ mod tests {
 #[cfg(test)]
 mod resample_tests {
     use super::*;
+
+    /// A sound that starts 0.12 s ahead of (or behind) the picture comes back to it without a jump or a click.
+    #[test]
+    fn sound_comes_back_to_the_picture() {
+        // Each sample's value is its own time.
+        const RATE: u32 = 48_000;
+        let secs = 40u32;
+        let data: Vec<u8> = (0..secs * RATE).flat_map(|i| ((i as f64 / (secs * RATE) as f64 * 65_535.0 - 32_768.0) as i16).to_le_bytes()).collect();
+        let mut wav: Vec<u8> = b"RIFF".to_vec();
+        wav.extend((36 + data.len() as u32).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend([1u16, 1].iter().flat_map(|v| v.to_le_bytes()));
+        wav.extend([RATE, RATE * 2].iter().flat_map(|v| v.to_le_bytes()));
+        wav.extend([2u16, 16].iter().flat_map(|v| v.to_le_bytes()));
+        wav.extend(b"data");
+        wav.extend((data.len() as u32).to_le_bytes());
+        wav.extend(data);
+        let path = std::env::temp_dir().join(format!("phosphor-steer-{}.wav", std::process::id()));
+        std::fs::write(&path, wav).unwrap();
+        let time = |v: f32| (v as f64 * 32_768.0 + 32_768.0) / 65_535.0 * secs as f64;
+        for off in [0.12, -0.12] {
+            let mut track = Track::open(path.to_str().unwrap()).expect("a wav");
+            let (mut steering, mut res) = (Steering::default(), None);
+            // (Decoded and heard block by block, as `run` does, the picture's clock going by what was heard.)
+            let (mut heard, mut last, mut worst_step) = (0u64, None::<f64>, 0f64);
+            let (mut apart, mut blocks) = (off, 0);
+            while heard < 30 * RATE as u64 && track.next_frame().is_some() {
+                let picture = heard as f64 / RATE as f64;
+                let r = res.get_or_insert_with(|| Resampler::new(&track.frame, RATE).unwrap());
+                r.slower = steering.slower(apart, track.frame.samples() as f64 / RATE as f64);
+                let out = r.run(&track.frame).unwrap();
+                for s in out.chunks_exact(2) {
+                    let t = time(s[0]);
+                    worst_step = worst_step.max(last.map_or(0.0, |l| (t - l).abs()));
+                    last = Some(t);
+                }
+                if blocks == 0 {
+                    assert!((time(out[0]) - picture).abs() < 0.002);
+                }
+                blocks += 1;
+                heard += out.len() as u64 / 2;
+                apart = last.unwrap() + off - heard as f64 / RATE as f64;
+            }
+            assert!(apart.abs() < 0.008, "started {off} s apart, still {apart:.3} s after 30 s");
+            assert!(worst_step < 0.0025, "a jump of {worst_step:.4} s in the sound");
+            assert_eq!(res.unwrap().slower, 0.0, "in place: played as it is");
+        }
+        let _ = std::fs::remove_file(path);
+    }
 
     fn i16_frame(samples: usize, rate: u32) -> ff::frame::Audio {
         let mut f = ff::frame::Audio::new(ff::format::Sample::I16(ff::format::sample::Type::Packed), samples, ff::ChannelLayout::STEREO);
