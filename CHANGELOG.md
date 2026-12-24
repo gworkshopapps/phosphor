@@ -4,6 +4,63 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.86 (2026-12-24)
+Every button, menu entry and setting was checked against the words on it. These are the ones that didn't do what they
+said.
+
+Clips and layers
+- A project opened again knows which clips were playing: a muted clip stays silent, and "At the end" and autopilot go
+  on from there.
+- With several layers selected, only what you change by hand goes to all of them. Cues, clips, pads and the timeline
+  no longer copy their changes, and the other layers keep their own clip effects, dials and position.
+- With several clips selected, opacity goes to all of them, and changing one setting leaves their other settings alone.
+- Clips played on another layer, and copies of a layer, keep their mute, their ending and their look.
+- Deleting a column moves laser looks and links along with the clips.
+- Collections keep going when Launch is set to the next beat or bar, and Stop puts the layer's autopilot back.
+- A comp that's switched off no longer plays its sound.
+- "PREVIEW · not live", Go live and Take out follow groups, comps and solo.
+- "Match the beat of every movie here" reaches clips that share a file.
+
+Cues, controllers and the Control Surface
+- A button held from MIDI, OSC or a phone stays held until you let go.
+- Going back to a cue or a song takes off the effects that were added after it.
+- Blackout reaches frozen outputs and a Phosphor that follows this one.
+- `Phosphor ctl blackout` works.
+- Lights on controllers follow limits, curves and laser looks.
+
+Mapping, outputs, lasers and lights
+- Meshes with up to 16 columns and rows keep all of them when their settings show.
+- Slices and masks selected together move, change and duplicate together. Locked ones stay where they are.
+- Window, Open window and Send to switch an output on that was off.
+- Playing a DMX recording switches Send on.
+- A deleted laser look stays dark and is shown as "(removed look)".
+- Align, Fill, Mirror and Reset corners work on meshes, curves and moved slices.
+- An .obj file chosen again after you edited it shows its new shape.
+
+Recording, streaming and files
+- "Also record a copy" keeps the whole recording when a stream reconnects.
+- The stream key is hidden while you stream.
+- Changing the canvas size while recording or streaming ends the recording properly and says so.
+- Export Show never replaces a folder it didn't make. It also takes output
+  backgrounds, timeline sound, 3D models and laser files along.
+- Opening a packed show or a Trace drawing asks first when your work isn't saved.
+- Unlocking the controls brings your own panels back, also after a restart.
+- Text layers: edits can be undone and count as changes to save.
+- Imports from Resolume and MadMapper say what was left out.
+
+Designer, patches and effects
+- Two Designer comps no longer change each other's numbers.
+- Wires stay on their setting when boxes are added, wrapped, copied or deleted.
+- The Shader Editor keeps the last edit when you quickly pick another shader.
+- An ISF file edited outside Phosphor keeps the settings of the layers that use it.
+- The Explorer shows all effects, not only the first 96.
+- Copy and paste work in the patch editor.
+
+Also
+- When the graphics card stops answering, Phosphor on Windows and Linux waits quietly instead of piling up work.
+- The website is now phosphorvj.com. The app's links go there.
+- The new texts are translated into all twelve languages.
+
 ## 0.5.85 (2026-12-23)
 - Each movie clip can have its own "At the end": loop, stay on the last picture, go black, or play the next clip. It's
   in the clip's right-click menu and in the Inspector. "As the layer" (the default) works as before, so your projects
