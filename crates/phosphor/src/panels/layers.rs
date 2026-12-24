@@ -596,11 +596,12 @@ pub(crate) fn layer_card(
 /// What a layer can show another's picture from: (id, name, is a layer (has a "before its effects" picture too)).
 pub(crate) fn feed_choices(comp: &phosphor_engine::Composition) -> Vec<(u64, String, bool)> {
     std::iter::once((MASTER_ID, "Program (feedback)".to_string(), false))
+        // (The Designer's hidden layers aren't yours to pick.)
         // Every comp (`source_picker` leaves out the layer's own: a comp fed into itself drew nothing and the movies
         // in it stopped; owner, 2026-11-14. Per layer, since the Stack lists every comp's layers).
         .chain(comp.comps.iter().filter(|_| comp.comps.len() > 1).map(|c| (c.id, format!("Comp: {}", c.name), false)))
-        .chain(comp.groups.iter().map(|g| (g.id, g.name.clone(), false)))
-        .chain(comp.layers.iter().rev().map(|l| (l.id, l.name.clone(), true)))
+        .chain(comp.groups.iter().filter(|g| !g.designer).map(|g| (g.id, g.name.clone(), false)))
+        .chain(comp.layers.iter().rev().filter(|l| !l.designer).map(|l| (l.id, l.name.clone(), true)))
         .collect()
 }
 

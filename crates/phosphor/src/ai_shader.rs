@@ -37,6 +37,11 @@ pub fn load_key() -> Option<String> {
     {
         return Some(k.trim().to_string());
     }
+    stored_key()
+}
+
+/// The key saved on this computer.
+fn stored_key() -> Option<String> {
     if cfg!(target_os = "macos") {
         let out = crate::os::command("/usr/bin/security").args(["find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"]).stderr(Stdio::null()).output().ok()?;
         let k = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -63,7 +68,13 @@ pub fn store_key(key: &str) -> Result<(), String> {
             let _ = stdin.write_all(line.as_bytes());
         }
         let _ = child.wait();
-        return Ok(());
+        // (The tool says little about how it went: look.)
+        return match (stored_key(), key) {
+            (None, "") => Ok(()),
+            (Some(k), key) if k == key => Ok(()),
+            (_, "") => Err("The key is still in the Keychain: remove it with Keychain Access".into()),
+            _ => Err("The Keychain didn't take the key".into()),
+        };
     }
     let path = key_file().ok_or("no settings folder")?;
     if key.is_empty() {

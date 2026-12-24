@@ -626,3 +626,22 @@ pub(crate) fn colour_button(ui: &mut egui::Ui, rgb: &mut [f32]) -> bool {
     }
     changed
 }
+
+/// Whether the copy and the paste keys were pressed this frame (taken, so nothing else acts on them). The system
+/// hands them over as Copy and Paste events; a bench presses the keys themselves.
+pub(crate) fn clipboard_keys(i: &mut egui::InputState) -> (bool, bool) {
+    let key = |i: &mut egui::InputState, k| i.consume_key(egui::Modifiers::COMMAND, k);
+    let (mut copy, mut paste) = (key(i, egui::Key::C), key(i, egui::Key::V));
+    i.events.retain(|e| match e {
+        egui::Event::Copy => {
+            copy = true;
+            false
+        }
+        egui::Event::Paste(_) => {
+            paste = true;
+            false
+        }
+        _ => true,
+    });
+    (copy, paste)
+}

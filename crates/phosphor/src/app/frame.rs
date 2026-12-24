@@ -46,6 +46,13 @@ impl PhosphorApp {
         if let Some(engine) = self.state.core.lock().engine.as_mut() {
             self.state.isf.poll(engine);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        for (id, old) in self.state.isf.changed_settings() {
+            if let Some(d) = phosphor_engine::shaders::effect(&id).or_else(|| phosphor_engine::shaders::generator(&id)) {
+                let new: Vec<(&str, f32)> = d.params.iter().map(|p| (p.name, p.default)).collect();
+                self.state.comp.remap_params(&id, &old, &new);
+            }
+        }
         crate::explorer::load_user_shaders(&mut self.state);
         crate::explorer::poll_compiles(&mut self.state);
         #[cfg(not(target_arch = "wasm32"))]
@@ -349,6 +356,7 @@ impl PhosphorApp {
         };
         if due {
             self.render(now);
+            self.state.comp.let_go_events(&mut self.state.fired);
         }
         if self.state.offline.is_some() {
             self.state.run_offline();

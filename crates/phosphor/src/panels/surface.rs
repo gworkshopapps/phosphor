@@ -681,7 +681,8 @@ fn group_editor(ui: &mut egui::Ui, ids: &[u64], sf: &phosphor_engine::ControlSur
 fn designer_keys(ui: &egui::Ui, picked: &[u64], all_locked: bool, copied: bool, snap: bool, under_pointer: Option<(f32, f32)>) -> Option<Act> {
     use egui::{Key, Modifiers};
     ui.ctx().input_mut(|i| {
-        if copied && i.consume_key(Modifiers::COMMAND, Key::V) && let Some((x, y)) = under_pointer {
+        let (copy, paste) = crate::ui::clipboard_keys(i);
+        if copied && paste && let Some((x, y)) = under_pointer {
             return Some(Act::Paste(x, y));
         }
         if i.consume_key(Modifiers::COMMAND, Key::A) {
@@ -699,7 +700,7 @@ fn designer_keys(ui: &egui::Ui, picked: &[u64], all_locked: bool, copied: bool, 
         if i.consume_key(Modifiers::COMMAND, Key::D) {
             return Some(Act::Duplicate(picked.to_vec()));
         }
-        if i.consume_key(Modifiers::COMMAND, Key::C) {
+        if copy {
             return Some(Act::Copy(picked.to_vec()));
         }
         if i.consume_key(Modifiers::COMMAND, Key::L) {

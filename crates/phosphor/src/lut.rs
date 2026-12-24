@@ -46,6 +46,15 @@ fn three<'a>(mut w: impl Iterator<Item = &'a str>) -> Option<[f32; 3]> {
 
 impl Lut {
     /// The color this table gives `c` (0..1 RGB), blending between its entries (trilinear).
+    /// The one that changes nothing.
+    pub fn identity() -> Lut {
+        let mut data = Vec::with_capacity(8);
+        for i in 0..8 {
+            data.push([(i & 1) as f32, (i >> 1 & 1) as f32, (i >> 2 & 1) as f32]);
+        }
+        Lut { size: 2, data }
+    }
+
     pub fn sample(&self, c: [f32; 3]) -> [f32; 3] {
         let n = self.size;
         let f = c.map(|v| v.clamp(0.0, 1.0) * (n - 1) as f32);

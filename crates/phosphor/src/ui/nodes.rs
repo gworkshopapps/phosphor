@@ -95,6 +95,15 @@ pub(crate) trait Graph {
     fn paste(&mut self, _text: &str, _at: [f32; 2]) -> Vec<u32> {
         Vec::new()
     }
+    /// Whether a box can be put on the wire into `to`'s input `input` (`insert_menu` has something to offer).
+    fn insertable(&self, _to: u32, _input: usize) -> bool {
+        false
+    }
+    /// Copies boxes `ids` a little down and right with the wires among them, for a graph without `clip`: the new
+    /// ids. None = it has no way of its own (each is duplicated).
+    fn duplicate_many(&mut self, _ids: &[u32]) -> Option<Vec<u32>> {
+        None
+    }
     /// How many of the last `inputs` sit beside the settings rows (one a row, top to bottom) instead of in input
     /// rows of their own: a patch's settings, each a number input.
     fn body_ports(&self, _id: u32) -> usize {
@@ -315,8 +324,10 @@ pub(crate) fn node_canvas(ui: &mut egui::Ui, graph: &mut dyn Graph, key: &str) -
             changed = true;
         }
         // Cmd+C copies the selection (within the app; it works between patches), Cmd+V pastes it at the pointer.
-        let (copy, paste) = ui.input(|i| (i.modifiers.command && i.key_pressed(egui::Key::C), i.modifiers.command && i.key_pressed(egui::Key::V)));
+        let (copy, paste) = ui.input_mut(super::clipboard_keys);
         if copy && let Some(text) = graph.clip(&selected) {
+            // (On the system's clipboard too: with nothing on it, the paste keys never arrive.)
+            ui.ctx().copy_text(text.clone());
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("node_clipboard"), text));
         }
         if paste && let Some(text) = ui.ctx().data(|d| d.get_temp::<String>(egui::Id::new("node_clipboard"))) {
@@ -427,7 +438,8 @@ pub(crate) fn node_canvas(ui: &mut egui::Ui, graph: &mut dyn Graph, key: &str) -
                     ui.close();
                 }
             }
-            if command(ui, label(icon::COPY, "Duplicate")).clicked() {
+            // (One Output only.)
+            if (removable || graph.has_output(n)) && command(ui, label(icon::COPY, "Duplicate")).clicked() {
                 duplicate = Some(n);
                 ui.close();
             }
@@ -528,12 +540,14 @@ pub(crate) fn node_canvas(ui: &mut egui::Ui, graph: &mut dyn Graph, key: &str) -
                 ui.close();
             }
         } else if let Some((to, input)) = on_wire {
-            super::heading(ui, "Put a box on this wire");
-            if graph.insert_menu(ui, to, input) {
-                changed = true;
-                ui.close();
+            if graph.insertable(to, input) {
+                super::heading(ui, "Put a box on this wire");
+                if graph.insert_menu(ui, to, input) {
+                    changed = true;
+                    ui.close();
+                }
+                ui.separator();
             }
-            ui.separator();
             if danger_button(ui, label(icon::SCISSORS, "Unplug")).clicked() {
                 graph.disconnect(to, input);
                 changed = true;
@@ -568,11 +582,14 @@ pub(crate) fn node_canvas(ui: &mut egui::Ui, graph: &mut dyn Graph, key: &str) -
                     selected = new;
                 }
             }
-            None => {
-                for d in &duplicate_many {
-                    graph.duplicate(*d);
+            None => match graph.duplicate_many(&duplicate_many) {
+                Some(new) => selected = new,
+                None => {
+                    for d in &duplicate_many {
+                        graph.duplicate(*d);
+                    }
                 }
-            }
+            },
         }
         changed = true;
     }

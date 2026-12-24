@@ -645,7 +645,7 @@ pub fn all_targets(comp: &Composition) -> Vec<(ControlTarget, String)> {
             let Some(desc) = shaders::effect(&fx.effect) else { continue };
             out.push((ControlTarget::EffectEnabled(fx.id), format!("{prefix} · {} on/off", desc.name)));
             out.push((ControlTarget::EffectMix(fx.id), format!("{prefix} · {} mix", desc.name)));
-            for (i, p) in desc.params.iter().enumerate() {
+            for (i, p) in desc.params.iter().enumerate().filter(|(_, p)| p.min != p.max) {
                 out.push((ControlTarget::EffectParam { effect: fx.id, index: i }, format!("{prefix} · {} · {}", desc.name, p.name)));
             }
         }

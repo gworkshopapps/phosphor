@@ -248,7 +248,7 @@ pub struct OutputShared {
 pub enum Trigger {
     Clip { layer: u64, slot: usize },
     Column(usize),
-    Source { layer: u64, source: phosphor_engine::SourceSpec, values: Vec<f32>, name: String },
+    Source { layer: u64, source: phosphor_engine::SourceSpec, values: Vec<f32>, mods: Vec<phosphor_engine::ParamMod>, name: String },
 }
 
 impl Trigger {
@@ -383,6 +383,8 @@ pub struct State {
     pub also_selected: Vec<u64>,
     /// What was selected when the panels began (`begin_multi_edit`).
     pub(crate) multi_selection: (Option<u64>, Vec<u64>),
+    /// Settings that fire (ISF events), by the frames they've been on (`Composition::let_go_events`).
+    pub(crate) fired: std::collections::HashMap<(u64, usize), u8>,
     /// The selected layer as the panels began (what they change is copied to `also_selected`).
     pub multi_before: Option<phosphor_engine::LayerState>,
     /// The clip last clicked in the grid (layer, slot): the Inspector shows its settings while that layer is selected.
@@ -1274,7 +1276,12 @@ impl State {
 
     /// Puts a source on a layer using the launch settings (cut/fade, now/beat/bar).
     pub fn launch_source(&mut self, layer: u64, source: phosphor_engine::SourceSpec, values: Vec<f32>, name: String, now: f64) {
-        self.trigger(Trigger::Source { layer, source, values, name }, now);
+        self.launch_source_moving(layer, source, values, Vec::new(), name, now);
+    }
+
+    /// The same with motion on its settings (a generator set up in the Explorer).
+    pub fn launch_source_moving(&mut self, layer: u64, source: phosphor_engine::SourceSpec, values: Vec<f32>, mods: Vec<phosphor_engine::ParamMod>, name: String, now: f64) {
+        self.trigger(Trigger::Source { layer, source, values, mods, name }, now);
     }
 
     /// One line in the session log for a trigger that fires: which layer and clip, and where the file is (so a
@@ -1309,7 +1316,12 @@ impl State {
                 }
             }
             Trigger::Column(col) => self.comp.trigger_column(col, now),
-            Trigger::Source { layer, source, values, name } => self.comp.set_layer_source(layer, source, values, name, now),
+            Trigger::Source { layer, source, values, mods, name } => {
+                self.comp.set_layer_source(layer, source, values, name, now);
+                if let Some(l) = self.comp.layer_mut(layer) {
+                    l.generator_mods = mods;
+                }
+            }
         }
     }
 
@@ -1985,7 +1997,7 @@ mod stop_tests {
     #[test]
     fn a_stop_cancels_launches_waiting_for_the_beat() {
         let source = || phosphor_engine::SourceSpec::Generator("plasma".into());
-        let queue = || vec![Trigger::Clip { layer: 1, slot: 0 }, Trigger::Clip { layer: 2, slot: 3 }, Trigger::Column(4), Trigger::Source { layer: 2, source: source(), values: vec![], name: String::new() }];
+        let queue = || vec![Trigger::Clip { layer: 1, slot: 0 }, Trigger::Clip { layer: 2, slot: 3 }, Trigger::Column(4), Trigger::Source { layer: 2, source: source(), values: vec![], mods: vec![], name: String::new() }];
         let mut all = queue();
         all.retain(|t| !t.lands_on(phosphor_engine::MASTER_ID));
         assert!(all.is_empty(), "Stop all leaves nothing queued");

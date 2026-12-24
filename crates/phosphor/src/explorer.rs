@@ -19,7 +19,7 @@ pub struct PaletteDrag {
 }
 
 const CATEGORY_ORDER: &[&str] =
-    &["Color", "Film", "Blur", "Light", "Distort", "Stylize", "Retro", "Time", "3D", "Key", "Tracking", "Patterns", "Motion", "Points", "Utility", "Yours", "ISF", "FFGL", "Other"];
+    &["Color", "Film", "Blur", "Light", "Distort", "Stylize", "Retro", "Time", "3D", "Key", "Tracking", "Patterns", "Motion", "Points", "LUT", "Utility", "Yours", "ISF", "FFGL", "Other"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PreviewMode {
@@ -116,7 +116,7 @@ fn picked_setup(ui: &mut egui::Ui, st: &mut State, desc: &'static shaders::Shade
             for (i, p) in desc.params.iter().enumerate() {
                 crate::ui::param_slider(ui, &mut ex.picked_values, &mut ex.picked_mods, i, p, None);
             }
-            if !ex.sources {
+            if !ex.sources && !shaders::points_render(desc.entry) {
                 crate::ui::Level::percent(&mut ex.picked_mix, "Mix").tip("How much of the effect: 0% = bypassed").show(ui);
             }
         });
@@ -343,7 +343,7 @@ pub fn explorer(ui: &mut egui::Ui, st: &mut State) {
             #[cfg(target_os = "macos")]
             {
                 ui.separator();
-                if crate::ui::command(ui, label(icon::FOLDER_OPEN, "Open the FFGL folder")).on_hover_text("Put FFGL plugins (.bundle) here").clicked()
+                if crate::ui::command(ui, label(icon::FOLDER_OPEN, "Open the FFGL folder")).on_hover_text("Put FFGL plugins (.bundle) here, then start Phosphor again: they're looked for as it starts").clicked()
                     && let Some(d) = crate::show::storage_dir().map(|d| d.join("ffgl"))
                 {
                     let _ = std::fs::create_dir_all(&d);
@@ -502,7 +502,7 @@ pub fn explorer(ui: &mut egui::Ui, st: &mut State) {
         let tile = egui::vec2(tile_w, tile_w / aspect + 30.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-            for (i, desc) in filtered.iter().take(96) {
+            for (i, desc) in filtered.iter() {
                 let key = format!("{}:{}", if st.explorer.sources { "gen" } else { "fx" }, desc.id);
                 let (rect, resp) = ui.allocate_exact_size(tile, Sense::click_and_drag());
                 if !ui.is_rect_visible(rect) {
@@ -581,7 +581,7 @@ pub fn explorer(ui: &mut egui::Ui, st: &mut State) {
                             ui.close();
                         }
                     } else {
-                        crate::ui::hint(ui, "Multi-pass / 3D effect: not editable yet");
+                        crate::ui::hint(ui, "This one can't be opened in the Shader Editor");
                     }
                 });
             }
@@ -721,8 +721,8 @@ pub fn apply_palette(st: &mut State, drag: PaletteDrag, target: Option<u64>) {
         };
         if let Some(desc) = shaders::generator(g) {
             let now = st.mod_inputs.time as f64;
-            let values = st.explorer.setup_for(g).map_or_else(|| desc.defaults(), |(v, _, _)| v);
-            st.launch_source(t, phosphor_engine::SourceSpec::Generator(g.to_string()), values, desc.name.to_string(), now);
+            let (values, mods, _) = st.explorer.setup_for(g).unwrap_or_else(|| (desc.defaults(), Vec::new(), 1.0));
+            st.launch_source_moving(t, phosphor_engine::SourceSpec::Generator(g.to_string()), values, mods, desc.name.to_string(), now);
         }
     }
 }
@@ -781,6 +781,8 @@ pub struct UserShader {
     pub patch_error: Option<String>,
     /// A compile on its way (`Engine::compile_custom_async`): what to do when it's in (`poll_compiles`).
     pending: Option<PendingCompile>,
+    /// The version in use, when it's a patch: which block's setting each parameter is (`Patch::setting_keys`).
+    keys: Option<Vec<String>>,
 }
 
 /// What a compile still on a worker needs once it's in.
@@ -789,6 +791,8 @@ struct PendingCompile {
     old: Option<Vec<&'static str>>,
     /// Save this source to the effects folder when it compiles (the source that was compiled, not what's typed since).
     save: Option<String>,
+    /// The source being compiled.
+    source: String,
 }
 
 impl UserShader {
@@ -801,7 +805,7 @@ impl UserShader {
                 source = src;
             }
         }
-        UserShader { id: id_for(&slug, &source), patch, patch_error: None, slug, source, error: None, compiled: false, pending: None }
+        UserShader { id: id_for(&slug, &source), patch, patch_error: None, slug, source, error: None, compiled: false, pending: None, keys: None }
     }
 }
 
@@ -810,6 +814,10 @@ pub struct EditorState {
     pub shaders: Vec<UserShader>,
     pub current: Option<usize>,
     dirty_at: Option<f64>,
+    /// The shader that edit was in (another may be picked before it's compiled and saved).
+    dirty: String,
+    /// The app frame the editor was last drawn in.
+    drawn: u64,
     /// The patch drawn in the editor and the app frame it was drawn in (see `end_stale_looks`). Our own count:
     /// egui's pass numbers are per window, and the editor may sit in a detached window.
     patch_drawn: Option<(usize, u64)>,
@@ -831,10 +839,12 @@ struct ShadertoyImport {
     credit: String,
     code: String,
     error: Option<String>,
+    /// The name of one already there that Import has asked about: pressed again, it's replaced.
+    replace: Option<String>,
 }
 
 /// The Import from Shadertoy window: paste the Image tab's code, name it, credit its author; it's saved as an ISF
-/// shader in your ISF folder and shows up in Effects / Sources (ISF › Shadertoy) once the library has rescanned.
+/// shader in your ISF folder and shows up in Effects / Sources once the library has seen the file.
 #[cfg(not(target_arch = "wasm32"))]
 fn shadertoy_window(ctx: &egui::Context, st: &mut State) {
     let Some(imp) = st.editor.shadertoy.as_mut() else { return };
@@ -869,9 +879,19 @@ fn shadertoy_window(ctx: &egui::Context, st: &mut State) {
                 Ok(isf) => match crate::show::storage_dir().map(|d| d.join("isf")) {
                     Some(dir) => {
                         let file = dir.join(format!("{}.fs", imp.name.trim().replace(['/', '\\', ':'], "-")));
-                        match std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, isf)) {
+                        let name = imp.name.trim().to_string();
+                        let slug = custom::slug(&name);
+                        let known = shaders::effect(&format!("{}{slug}", shaders::ISF_EFFECT)).is_some() || shaders::generator(&format!("{}{slug}", shaders::ISF_GENERATOR)).is_some();
+                        if file.exists() && imp.replace.as_ref() != Some(&name) {
+                            imp.error = Some(format!("You have a shader called \"{name}\" already. Press Import again to replace it, or give this one another name."));
+                            imp.replace = Some(name);
+                        } else if known && !file.exists() {
+                            imp.error = Some(format!("There's a shader called \"{name}\" already: give this one another name."));
+                        } else {
+                            match std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, isf)) {
                             Ok(()) => done = Some(imp.name.trim().to_string()),
                             Err(e) => imp.error = Some(format!("Couldn't save it: {e}")),
+                            }
                         }
                     }
                     None => imp.error = Some("No folder to save it in".into()),
@@ -882,8 +902,8 @@ fn shadertoy_window(ctx: &egui::Context, st: &mut State) {
     });
     if let Some(name) = done {
         st.editor.shadertoy = None;
-        st.isf = crate::isf_lib::IsfLibrary::scan();
-        st.notice = Some(format!("Imported \"{name}\": it appears in Effects / Sources (ISF › Shadertoy) in a few seconds"));
+        // (The library watches the folder: a new file is added, a replaced one built again.)
+        st.notice = Some(format!("Imported \"{name}\": it appears in the Explorer (search for its name) in a few seconds"));
     } else if !open {
         st.editor.shadertoy = None;
     }
@@ -954,7 +974,8 @@ fn compile(st: &mut State, index: usize, save: bool) {
     match engine.compile_custom_async(&sh.id, &sh.source) {
         Ok(()) => {
             // (A compile still running keeps the parameters from before it: those are what layers have now.)
-            let pending = sh.pending.get_or_insert(PendingCompile { old, save: None });
+            let pending = sh.pending.get_or_insert(PendingCompile { old, save: None, source: String::new() });
+            pending.source = sh.source.clone();
             if save {
                 pending.save = Some(sh.source.clone());
             }
@@ -985,8 +1006,9 @@ fn compile_now(st: &mut State, index: usize) {
     }
     let old = params_of(&sh.id);
     let result = engine.compile_custom(&sh.id, &sh.source).map(|_| ());
+    let source = sh.source.clone();
     drop(core);
-    compiled(st, index, result, PendingCompile { old, save: None });
+    compiled(st, index, result, PendingCompile { old, save: None, source });
 }
 
 /// Takes in the user shader compiles that finished on their workers: errors shown, settings kept by name, saved.
@@ -1010,6 +1032,8 @@ fn compiled(st: &mut State, index: usize, result: Result<(), CompileError>, pend
     sh.error = None;
     sh.compiled = true;
     let id = sh.id.clone();
+    let keys = Patch::from_source(&pending.source).map(|p| p.setting_keys());
+    let old_keys = std::mem::replace(&mut sh.keys, keys.clone());
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(source) = pending.save
         && let Some(dir) = effects_dir()
@@ -1020,7 +1044,15 @@ fn compiled(st: &mut State, index: usize, result: Result<(), CompileError>, pend
     let _ = pending.save;
     if let (Some(old), Some(d)) = (pending.old, shaders::effect(&id).or_else(|| shaders::generator(&id))) {
         let new: Vec<(&str, f32)> = d.params.iter().map(|p| (p.name, p.default)).collect();
-        st.comp.remap_params(&id, &old, &new);
+        match (old_keys, keys) {
+            // A patch: by block (its settings are named by place, so "Blur 2 Size" is "Blur Size" once the first is gone).
+            (Some(ok), Some(nk)) if ok.len() == old.len() && nk.len() == new.len() => {
+                let ok: Vec<&str> = ok.iter().map(String::as_str).collect();
+                let nk: Vec<(&str, f32)> = nk.iter().map(String::as_str).zip(new.iter().map(|(_, d)| *d)).collect();
+                st.comp.remap_params(&id, &ok, &nk);
+            }
+            _ => st.comp.remap_params(&id, &old, &new),
+        }
     }
 }
 
@@ -1081,10 +1113,19 @@ fn bench_shader(st: &mut State, slug: String, source: String, name: &str) -> Opt
     Some(name.to_string())
 }
 
+/// A patch's source as plain code: without the line its blocks are kept in.
+fn without_blocks(source: &str) -> String {
+    source.lines().filter(|l| !l.trim_start().starts_with("// @patch ") && !l.starts_with("// Made in the patch editor")).collect::<Vec<_>>().join("\n") + "\n"
+}
+
 /// Puts new source into shader `index` (Describe it… › Change the open shader), compiles and saves it, and opens it.
 pub fn replace_source(st: &mut State, index: usize, source: String) {
+    save_edit(st);
     let Some(sh) = st.editor.shaders.get_mut(index) else { return };
-    sh.source = source;
+    // A patch becomes code: its blocks don't make this source, and the next touch of one would undo it.
+    sh.source = without_blocks(&source);
+    sh.patch = None;
+    sh.patch_error = None;
     st.editor.current = Some(index);
     compile(st, index, true);
 }
@@ -1109,6 +1150,8 @@ pub fn shader_editor(ui: &mut egui::Ui, st: &mut State) {
     let now = ui.ctx().input(|i| i.time);
     #[cfg(not(target_arch = "wasm32"))]
     shadertoy_window(&ui.ctx().clone(), st);
+    st.editor.drawn = st.editor.frame;
+    let open_before = st.editor.current;
     let mut delete: Option<usize> = None;
     let mut create: Option<String> = None;
     egui::Panel::left("shader_list").resizable(true).default_size(190.0).show(ui, |ui| {
@@ -1194,6 +1237,10 @@ pub fn shader_editor(ui: &mut egui::Ui, st: &mut State) {
             }
         }
     });
+    // Another one picked: the edit before it is compiled and saved first.
+    if st.editor.current != open_before || create.is_some() {
+        save_edit(st);
+    }
     if let Some(src) = create {
         new_shader(st, src);
     }
@@ -1284,9 +1331,11 @@ pub fn shader_editor(ui: &mut egui::Ui, st: &mut State) {
     if st.editor.shaders[idx].patch.is_some() {
         st.editor.patch_drawn = Some((idx, st.editor.frame));
     }
+    if st.editor.dirty_at.is_some_and(|t| t == now) {
+        st.editor.dirty = st.editor.shaders[idx].slug.clone();
+    }
     if st.editor.dirty_at.is_some_and(|t| now - t > 0.35) {
-        st.editor.dirty_at = None;
-        compile(st, idx, true);
+        save_edit(st);
     }
     if let Some(i) = delete {
         let sh = st.editor.shaders.remove(i);
@@ -1302,11 +1351,24 @@ pub fn shader_editor(ui: &mut egui::Ui, st: &mut State) {
     }
 }
 
+/// Compiles and saves the shader with an edit still waiting (the one edited, whichever is open now).
+fn save_edit(st: &mut State) {
+    if st.editor.dirty_at.take().is_some()
+        && let Some(i) = st.editor.shaders.iter().position(|s| s.slug == st.editor.dirty)
+    {
+        compile(st, i, true);
+    }
+}
+
 /// "Look at this box" is for while you edit: once a patch isn't on screen in the editor any more (another shader
 /// picked, the editor closed), its effect goes back to the whole patch, on every layer using it. Call once a frame.
 pub fn end_stale_looks(st: &mut State) {
     let frame = st.editor.frame;
     st.editor.frame += 1;
+    // The editor closed right after an edit: it's kept all the same.
+    if st.editor.drawn != frame {
+        save_edit(st);
+    }
     for i in 0..st.editor.shaders.len() {
         let on_screen = st.editor.patch_drawn.is_some_and(|(at, drawn)| at == i && drawn == frame);
         let Some(p) = st.editor.shaders[i].patch.as_mut().filter(|p| p.look_at.is_some() && !on_screen) else { continue };
@@ -1356,7 +1418,7 @@ fn patch_view(ui: &mut egui::Ui, sh: &mut UserShader, dirty_at: &mut Option<f64>
         changed |= panels::patch_canvas(ui, patch, &sh.slug);
     }
     if to_code {
-        sh.source = sh.source.lines().filter(|l| !l.starts_with("// @patch ") && !l.starts_with("// Made in the patch editor")).collect::<Vec<_>>().join("\n") + "\n";
+        sh.source = without_blocks(&sh.source);
         sh.patch = None;
         *dirty_at = Some(now);
         return;
@@ -1595,7 +1657,9 @@ pub fn fx_browser_window(ctx: &egui::Context, st: &mut State) {
     let target_name = if b.target == MASTER_ID {
         "MASTER".to_string()
     } else {
-        st.comp.layers.iter().find(|l| l.id == b.target).map_or("layer".into(), |l| l.name.clone())
+        let c = &st.comp;
+        let named = c.layer(b.target).map(|l| &l.name).or_else(|| c.groups.iter().find(|g| g.id == b.target).map(|g| &g.name)).or_else(|| c.comp(b.target).map(|c| &c.name));
+        named.map_or("layer".into(), |n| n.clone())
     };
     let title = if b.sources { format!("Source for {target_name}") } else { format!("Add effect to {target_name}") };
     let list: Vec<&'static shaders::ShaderDesc> = if b.sources { shaders::all_generators() } else { shaders::all_effects() };
@@ -1707,5 +1771,66 @@ pub fn fx_browser_window(ctx: &egui::Context, st: &mut State) {
     }
     if open {
         st.fx_browser = Some(b);
+    }
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+
+    #[test]
+    fn a_patch_changed_as_code_keeps_no_blocks() {
+        let src = Patch::kaleido_glow_trails().compile().unwrap();
+        assert!(Patch::from_source(&src).is_some());
+        let code = without_blocks(&src);
+        assert!(Patch::from_source(&code).is_none());
+        custom::check(&code).expect("still a shader");
+    }
+
+    /// Every built-in can be found by its category.
+    #[test]
+    fn every_category_is_in_the_list() {
+        for d in shaders::EFFECTS.iter().chain(shaders::GENERATORS) {
+            let cat = shaders::info(d.id).0;
+            assert!(CATEGORY_ORDER.contains(&cat), "{}: {cat}", d.name);
+        }
+        assert!(CATEGORY_ORDER.contains(&"LUT"));
+    }
+
+    #[test]
+    fn a_second_box_is_a_whole_copy_and_output_stays_one() {
+        use crate::ui::nodes::Graph;
+        let mut p = Patch::new("t", false);
+        let note = p.add("note", [0.0; 2]);
+        p.nodes.iter_mut().find(|n| n.id == note).unwrap().text = "mind this".into();
+        Graph::duplicate(&mut p, note);
+        assert_eq!(p.nodes.iter().filter(|n| n.text == "mind this").count(), 2);
+        let out = p.nodes.iter().find(|n| n.block == "output").unwrap().id;
+        Graph::duplicate(&mut p, out);
+        assert_eq!(p.nodes.iter().filter(|n| n.block == "output").count(), 1);
+    }
+
+    /// The Mac and Windows send Copy and Paste events for Cmd+C / V, never the keys.
+    #[test]
+    fn copy_and_paste_arrive() {
+        let ctx = egui::Context::default();
+        let press = |events: Vec<egui::Event>| {
+            let mut got = (false, false);
+            ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| got = ui.input_mut(crate::ui::clipboard_keys)).textures_delta.clear();
+            got
+        };
+        assert_eq!(press(vec![egui::Event::Copy]), (true, false));
+        assert_eq!(press(vec![egui::Event::Paste("x".into())]), (false, true));
+        assert_eq!(press(vec![]), (false, false));
+    }
+
+    #[test]
+    fn hidden_layers_arent_offered() {
+        let mut c = phosphor_engine::Composition::default();
+        let mine = c.add_layer().id;
+        let cid = c.add_comp("Designer");
+        c.start_network(cid);
+        let layers: Vec<u64> = panels::feed_choices(&c).into_iter().filter(|(_, _, l)| *l).map(|(id, ..)| id).collect();
+        assert_eq!(layers, [mine]);
     }
 }

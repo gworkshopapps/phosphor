@@ -142,11 +142,15 @@ pub struct Node {
     pub target: u32,
     /// A Switch box: how much of the way from one picture to the next is a fade (0 = a cut, 1 = always fading).
     pub fade: f32,
+    /// What its inputs were when last in step (while something is wired in), so wires follow a setting by its name
+    /// when the box's effect, or what's inside it, changes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<String>,
 }
 
 impl Default for Node {
     fn default() -> Self {
-        Self { id: 0, kind: NodeKind::Picture, pos: [0.0, 0.0], parts: Vec::new(), inner: None, shows: 0, layer: 0, name: String::new(), target: 0, fade: 0.0 }
+        Self { id: 0, kind: NodeKind::Picture, pos: [0.0, 0.0], parts: Vec::new(), inner: None, shows: 0, layer: 0, name: String::new(), target: 0, fade: 0.0, ports: Vec::new() }
     }
 }
 
@@ -294,13 +298,14 @@ impl Network {
         ids.iter().copied().filter(|id| self.node(*id).is_some_and(|n| !matches!(n.kind, NodeKind::Output | NodeKind::Input | NodeKind::NumberInput | NodeKind::Note))).collect()
     }
 
-    /// Boxes `ids` can go in one Group: at most one of them feeds boxes outside the set (the group's one output).
+    /// Boxes `ids` can go in one Group: at most one of them feeds boxes outside the set (the group's one output),
+    /// and it's a picture: a number wired outside would stop there.
     pub fn can_wrap_many(&self, ids: &[u32]) -> bool {
         let ids = self.wrappable(ids);
         let mut feeding: Vec<u32> = self.wires.iter().filter(|w| ids.contains(&w.from) && !ids.contains(&w.to)).map(|w| w.from).collect();
         feeding.sort_unstable();
         feeding.dedup();
-        feeding.len() <= 1
+        feeding.len() <= 1 && feeding.iter().all(|id| self.node(*id).is_none_or(|n| n.kind.output() == PortKind::Picture))
     }
 
     /// Puts boxes `ids` inside one new Group (where the first is): wires among them kept, wires in from outside
@@ -375,7 +380,7 @@ impl Network {
     /// inside, the wires from outside moved to the group), its output the group's. Returns the group's id.
     pub fn wrap(&mut self, id: u32, inputs: &[PortKind]) -> Option<u32> {
         let node = self.node(id)?.clone();
-        if matches!(node.kind, NodeKind::Output | NodeKind::Input | NodeKind::NumberInput) {
+        if matches!(node.kind, NodeKind::Output | NodeKind::Input | NodeKind::NumberInput) || !self.can_wrap_many(&[id]) {
             return None;
         }
         let into: Vec<Wire> = self.wires.iter().filter(|w| w.to == id).copied().collect();
@@ -384,9 +389,9 @@ impl Network {
         self.nodes.retain(|n| n.id != id);
         let group = self.add(NodeKind::Group, node.pos);
         let mut inner = Network::default();
+        // (The box first: Output takes the next free number, never the box's own.)
+        inner.nodes.push(Node { pos: [240.0, 60.0], ..node.clone() });
         let out = inner.add(NodeKind::Output, [node.pos[0] + 420.0, 60.0]);
-        let moved = Node { pos: [240.0, 60.0], ..node.clone() };
-        inner.nodes.push(moved);
         inner.wires.push(Wire { from: id, to: out, input: 0 });
         // One Input / Number input box per wired input, wired to the box; the outside wire goes to the group.
         let mut pics = 0usize;
@@ -447,6 +452,8 @@ pub struct SavedBox {
     /// (path to the box inside, which of its parts, the layer).
     pub layers: Vec<(Vec<u32>, usize, LayerState)>,
     pub modulators: Vec<(Vec<u32>, Modulator)>,
+    /// The shared modulators (id, name) those follow: found again in the same project, let go in another.
+    pub follows: Vec<(u64, String)>,
 }
 
 /// What one level's sync found, for the whole network's bookkeeping.
@@ -470,6 +477,8 @@ impl Composition {
             NodeKind::Picture if matches!(layer.map(|l| &l.source), Some(SourceSpec::Live { format, .. }) if format == crate::shaders::MODEL_POINTS) => PortKind::Points,
             NodeKind::Effect if layer.and_then(|l| l.effects.first()).is_some_and(|e| crate::shaders::points_out(&e.effect)) => PortKind::Points,
             NodeKind::Effect if layer.and_then(|l| l.effects.first()).is_some_and(|e| e.effect == crate::shaders::POINTS_LIGHT) => PortKind::Light,
+            // A box of boxes gives what its own Output shows.
+            NodeKind::Group => node.inner.as_ref().and_then(|n| n.node(n.shown()?)).map_or(PortKind::Picture, |n| self.node_output(n)),
             _ => PortKind::Picture,
         }
     }
@@ -537,11 +546,58 @@ impl Composition {
         v
     }
 
+    /// What tells box `node`'s inputs apart when they change: a setting's name, a Group's Input box. (An operator's
+    /// go by place: A of one is In of the next.)
+    fn port_names(&self, node: &Node) -> Vec<String> {
+        if let (NodeKind::Group, Some(inner)) = (node.kind, &node.inner) {
+            return inner.input_boxes().iter().map(|b| format!("in {b}")).chain(inner.number_input_boxes().iter().map(|b| format!("number {b}"))).collect();
+        }
+        let mut names: Vec<String> = Vec::new();
+        for (k, (name, kind)) in self.node_inputs(node).into_iter().enumerate() {
+            let base = match (node.kind, kind) {
+                (NodeKind::Number, _) => format!("{k}"),
+                (_, PortKind::Number) => format!("n {name}"),
+                // (Every box's main input, picture or points.)
+                _ if k == 0 => "main".to_string(),
+                _ => format!("p {name}"),
+            };
+            let again = names.iter().filter(|n| **n == base || n.strip_prefix(&base).is_some_and(|r| r.starts_with('#'))).count();
+            names.push(if again == 0 { base } else { format!("{base}#{again}") });
+        }
+        names
+    }
+
+    /// Wires into boxes whose inputs changed (another effect, an Input box more or less inside) go where their
+    /// setting went; the ones whose setting is gone go too.
+    fn keep_wires(&self, net: &mut Network) {
+        for i in 0..net.nodes.len() {
+            let id = net.nodes[i].id;
+            if !net.wires.iter().any(|w| w.to == id) {
+                net.nodes[i].ports.clear();
+                continue;
+            }
+            let now = self.port_names(&net.nodes[i]);
+            let was = std::mem::replace(&mut net.nodes[i].ports, now.clone());
+            if was != now && !was.is_empty() {
+                net.wires.retain_mut(|w| {
+                    if w.to != id {
+                        return true;
+                    }
+                    let at = was.get(w.input).and_then(|name| now.iter().position(|n| n == name));
+                    w.input = at.unwrap_or(w.input);
+                    at.is_some()
+                });
+            }
+            net.wires.retain(|w| w.to != id || w.input < now.len());
+        }
+    }
+
     /// Wires box `from` into input `input` of box `to` in the network `path` deep in comp `cid`, pictures to picture
     /// inputs and numbers to number inputs. False when refused (a loop, the wrong kind, no such input).
     pub fn connect_boxes(&mut self, cid: u64, path: &[u32], from: u32, to: u32, input: usize) -> bool {
         let Some(mut net) = self.comp(cid).and_then(|c| c.network.clone()) else { return false };
         let Some(level) = net.at_mut(path) else { return false };
+        self.keep_wires(level);
         let (Some(f), Some(t)) = (level.node(from).cloned(), level.node(to).cloned()) else { return false };
         let inputs = self.node_inputs(&t);
         if matches!(f.kind, NodeKind::Output | NodeKind::Note) || inputs.get(input).is_none_or(|(_, k)| *k != self.node_output(&f)) {
@@ -562,13 +618,15 @@ impl Composition {
         let Some(mut net) = self.comp(comp_id).and_then(|c| c.network.clone()) else { return };
         // Parts of boxes that are gone.
         let owned = net.parts();
+        // (Numbers and Mix boxes aren't kept by comp: the other networks' are theirs.)
+        let anyones: Vec<u64> = owned.iter().copied().chain(self.comps.iter().filter(|c| c.id != comp_id).filter_map(|c| c.network.as_ref()).flat_map(|n| n.parts())).collect();
         let stale: Vec<u64> = self.layers.iter().filter(|l| l.comp == Some(comp_id) && l.designer && !owned.contains(&l.id)).map(|l| l.id).collect();
         self.remove_parts(&stale);
-        let stale_groups: Vec<u64> = self.groups.iter().filter(|g| g.designer && !owned.contains(&g.id)).map(|g| g.id).collect();
+        let stale_groups: Vec<u64> = self.groups.iter().filter(|g| g.designer && !anyones.contains(&g.id)).map(|g| g.id).collect();
         for g in stale_groups {
             self.ungroup(g);
         }
-        self.modulators.retain(|m| !m.designer || owned.contains(&m.id));
+        self.modulators.retain(|m| !m.designer || anyones.contains(&m.id));
         let mut found = Synced::default();
         self.sync_level(comp_id, &mut net, &[], &[], &mut found);
         // Only the box wired into Output shows; Mix members mix inside their group.
@@ -624,7 +682,7 @@ impl Composition {
         }
         let mut mods: Vec<Modulator> = Vec::new();
         self.modulators.retain_mut(|m| {
-            if m.designer {
+            if m.designer && found.mods.contains(&m.id) {
                 mods.push(m.clone());
                 false
             } else {
@@ -692,8 +750,8 @@ impl Composition {
             };
         }
         // Wires to inputs a box no longer has (its effect changed, an Input box went) go.
-        let count: HashMap<u32, usize> = net.nodes.iter().map(|n| (n.id, self.node_inputs(n).len())).collect();
-        net.wires.retain(|w| w.input < count.get(&w.to).copied().unwrap_or(0));
+        self.keep_wires(net);
+        net.wires.retain(|w| net.nodes.iter().any(|n| n.id == w.to));
         // Each box's picture, sources first, so a wire can carry it on; a Group's boxes are made along the way.
         let ids: Vec<u32> = net.nodes.iter().map(|n| n.id).collect();
         let ordered = graph::order(&ids, &net.wires);
@@ -722,7 +780,7 @@ impl Composition {
                     let colour = net.source_of(id, 1).and_then(|from| pictures.get(&from).copied()).unwrap_or(0);
                     let light = inputs.iter().position(|(_, k)| *k == PortKind::Light).and_then(|k| net.source_of(id, k)).and_then(|from| pictures.get(&from).copied()).unwrap_or(0);
                     // A render fed (through Move / Particles) by a Model reads its points in order, three a triangle.
-                    let from_model = self.points_from_model(net, id);
+                    let from_model = net.source_of(id, 0).and_then(|from| pictures.get(&from)).is_some_and(|p| self.points_from_model(*p));
                     if let Some(l) = self.layer_mut(parts[0]) {
                         l.source = s;
                         if let Some(fx) = l.effects.first_mut()
@@ -847,15 +905,13 @@ impl Composition {
         }
     }
 
-    /// Whether the points reaching box `id`'s first input come from a Model box (through points effects).
-    fn points_from_model(&self, net: &Network, id: u32) -> bool {
-        let mut cur = id;
+    /// Whether picture `id` (a layer) holds a Model's points, as they are or through points effects, in whatever box.
+    fn points_from_model(&self, mut id: u64) -> bool {
         for _ in 0..64 {
-            let Some(from) = net.source_of(cur, 0).and_then(|f| net.node(f)) else { return false };
-            let layer = from.parts.first().and_then(|p| self.layer(*p));
-            match from.kind {
-                NodeKind::Picture => return matches!(layer.map(|l| &l.source), Some(SourceSpec::Live { format, .. }) if format == crate::shaders::MODEL_POINTS),
-                NodeKind::Effect if layer.and_then(|l| l.effects.first()).is_some_and(|e| crate::shaders::points_out(&e.effect)) => cur = from.id,
+            let Some(l) = self.layer(id) else { return false };
+            match &l.source {
+                SourceSpec::Live { format, .. } => return format == crate::shaders::MODEL_POINTS,
+                SourceSpec::Feed { id: from, .. } if l.effects.first().is_some_and(|e| crate::shaders::points_out(&e.effect)) => id = *from,
                 _ => return false,
             }
         }
@@ -872,6 +928,17 @@ impl Composition {
             },
             NodeKind::Picture => match self.layer_mut(n.parts[0]) {
                 Some(LayerState { source: SourceSpec::Text(style), .. }) => {
+                    const NUMBER: &str = "{text}";
+                    // The words typed so far stay, the number after them; unplugged, they're back.
+                    if from.is_some() && style.live_source.is_empty() {
+                        style.live_source = format!("{} {NUMBER}", style.text).trim_start().to_string();
+                    } else if from.is_none()
+                        && matches!(style.live, LiveText::Number(id) if drop_link(id))
+                        && let Some(words) = style.live_source.strip_suffix(NUMBER).map(str::trim_end).filter(|w| !w.is_empty() && !w.contains('{'))
+                    {
+                        style.text = words.to_string();
+                        style.live_source.clear();
+                    }
                     style.live = match (from, style.live) {
                         (Some(f), _) => LiveText::Number(f),
                         (None, LiveText::Number(id)) if drop_link(id) => LiveText::Off,
@@ -923,6 +990,7 @@ impl Composition {
         let mut saved = SavedBox::default();
         self.gather_box(&network, &[], &mut saved);
         network.clear_parts();
+        saved.follows = self.modulators.iter().filter(|m| !m.designer && saved.modulators.iter().any(|(_, s)| s.chain.is_some_and(|c| c.from == m.id))).map(|m| (m.id, m.name.clone())).collect();
         saved.network = network;
         Some(saved)
     }
@@ -963,11 +1031,15 @@ impl Composition {
                 *l = LayerState { id, name, comp, parent, designer: true, in_mix: false, ..fresh };
             }
         }
+        let theirs = |id: u64| saved.modulators.iter().any(|(_, m)| m.id == id);
+        let follows: Vec<u64> = self.modulators.iter().filter(|m| !m.designer && saved.follows.iter().any(|(id, name)| *id == m.id && *name == m.name)).map(|m| m.id).collect();
         for (inner_path, m) in &saved.modulators {
             let Some(part) = group.at(&inner_path[..inner_path.len() - 1]).and_then(|n| n.node(*inner_path.last()?)).and_then(|n| n.modulator()) else { continue };
             if let Some(mine) = self.modulators.iter_mut().find(|x| x.id == part) {
                 let (id, name) = (mine.id, mine.name.clone());
-                *mine = Modulator { id, name, designer: true, chain: None, ..m.clone() };
+                // (One wired inside the box is wired again by the sync below; how it combines stays.)
+                let chain = m.chain.map(|c| if theirs(c.from) { ModChain { from: id, ..c } } else { c }).filter(|c| c.from == id || follows.contains(&c.from));
+                *mine = Modulator { id, name, designer: true, chain, ..m.clone() };
             }
         }
         self.sync_network(cid);
@@ -979,7 +1051,7 @@ impl Composition {
     pub fn duplicate_box(&mut self, cid: u64, path: &[u32], id: u32) -> Option<u32> {
         let mut net = self.comp(cid)?.network.clone()?;
         let level = net.at_mut(path)?;
-        let n = level.node(id)?.clone();
+        let n = level.node(id).filter(|n| n.kind != NodeKind::Output)?.clone();
         let copy = level.add(n.kind, [n.pos[0] + 24.0, n.pos[1] + 24.0]);
         if let Some(c) = level.node_mut(copy) {
             c.name = n.name.clone();
@@ -1014,12 +1086,35 @@ impl Composition {
             let Some(part) = (if at.is_empty() { Some(copy_node.clone()) } else { copy_node.inner.as_ref().and_then(|i| i.at(&at[..at.len() - 1])).and_then(|l| l.node(*at.last().unwrap())).cloned() }).and_then(|n| n.modulator()) else { continue };
             if let Some(mine) = self.modulators.iter_mut().find(|x| x.id == part) {
                 let (id, name) = (mine.id, mine.name.clone());
-                *mine = Modulator { id, name, designer: true, chain: None, ..m.clone() };
+                // (Following a shared one, the copy does too; one wired in is wired again, or let go, by the sync below.)
+                *mine = Modulator { id, name, designer: true, ..m.clone() };
             }
         }
         // A Mix box's group: its blend settings live on the B layer (copied above).
         self.sync_network(cid);
         Some(copy)
+    }
+
+    /// Copies of several boxes, wired to each other as the originals are. Returns the copies' ids.
+    pub fn duplicate_boxes(&mut self, cid: u64, path: &[u32], ids: &[u32]) -> Vec<u32> {
+        let copies: Vec<(u32, u32)> = ids.iter().filter_map(|id| Some((*id, self.duplicate_box(cid, path, *id)?))).collect();
+        let copy_of = |id: u32| copies.iter().find(|(o, _)| *o == id).map(|(_, c)| *c);
+        let wires = self.comp(cid).and_then(|c| c.network.as_ref()?.at(path)).map(|n| n.wires.clone()).unwrap_or_default();
+        for w in wires {
+            if let (Some(from), Some(to)) = (copy_of(w.from), copy_of(w.to)) {
+                self.connect_boxes(cid, path, from, to, w.input);
+            }
+        }
+        // (A Feedback box among them looks at the copy of its box.)
+        if let Some(net) = self.comp_mut(cid).and_then(|c| c.network.as_mut()?.at_mut(path)) {
+            for (_, c) in &copies {
+                if let Some(n) = net.node_mut(*c) {
+                    n.target = if n.kind == NodeKind::Feedback { copy_of(n.target).unwrap_or(n.target) } else { n.target };
+                }
+            }
+        }
+        self.sync_network(cid);
+        copies.into_iter().map(|(_, c)| c).collect()
     }
 
     /// A hidden layer for a box, at the end of its comp.
@@ -1575,5 +1670,180 @@ mod tests {
         assert_ne!(copy_fx, fx_layer);
         assert_eq!(comp.layer(copy_fx).unwrap().effects[0].effect, "invert");
         assert_ne!(comp.layer(copy_fx).unwrap().effects[0].id, comp.layer(fx_layer).unwrap().effects[0].id, "fresh effect id");
+    }
+
+    /// Edits comp `cid`'s network and brings its layers in step.
+    fn edit<T>(c: &mut Composition, cid: u64, f: impl FnOnce(&mut Network) -> T) -> T {
+        let out = f(c.comp_mut(cid).unwrap().network.as_mut().unwrap());
+        c.sync_network(cid);
+        out
+    }
+
+    fn part(c: &Composition, cid: u64, id: u32, k: usize) -> u64 {
+        c.comp(cid).unwrap().network.as_ref().unwrap().node(id).unwrap().parts[k]
+    }
+
+    fn designer(c: &mut Composition) -> u64 {
+        let cid = c.add_comp("Designer");
+        c.start_network(cid);
+        cid
+    }
+
+    /// Two Designer comps leave each other's numbers and mixes alone.
+    #[test]
+    fn networks_dont_touch_each_other() {
+        let mut c = Composition::default();
+        let (a, b) = (designer(&mut c), designer(&mut c));
+        let (num, mix) = edit(&mut c, a, |n| (n.add(NodeKind::Number, [0.0; 2]), n.add(NodeKind::Mix, [0.0; 2])));
+        edit(&mut c, b, |n| n.add(NodeKind::Number, [0.0; 2]));
+        assert!(c.modulators.iter().any(|m| m.id == part(&c, a, num, 0)));
+        assert!(c.groups.iter().any(|g| g.id == part(&c, a, mix, 0)));
+        assert_eq!(c.modulators.len(), 2);
+        edit(&mut c, a, |n| n.remove(num));
+        assert_eq!(c.modulators.len(), 1, "its own gone box goes");
+    }
+
+    #[test]
+    fn the_first_box_can_be_wrapped() {
+        let mut n = Network::new();
+        let g = n.wrap(1, &[]).unwrap();
+        let inner = n.node(g).unwrap().inner.as_ref().unwrap();
+        assert_eq!(inner.shown().and_then(|s| inner.node(s)).map(|n| n.kind), Some(NodeKind::Picture));
+        assert_eq!(n.shown(), Some(g));
+    }
+
+    #[test]
+    fn a_number_wired_outside_isnt_wrapped_away() {
+        let mut n = Network::new();
+        let (num, fx) = (n.add(NodeKind::Number, [0.0; 2]), n.add(NodeKind::Effect, [0.0; 2]));
+        n.wires.push(Wire { from: num, to: fx, input: 1 });
+        assert!(!n.can_wrap_many(&[num]));
+        assert_eq!(n.wrap(num, &[PortKind::Number]), None);
+        assert!(n.can_wrap_many(&[num, fx]), "with what it drives, it can");
+    }
+
+    fn effect_box(c: &mut Composition, cid: u64, effect: &str) -> u32 {
+        let id = edit(c, cid, |n| n.add(NodeKind::Effect, [0.0; 2]));
+        let fx = c.new_effect(effect).unwrap();
+        let l = part(c, cid, id, 0);
+        c.layer_mut(l).unwrap().effects = vec![fx];
+        c.sync_network(cid);
+        id
+    }
+
+    /// A wire follows its setting by name when the box's effect changes, and goes when there's no such setting.
+    #[test]
+    fn wires_follow_their_setting() {
+        let mut c = Composition::default();
+        let cid = designer(&mut c);
+        let fx = effect_box(&mut c, cid, "zoom_blur");
+        let num = edit(&mut c, cid, |n| n.add(NodeKind::Number, [0.0; 2]));
+        assert!(c.connect_boxes(cid, &[], 1, fx, 0));
+        assert!(c.connect_boxes(cid, &[], num, fx, 2), "Center X");
+        c.sync_network(cid);
+        let l = part(&c, cid, fx, 0);
+        let prism = c.new_effect("prism").unwrap();
+        let at = crate::shaders::effect("prism").unwrap().params.iter().position(|p| p.name == "Center X").unwrap();
+        c.layer_mut(l).unwrap().effects = vec![prism];
+        c.sync_network(cid);
+        assert_eq!(c.layer(l).unwrap().effects[0].mods.iter().map(|m| m.index).collect::<Vec<_>>(), [at]);
+        assert!(feed_of(&c, l).is_some(), "its picture stays wired");
+        let invert = c.new_effect("invert").unwrap();
+        c.layer_mut(l).unwrap().effects = vec![invert];
+        c.sync_network(cid);
+        assert!(c.layer(l).unwrap().effects[0].mods.is_empty());
+    }
+
+    /// Deleting the first Input inside a box leaves the second one's wire on the second.
+    #[test]
+    fn a_boxs_wires_follow_its_inputs() {
+        let mut c = Composition::default();
+        let cid = designer(&mut c);
+        let (g, two) = edit(&mut c, cid, |n| (n.add(NodeKind::Group, [0.0; 2]), n.add(NodeKind::Picture, [0.0; 2])));
+        let second = edit(&mut c, cid, |n| n.node_mut(g).unwrap().inner.as_mut().unwrap().add(NodeKind::Input, [0.0; 2]));
+        assert!(c.connect_boxes(cid, &[], 1, g, 0) && c.connect_boxes(cid, &[], two, g, 1));
+        c.sync_network(cid);
+        edit(&mut c, cid, |n| {
+            let inner = n.node_mut(g).unwrap().inner.as_mut().unwrap();
+            let first = inner.input_boxes()[0];
+            assert_ne!(first, second);
+            inner.remove(first)
+        });
+        let net = c.comp(cid).unwrap().network.as_ref().unwrap();
+        assert_eq!(net.wires.iter().filter(|w| w.to == g).copied().collect::<Vec<_>>(), [Wire { from: two, to: g, input: 0 }]);
+    }
+
+    /// A copy of a Number that follows one of your own modulators does too; saved and added again as well.
+    #[test]
+    fn copies_keep_following() {
+        let mut c = Composition::default();
+        let cid = designer(&mut c);
+        c.modulators.push(Modulator { id: 900, name: "Bass".into(), ..Default::default() });
+        let num = edit(&mut c, cid, |n| n.add(NodeKind::Number, [0.0; 2]));
+        let follow = Some(ModChain { from: 900, ..Default::default() });
+        let mid = part(&c, cid, num, 0);
+        c.modulators.iter_mut().find(|m| m.id == mid).unwrap().chain = follow;
+        let chain = |c: &Composition, id: u64| c.modulators.iter().find(|m| m.id == id).unwrap().chain;
+        let copy = c.duplicate_box(cid, &[], num).unwrap();
+        assert_eq!(chain(&c, part(&c, cid, copy, 0)), follow);
+        let g = edit(&mut c, cid, |n| n.wrap(num, &[PortKind::Number])).unwrap();
+        let saved = c.save_box(cid, &[], g).unwrap();
+        let again = c.load_box(cid, &[], &saved, [0.0; 2]).unwrap();
+        let number_in = |c: &Composition, g: u32| c.comp(cid).unwrap().network.as_ref().unwrap().node(g).unwrap().inner.as_ref().unwrap().nodes.iter().find(|n| n.kind == NodeKind::Number).unwrap().parts[0];
+        assert_eq!(chain(&c, number_in(&c, again)), follow);
+        c.modulators.iter_mut().find(|m| m.id == 900).unwrap().name = "Another project's".into();
+        let other = c.load_box(cid, &[], &saved, [0.0; 2]).unwrap();
+        assert_eq!(chain(&c, number_in(&c, other)), None);
+    }
+
+    #[test]
+    fn several_copies_stay_wired() {
+        let mut c = Composition::default();
+        let cid = designer(&mut c);
+        let fx = effect_box(&mut c, cid, "invert");
+        assert!(c.connect_boxes(cid, &[], 1, fx, 0));
+        c.sync_network(cid);
+        let new = c.duplicate_boxes(cid, &[], &[1, fx]);
+        assert_eq!(new.len(), 2);
+        assert_eq!(feed_of(&c, part(&c, cid, new[1], 0)), Some(part(&c, cid, new[0], 0)));
+    }
+
+    /// A number wired into words comes after them; unplugged, the words are as they were.
+    #[test]
+    fn a_number_keeps_the_words() {
+        let mut c = Composition::default();
+        let cid = designer(&mut c);
+        let l = part(&c, cid, 1, 0);
+        c.layer_mut(l).unwrap().source = SourceSpec::Text(TextStyle { text: "Doors".into(), ..Default::default() });
+        let num = edit(&mut c, cid, |n| n.add(NodeKind::Number, [0.0; 2]));
+        assert!(c.connect_boxes(cid, &[], num, 1, 0));
+        c.sync_network(cid);
+        let style = |c: &Composition| match &c.layer(l).unwrap().source {
+            SourceSpec::Text(t) => (t.text.clone(), t.live_source.clone()),
+            _ => unreachable!(),
+        };
+        assert_eq!(style(&c).1, "Doors {text}");
+        if let SourceSpec::Text(t) = &mut c.layer_mut(l).unwrap().source {
+            t.text = "Doors 42%".into();
+        }
+        edit(&mut c, cid, |n| n.disconnect(1, 0));
+        assert_eq!(style(&c), ("Doors".into(), String::new()));
+    }
+
+    /// A Model inside a box of boxes is still read as a model.
+    #[test]
+    fn a_wrapped_model_is_a_model() {
+        let mut c = Composition::default();
+        let cid = designer(&mut c);
+        let l = part(&c, cid, 1, 0);
+        c.layer_mut(l).unwrap().source = SourceSpec::Live { name: "m".into(), format: crate::shaders::MODEL_POINTS.into(), url: "m.obj".into() };
+        let render = crate::shaders::EFFECTS.iter().find(|d| crate::shaders::points_render(d.entry)).unwrap().id;
+        let fx = effect_box(&mut c, cid, render);
+        assert!(c.connect_boxes(cid, &[], 1, fx, 0));
+        c.sync_network(cid);
+        let read = |c: &Composition| c.layer(part(c, cid, fx, 0)).unwrap().effects[0].values[13];
+        assert_eq!(read(&c), 1.0);
+        edit(&mut c, cid, |n| n.wrap(1, &[])).unwrap();
+        assert_eq!(read(&c), 1.0);
     }
 }

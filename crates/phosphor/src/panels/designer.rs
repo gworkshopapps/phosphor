@@ -721,7 +721,7 @@ impl Graph for View<'_> {
                     for (i, p) in d.params.iter().enumerate() {
                         crate::ui::param_slider(ui, &mut fx.values, &mut fx.mods, i, p, Some(ControlTarget::EffectParam { effect: fx.id, index: i }));
                     }
-                    if d.id != shaders::POINTS_LIGHT {
+                    if d.id != shaders::POINTS_LIGHT && !shaders::points_render(d.entry) {
                         Level::percent(&mut fx.mix, "Mix").default(1.0).width(width).target(ControlTarget::EffectMix(fx.id)).show(ui);
                     }
                 }
@@ -857,6 +857,14 @@ impl Graph for View<'_> {
             self.reload();
         }
         self.resync = true;
+    }
+    fn duplicate_many(&mut self, ids: &[u32]) -> Option<Vec<u32>> {
+        self.store();
+        let path = self.path.clone();
+        let new = self.comp.duplicate_boxes(self.cid, &path, ids);
+        self.reload();
+        self.resync = true;
+        Some(new)
     }
     fn add_menu(&mut self, ui: &mut egui::Ui, at: [f32; 2]) -> bool {
         let inside = !self.path.is_empty();
@@ -1032,7 +1040,9 @@ impl Graph for View<'_> {
             }
             return true;
         }
+        // (Not a box whose number goes outside: a box of boxes gives a picture only.)
         if !matches!(n.kind, NodeKind::Output | NodeKind::Input | NodeKind::NumberInput)
+            && self.level().is_some_and(|l| l.can_wrap_many(&[id]))
             && crate::ui::command(ui, label(icon::PACKAGE, "Wrap in a box")).on_hover_text("Puts this box inside a new box of boxes, its wires kept (then build around it inside)").clicked()
         {
             let inputs: Vec<PortKind> = self.comp.node_inputs(&n).iter().map(|(_, k)| *k).collect();

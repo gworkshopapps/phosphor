@@ -119,7 +119,7 @@ impl Engine {
                 "fs_rutt" => {
                     let rows = (pass.uniforms.p[0][0] as u32).max(2);
                     let cols = (pass.uniforms.p[0][1] as u32).max(2);
-                    let mode = pass.uniforms.p[2][2] as u32;
+                    let mode = pass.uniforms.p[2][2].round() as u32;
                     let horizontal = if mode == 3 { 0 } else { rows * (cols - 1) };
                     let vertical = if mode >= 1 { cols * (rows - 1) } else { 0 };
                     let diagonal = if mode == 2 { (rows - 1) * (cols - 1) } else { 0 };

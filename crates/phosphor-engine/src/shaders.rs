@@ -45,6 +45,9 @@ impl ShaderDesc {
     }
 }
 
+/// The two states of a setting that fires for a moment (an ISF event).
+pub const EVENT: &[&str] = &["Off", "Fire"];
+
 /// A shader's point settings (ISF point2D: a "Name X" slider followed by its "Name Y"), as (x index, y index).
 pub fn point_pairs(params: &[Param]) -> Vec<(usize, usize)> {
     params
@@ -58,7 +61,13 @@ pub fn point_pairs(params: &[Param]) -> Vec<(usize, usize)> {
 }
 
 /// Puts every point setting of `params` at `uv` (0..1 across the picture, top-left origin; shaders count Y upward).
-pub fn set_points(params: &[Param], values: &mut Vec<f32>, uv: [f32; 2]) -> bool {
+pub fn set_points(desc: &ShaderDesc, values: &mut Vec<f32>, uv: [f32; 2]) -> bool {
+    // (Zoom Blur's center counts down: saved shows keep it.)
+    set_point_params(desc.params, values, if desc.id == "zoom_blur" { [uv[0], 1.0 - uv[1]] } else { uv })
+}
+
+/// `set_points` for a list of settings that count Y upward.
+pub fn set_point_params(params: &[Param], values: &mut Vec<f32>, uv: [f32; 2]) -> bool {
     let pairs = point_pairs(params);
     while values.len() < params.len() {
         values.push(params[values.len()].default);
@@ -90,7 +99,7 @@ mod point_tests {
         let params = [p("Amount", 0.0, 1.0, 0.5), p("Center X", 0.0, 1.0, 0.5), p("Center Y", 0.0, 1.0, 0.5), p("Size X", 0.0, 2.0, 1.0)];
         assert_eq!(point_pairs(&params), vec![(1, 2)]);
         let mut v = vec![0.3];
-        assert!(set_points(&params, &mut v, [0.25, 0.25]));
+        assert!(set_point_params(&params, &mut v, [0.25, 0.25]));
         assert_eq!(v, vec![0.3, 0.25, 0.75, 1.0], "Y counts up; the rest keep their defaults");
     }
 }
@@ -212,7 +221,7 @@ pub const EFFECTS: &[ShaderDesc] = &[
             p("Brightness", 0.0, 3.0, 1.2),
             p("Source color", 0.0, 1.0, 0.6),
             p("Perspective", 0.0, 2.0, 0.6),
-            Param { name: "Draw", min: 0.0, max: 3.0, default: 0.0, labels: &["Lines", "Mesh", "Triangles", "Dots"] },
+            Param { name: "Draw", min: 0.0, max: 3.0, default: 0.0, labels: &["Lines", "Mesh", "Triangles", "Vertical lines"] },
             Param { name: "Displace by", min: 0.0, max: 1.0, default: 0.0, labels: &["Brightness", "Color (RGB)"] },
             p("Displace from layer #", 0.0, 16.0, 0.0),
             p("Lighting", 0.0, 1.0, 0.0),
@@ -316,7 +325,7 @@ pub const EFFECTS: &[ShaderDesc] = &[
         entry: "fs_pts_mesh",
         params: &[
             p("Points", 100.0, 250_000.0, 20_000.0),
-            p("Size (px)", 0.5, 24.0, 3.0),
+            p("(unused)", 0.0, 0.0, 0.0),
             p("Brightness", 0.0, 3.0, 1.0),
             p("Distance", 0.6, 6.0, 1.6),
             p("Lens (degrees)", 10.0, 120.0, 50.0),
@@ -394,7 +403,7 @@ pub const EFFECTS: &[ShaderDesc] = &[
         id: "crt",
         name: "CRT",
         entry: "fx_crt",
-        params: &[p("Scanlines", 0.0, 1.0, 0.5), p("Aperture mask", 0.0, 1.0, 0.4), p("Curvature", 0.0, 1.0, 0.3), p("Line density", 0.25, 2.0, 0.5)],
+        params: &[p("Scanlines", 0.0, 1.0, 0.5), p("Aperture mask", 0.0, 1.0, 0.4), p("Curvature", 0.0, 1.0, 0.3), p("Line density", 0.25, 1.0, 0.5)],
     },
     ShaderDesc {
         id: "glitch",
@@ -421,13 +430,13 @@ pub const EFFECTS: &[ShaderDesc] = &[
         id: "remove_bg",
         name: "Remove Background",
         entry: "fx_cutout",
-        params: &[p("Edge", 0.0, 1.0, 0.5), p("Softness", 0.0, 0.5, 0.15), p("Invert", 0.0, 1.0, 0.0)],
+        params: &[p("Edge", 0.0, 1.0, 0.5), p("Softness", 0.0, 0.5, 0.15), Param { name: "Invert", min: 0.0, max: 1.0, default: 0.0, labels: &["Off", "On"] }],
     },
     ShaderDesc {
         id: "blur_bg",
         name: "Blur Background",
         entry: "fx_cutout_blur",
-        params: &[p("Blur", 0.0, 1.0, 0.5), p("Edge", 0.0, 1.0, 0.5), p("Softness", 0.0, 0.5, 0.15), p("Invert", 0.0, 1.0, 0.0)],
+        params: &[p("Blur", 0.0, 1.0, 0.5), p("Edge", 0.0, 1.0, 0.5), p("Softness", 0.0, 0.5, 0.15), Param { name: "Invert", min: 0.0, max: 1.0, default: 0.0, labels: &["Off", "On"] }],
     },
     ShaderDesc {
         id: "gamma",
@@ -518,7 +527,7 @@ pub const GENERATORS: &[ShaderDesc] = &[
         id: "starfield",
         name: "Starfield",
         entry: "gen_starfield",
-        params: &[p("Density", 2.0, 30.0, 10.0), p("Speed", 0.0, 10.0, 2.0), p("Brightness", 0.0, 2.0, 1.0)],
+        params: &[p("Density", 2.0, 30.0, 10.0), p("Speed", 0.0, 10.0, 2.0), p("Stars", 0.0, 2.0, 1.0)],
     },
     ShaderDesc {
         id: "particles",
@@ -567,8 +576,8 @@ pub const GENERATORS: &[ShaderDesc] = &[
     ShaderDesc { id: "beam_fan", name: "Beam Fan", entry: "gen_beam_fan", params: &[p("Beams", 1.0, 24.0, 9.0), p("Spread", 0.2, 3.0, 1.8), p("Speed", 0.0, 4.0, 0.8), p("Width", 0.002, 0.06, 0.01), p("Hue", 0.0, 1.0, 0.55), p("Haze", 0.0, 1.0, 0.6)] },
     ShaderDesc { id: "horizon", name: "Horizon Grid", entry: "gen_horizon", params: &[p("Speed", -4.0, 4.0, 1.0), p("Lines", 0.5, 6.0, 2.0), p("Horizon", 0.2, 0.8, 0.52), p("Hue", 0.0, 1.0, 0.87), p("Sun", 0.0, 1.5, 1.0), p("Glow", 0.0, 2.0, 1.0)] },
     ShaderDesc { id: "lava", name: "Lava", entry: "gen_lava", params: &[p("Blobs", 1.0, 16.0, 9.0), p("Size", 0.02, 0.25, 0.1), p("Speed", 0.0, 3.0, 0.8), p("Hue", 0.0, 1.0, 0.02), p("Edge", 0.01, 0.6, 0.08)] },
-    ShaderDesc { id: "hex_pulse", name: "Hex Pulse", entry: "gen_hex_pulse", params: &[p("Size", 2.0, 40.0, 12.0), p("Speed", -3.0, 3.0, 0.5), p("Wave", 0.0, 6.0, 1.5), p("Hue", 0.0, 1.0, 0.5), p("Gap", 0.0, 0.4, 0.08), p("Random", 0.0, 1.0, 0.15)] },
-    ShaderDesc { id: "kaleido_bloom", name: "Kaleido Bloom", entry: "gen_kaleido_bloom", params: &[p("Petals", 2.0, 16.0, 6.0), p("Speed", 0.0, 3.0, 0.6), p("Zoom", 0.3, 4.0, 1.8), p("Detail", 1.0, 6.0, 4.0), p("Hue", 0.0, 1.0, 0.7)] },
+    ShaderDesc { id: "hex_pulse", name: "Hex Pulse", entry: "gen_hex_pulse", params: &[p("Hexagons", 2.0, 40.0, 12.0), p("Speed", -3.0, 3.0, 0.5), p("Wave", 0.0, 6.0, 1.5), p("Hue", 0.0, 1.0, 0.5), p("Gap", 0.0, 0.4, 0.08), p("Random", 0.0, 1.0, 0.15)] },
+    ShaderDesc { id: "kaleido_bloom", name: "Kaleido Bloom", entry: "gen_kaleido_bloom", params: &[p("Petals", 2.0, 16.0, 6.0), p("Speed", 0.0, 3.0, 0.6), p("Zoom out", 0.3, 4.0, 1.8), p("Detail", 1.0, 6.0, 4.0), p("Hue", 0.0, 1.0, 0.7)] },
     ShaderDesc { id: "sound_halo", name: "Sound Halo", entry: "gen_sound_halo", params: &[p("Radius", 0.05, 0.45, 0.22), p("Height", 0.0, 1.0, 0.35), p("Thickness", 0.002, 0.05, 0.008), p("Hue", 0.0, 1.0, 0.5), p("Glow", 0.0, 2.0, 0.8), p("Spin", -0.5, 0.5, 0.03)] },
 ];
 

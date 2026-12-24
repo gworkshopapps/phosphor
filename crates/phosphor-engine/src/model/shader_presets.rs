@@ -27,6 +27,16 @@ impl Default for ShaderPreset {
     }
 }
 
+/// What a setting is called now, for presets saved before three of them got names that say what they do.
+fn name_now<'a>(shader: &str, name: &'a str) -> &'a str {
+    match (shader, name) {
+        ("starfield", "Brightness") => "Stars",
+        ("hex_pulse", "Size") => "Hexagons",
+        ("kaleido_bloom", "Zoom") => "Zoom out",
+        _ => name,
+    }
+}
+
 impl ShaderPreset {
     /// A shader as it's set up now. Motion that follows a shared modulator isn't kept (it belongs to the project); the
     /// setting keeps its slider's value.
@@ -46,12 +56,12 @@ impl ShaderPreset {
     pub fn apply(&self, desc: &ShaderDesc, values: &mut Vec<f32>, mods: &mut Vec<ParamMod>, keep: impl Fn(usize) -> bool) {
         values.resize(desc.params.len(), 0.0);
         for (i, p) in desc.params.iter().enumerate().filter(|(i, _)| !keep(*i)) {
-            let v = self.values.iter().find(|(n, _)| n == p.name).map_or(p.default, |(_, v)| *v);
+            let v = self.values.iter().find(|(n, _)| name_now(desc.id, n) == p.name).map_or(p.default, |(_, v)| *v);
             values[i] = if v.is_finite() { v.clamp(p.min, p.max) } else { p.default };
         }
         mods.retain(|m| keep(m.index));
         for (name, m) in &self.mods {
-            if let Some(index) = desc.params.iter().position(|p| p.name == name).filter(|i| !keep(*i)) {
+            if let Some(index) = desc.params.iter().position(|p| p.name == name_now(desc.id, name)).filter(|i| !keep(*i)) {
                 mods.push(ParamMod { index, m: *m });
             }
         }
@@ -120,8 +130,8 @@ const BUILTIN: &[Builtin] = &[
     b("noise", "Boiling", &[("Scale", 14.0), ("Speed", 2.5)], &[]),
     b("tunnel", "Wormhole", &[("Depth scale", 0.6), ("Speed", 2.5), ("Segments", 12.0)], &[("Hue", Round(0.05))]),
     b("tunnel", "Slow cathedral", &[("Depth scale", 0.2), ("Speed", 0.3), ("Segments", 6.0), ("Hue", 0.6)], &[]),
-    b("starfield", "Warp speed", &[("Density", 20.0), ("Speed", 8.0), ("Brightness", 1.6)], &[]),
-    b("starfield", "Quiet night", &[("Density", 12.0), ("Speed", 0.3), ("Brightness", 0.8)], &[]),
+    b("starfield", "Warp speed", &[("Density", 20.0), ("Speed", 8.0), ("Stars", 1.6)], &[]),
+    b("starfield", "Quiet night", &[("Density", 12.0), ("Speed", 0.3), ("Stars", 0.8)], &[]),
     b("particles", "Fountain", &[("Count", 240.0), ("Speed", 1.4), ("Gravity", 0.9), ("Spread", 0.25)], &[]),
     b("particles", "Embers", &[("Count", 160.0), ("Speed", 0.5), ("Gravity", -0.3), ("Spread", 0.9), ("Size", 0.006)], &[]),
     b("spiral", "Galaxy", &[("Arms", 2.0), ("Twist", 12.0), ("Speed", 0.6)], &[]),
@@ -148,12 +158,12 @@ const BUILTIN: &[Builtin] = &[
     b("lava", "Lava lamp", &[("Blobs", 8.0), ("Speed", 0.5), ("Hue", 0.02)], &[]),
     b("lava", "Ink drops", &[("Blobs", 14.0), ("Size", 0.06), ("Speed", 1.4), ("Hue", 0.6), ("Edge", 0.02)], &[]),
     b("lava", "Soft bokeh", &[("Blobs", 16.0), ("Size", 0.05), ("Speed", 0.3), ("Edge", 0.6)], &[("Hue", Round(0.03))]),
-    b("hex_pulse", "Reactor", &[("Size", 10.0), ("Speed", 0.8), ("Hue", 0.5)], &[]),
-    b("hex_pulse", "Sparkle wall", &[("Size", 24.0), ("Speed", 0.6), ("Wave", 0.4), ("Random", 1.0), ("Hue", 0.8)], &[]),
-    b("hex_pulse", "Shockwaves", &[("Size", 16.0), ("Speed", 1.5), ("Wave", 4.0), ("Gap", 0.02), ("Hue", 0.08), ("Random", 0.0)], &[]),
+    b("hex_pulse", "Reactor", &[("Hexagons", 10.0), ("Speed", 0.8), ("Hue", 0.5)], &[]),
+    b("hex_pulse", "Sparkle wall", &[("Hexagons", 24.0), ("Speed", 0.6), ("Wave", 0.4), ("Random", 1.0), ("Hue", 0.8)], &[]),
+    b("hex_pulse", "Shockwaves", &[("Hexagons", 16.0), ("Speed", 1.5), ("Wave", 4.0), ("Gap", 0.02), ("Hue", 0.08), ("Random", 0.0)], &[]),
     b("kaleido_bloom", "Lotus", &[("Petals", 6.0), ("Speed", 0.4), ("Hue", 0.85)], &[]),
-    b("kaleido_bloom", "Snow crystal", &[("Petals", 12.0), ("Speed", 0.3), ("Zoom", 1.2), ("Detail", 5.0), ("Hue", 0.5)], &[]),
-    b("kaleido_bloom", "Breathing flower", &[("Petals", 8.0), ("Speed", 0.8)], &[("Zoom", Beats(0.2, 0.6, 8.0)), ("Hue", Round(0.04))]),
+    b("kaleido_bloom", "Snow crystal", &[("Petals", 12.0), ("Speed", 0.3), ("Zoom out", 1.2), ("Detail", 5.0), ("Hue", 0.5)], &[]),
+    b("kaleido_bloom", "Breathing flower", &[("Petals", 8.0), ("Speed", 0.8)], &[("Zoom out", Beats(0.2, 0.6, 8.0)), ("Hue", Round(0.04))]),
     b("sound_halo", "Eclipse", &[("Radius", 0.28), ("Height", 0.25), ("Hue", 0.08), ("Glow", 1.4)], &[]),
     b("sound_halo", "Spiky star", &[("Radius", 0.08), ("Height", 0.8), ("Thickness", 0.004), ("Glow", 0.3), ("Spin", 0.1)], &[("Hue", Round(0.05))]),
     // Effects
@@ -227,6 +237,15 @@ mod tests {
     use crate::shaders;
 
     /// Every ready-made preset names a real shader and real settings, inside their ranges; names aren't used twice.
+    #[test]
+    fn presets_from_before_a_new_name_still_fit() {
+        let d = crate::shaders::generator("hex_pulse").unwrap();
+        let old = ShaderPreset { shader: d.id.into(), values: vec![("Size".into(), 33.0)], mods: vec![("Size".into(), Modulation::default())], ..Default::default() };
+        let (mut values, mut mods) = (Vec::new(), Vec::new());
+        old.apply(d, &mut values, &mut mods, |_| false);
+        assert_eq!((values[0], mods.len()), (33.0, 1));
+    }
+
     #[test]
     fn ready_made_presets_fit_their_shaders() {
         let mut bad = Vec::new();

@@ -9,6 +9,10 @@ pub(crate) fn param_slider(ui: &mut egui::Ui, values: &mut Vec<f32>, mods: &mut 
     if values.len() <= i {
         values.resize(i + 1, p.default);
     }
+    // (Only there to keep the ones after it in their places.)
+    if p.min == p.max {
+        return;
+    }
     // A setting that picks a layer by number (a mask layer): the layers' names.
     if shaders::is_layer_pick(p) {
         let names = ui.ctx().data(|d| d.get_temp::<std::sync::Arc<Vec<String>>>(egui::Id::new(LAYER_NAMES))).unwrap_or_default();

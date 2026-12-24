@@ -82,9 +82,8 @@ impl Graph for Patch {
         let wired: Vec<Option<String>> = (0..b.settings.len()).map(|i| Patch::setting_source(self, id, i).map(|from| self.title(from))).collect();
         let Some(n) = self.nodes.iter_mut().find(|n| n.id == id) else { return false };
         for (i, s) in b.settings.iter().enumerate() {
-            if n.values.len() <= i {
-                n.values.resize(b.settings.len(), 0.0);
-                n.values[i] = s.default;
+            while n.values.len() <= i {
+                n.values.push(b.settings[n.values.len()].default);
             }
             if let Some(from) = &wired[i] {
                 // Follows a number block: the row says so, as tall as the bar it replaces (its dot sits beside it).
@@ -113,9 +112,12 @@ impl Graph for Patch {
     }
     fn duplicate(&mut self, id: u32) {
         if let Some(n) = self.node(id).cloned() {
+            if n.block == "output" {
+                return;
+            }
             let copy = self.add(&n.block, [n.pos[0] + 24.0, n.pos[1] + 24.0]);
             if let Some(c) = self.nodes.iter_mut().find(|m| m.id == copy) {
-                c.values = n.values;
+                (c.values, c.bypassed, c.text) = (n.values, n.bypassed, n.text);
             }
         }
     }
@@ -185,6 +187,9 @@ impl Graph for Patch {
     }
     fn set_bypassed(&mut self, id: u32, off: bool) {
         Patch::set_bypassed(self, id, off);
+    }
+    fn insertable(&self, to: u32, input: usize) -> bool {
+        self.node(to).and_then(|n| patch::block(&n.block)).is_some_and(|b| input < b.inputs.len())
     }
     fn insert_menu(&mut self, ui: &mut egui::Ui, to: u32, input: usize) -> bool {
         let generator = self.generator;

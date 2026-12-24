@@ -162,6 +162,10 @@ fn effects_list_body(ui: &mut egui::Ui, heading: &str, empty: &str, effects: &mu
                 for (pi, p) in desc.params.iter().enumerate() {
                     param_slider(ui, &mut fx.values, &mut fx.mods, pi, p, Some(ControlTarget::EffectParam { effect: fx.id, index: pi }));
                 }
+                // (Points drawn as dots, lines or a mesh: there's no picture under them to mix with.)
+                if phosphor_engine::shaders::points_render(desc.entry) {
+                    return;
+                }
                 ui.horizontal(|ui| {
                     Level::percent(&mut fx.mix, "Mix").target(ControlTarget::EffectMix(fx.id)).width((ui.available_width() - 110.0).max(80.0)).tip("How much of this effect: 0% = bypassed").show(ui);
                     choice_combo(ui, ("fx_blend", fx.id), &mut fx.blend, 96.0, true).on_hover_text("How the effect's result lands on the picture it was given (Normal = a plain mix)");

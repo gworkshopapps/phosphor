@@ -164,12 +164,12 @@ fn mouse_into_shaders(st: &mut State, uv: [f32; 2], down: bool) {
     if let SourceSpec::Generator(g) = &layer.source
         && let Some(d) = shaders::generator(g)
     {
-        shaders::set_points(d.params, &mut layer.generator_values, uv);
+        shaders::set_points(d, &mut layer.generator_values, uv);
         shaders::set_mouse_down(d.params, &mut layer.generator_values, down);
     }
     for fx in &mut layer.effects {
         if let Some(d) = shaders::effect(&fx.effect) {
-            shaders::set_points(d.params, &mut fx.values, uv);
+            shaders::set_points(d, &mut fx.values, uv);
             shaders::set_mouse_down(d.params, &mut fx.values, down);
         }
     }

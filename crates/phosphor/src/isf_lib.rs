@@ -49,6 +49,8 @@ pub struct IsfLibrary {
     scanning: bool,
     /// Shaders reloaded since start because their file changed (the Effects panel says so).
     pub reloaded: Vec<String>,
+    /// Changed files whose new build may not be in yet: (id, the names of its settings before).
+    settling: Vec<(String, Vec<&'static str>)>,
 }
 
 /// From the scanner thread: a shader converted (or not), one converted again after its file changed, or the end of
@@ -173,6 +175,33 @@ fn lut_effect(slug: &str, stem: &str, lut: &crate::lut::Lut) -> Loaded {
     }
 }
 
+/// The most LUTs LUT Mix and LUT Split can pick from (they share one picture).
+const MAX_LUTS: usize = 32;
+
+/// The LUTs in the order they were first seen on this computer (`order`, which grows): a show keeps LUT A and LUT B by
+/// place, so a file added or taken away must not move the others. One that's gone keeps its place (it does nothing)
+/// until the list is full.
+fn in_kept_order(mut found: Vec<(String, crate::lut::Lut)>, order: &mut Vec<String>) -> Vec<(String, crate::lut::Lut)> {
+    order.truncate(MAX_LUTS);
+    for (name, _) in &found {
+        if order.contains(name) {
+            continue;
+        }
+        if order.len() < MAX_LUTS {
+            order.push(name.clone());
+        } else if let Some(gone) = order.iter().position(|o| found.iter().all(|(n, _)| n != o)) {
+            order[gone] = name.clone();
+        }
+    }
+    order
+        .iter()
+        .map(|name| match found.iter().position(|(n, _)| n == name) {
+            Some(i) => found.swap_remove(i),
+            None => (format!("{name} (not there)"), crate::lut::Lut::identity()),
+        })
+        .collect()
+}
+
 /// VDMX's LUT Mixer: every LUT found, LUT A and LUT B picked by name, Mix between them, Amount over the picture.
 /// What decides where LUT Split changes from LUT A to LUT B.
 const SPLIT_BY: &[&str] = &["Brightness", "Left to right", "Top to bottom", "From the center", "Mask layer"];
@@ -272,7 +301,7 @@ fn params_for(shader: &phosphor_isf::IsfShader) -> Vec<Param> {
             K::Float { min, max, default } => put(&mut slots, o, name, *min, *max, *default, &[]),
             // On / off as a two-choice menu, not a 0..1 slider (owner, 2026-11-15: "field types missing").
             K::Bool { default } => put(&mut slots, o, name, 0.0, 1.0, *default as i32 as f32, &["Off", "On"]),
-            K::Event => put(&mut slots, o, name, 0.0, 1.0, 0.0, &["Off", "Fire"]),
+            K::Event => put(&mut slots, o, name, 0.0, 1.0, 0.0, shaders::EVENT),
             K::Long { values, labels, default } => {
                 let lo = values.iter().copied().min().unwrap_or(0);
                 let hi = values.iter().copied().max().unwrap_or(1).max(lo.saturating_add(1));
@@ -383,6 +412,10 @@ fn load(path: &std::path::Path, stem: &str, slug: &str, fs: String) -> Option<Re
     Some(result)
 }
 
+fn param_names(id: &str) -> Option<Vec<&'static str>> {
+    shaders::effect(id).or_else(|| shaders::generator(id)).map(|d| d.params.iter().map(|p| p.name).collect())
+}
+
 /// Hands a converted shader to the engine (compiled the first time it's drawn).
 fn register(engine: &mut Engine, l: Loaded) {
     install(engine, l, false);
@@ -448,9 +481,7 @@ impl IsfLibrary {
                         match crate::lut::parse_cube(&fs) {
                             Ok(lut) => {
                                 let effect = lut_effect(&slug, &stem, &lut);
-                                if luts.len() < 32 {
-                                    luts.push((display_name(&stem), lut));
-                                }
+                                luts.push((display_name(&stem), lut.resample(crate::lut::MIX_SIZE)));
                                 Ok(effect)
                             }
                             Err(e) => Err(format!("{stem}.cube: {e}")),
@@ -470,6 +501,15 @@ impl IsfLibrary {
                 }
                 // Two or more LUTs: the LUT mixer too.
                 if luts.len() >= 2 {
+                    let file = crate::show::storage_dir().map(|d| d.join("lut-order.json"));
+                    let mut order: Vec<String> = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+                    let before = order.clone();
+                    let luts = in_kept_order(luts, &mut order);
+                    if order != before
+                        && let (Some(f), Ok(text)) = (file, serde_json::to_string(&order))
+                    {
+                        let _ = crate::project_files::write_whole(&f, text);
+                    }
                     let _ = tx.send(Found::New(Ok(lut_mix_effect(&luts))));
                     let _ = tx.send(Found::New(Ok(lut_split_effect(&luts))));
                 }
@@ -518,7 +558,13 @@ impl IsfLibrary {
                 }
             })
             .ok();
-        Self { rx: Some(rx), loaded: 0, skipped: 0, scanning: true, reloaded: Vec::new() }
+        Self { rx: Some(rx), loaded: 0, skipped: 0, scanning: true, reloaded: Vec::new(), settling: Vec::new() }
+    }
+
+    /// Shaders whose changed file is in use now with other settings than before: (id, their names before), for
+    /// `Composition::remap_params`. (A new build takes a moment: until it's in, the old settings are the right ones.)
+    pub fn changed_settings(&mut self) -> Vec<(String, Vec<&'static str>)> {
+        self.settling.extract_if(.., |(id, old)| param_names(id).is_some_and(|now| now != *old)).collect()
     }
 
     /// Registers whatever the scanner has converted so far. Call every frame.
@@ -537,6 +583,11 @@ impl IsfLibrary {
                 Ok(Found::ScanDone) => self.scanning = false,
                 Ok(Found::Changed(name, Ok(l))) => {
                     log::info!("ISF: {name} changed on disk, reloaded");
+                    if let Some(old) = param_names(&l.id)
+                        && !self.settling.iter().any(|(id, _)| *id == l.id)
+                    {
+                        self.settling.push((l.id.clone(), old));
+                    }
                     reload(engine, l);
                     self.reloaded.retain(|n| *n != name);
                     self.reloaded.push(name);
@@ -754,7 +805,7 @@ fn shadertoy_mouse_reaches_the_shader() {
     };
     // The mouse a quarter of the way in from the left and the top, button held.
     let mut v = Vec::new();
-    shaders::set_points(params, &mut v, [0.25, 0.25]);
+    shaders::set_point_params(params, &mut v, [0.25, 0.25]);
     shaders::set_mouse_down(params, &mut v, true);
     let [r, g, b] = middle(&mut engine, &v);
     assert!(r.abs_diff(64) < 4 && g.abs_diff(191) < 4 && b > 250, "{r} {g} {b}");
@@ -949,5 +1000,27 @@ fn effects_that_were_black_draw_a_picture() {
         let (_, _, px) = engine.read_output().unwrap();
         let brightness = px.chunks_exact(4).map(|p| p[0] as f32 + p[1] as f32 + p[2] as f32).sum::<f32>() / (px.len() as f32 / 4.0 * 3.0);
         assert!(brightness > 20.0, "{name} draws a picture (brightness {brightness})");
+    }
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+
+    /// A .cube file added or taken away leaves LUT A and LUT B of saved shows on the LUTs they had.
+    #[test]
+    fn luts_keep_their_places() {
+        let luts = |names: &[&str]| names.iter().map(|n| (n.to_string(), crate::lut::Lut::identity())).collect::<Vec<_>>();
+        let names = |v: Vec<(String, crate::lut::Lut)>| v.into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        let mut order = Vec::new();
+        assert_eq!(names(in_kept_order(luts(&["b", "c"]), &mut order)), ["b", "c"]);
+        assert_eq!(names(in_kept_order(luts(&["a", "b", "c"]), &mut order)), ["b", "c", "a"]);
+        assert_eq!(names(in_kept_order(luts(&["a", "c"]), &mut order)), ["b (not there)", "c", "a"]);
+        let many: Vec<String> = (0..40).map(|i| format!("n{i}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).chain(["c"]).collect();
+        let full = names(in_kept_order(luts(&many), &mut order));
+        assert_eq!((full.len(), full[1].as_str()), (MAX_LUTS, "c"));
+        let same = crate::lut::Lut::identity().sample([0.2, 0.7, 0.4]);
+        assert!(same.iter().zip([0.2, 0.7, 0.4]).all(|(a, b)| (a - b).abs() < 1e-4), "one that's gone changes nothing: {same:?}");
     }
 }

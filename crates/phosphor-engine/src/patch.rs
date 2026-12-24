@@ -1289,6 +1289,12 @@ impl Patch {
         slots
     }
 
+    /// What each of those parameters is, by block and setting: it stays the same when other blocks come and go
+    /// (their names count: "Blur 2 Size").
+    pub fn setting_keys(&self) -> Vec<String> {
+        self.param_slots().into_iter().map(|(id, i)| format!("{id} {} {i}", self.node(id).map_or("", |n| n.block.as_str()))).collect()
+    }
+
     /// The patch found in a shader source (its `// @patch` line), if it has one.
     pub fn from_source(source: &str) -> Option<Patch> {
         source.lines().find_map(|l| l.trim().strip_prefix(TAG.trim_end())).and_then(|j| serde_json::from_str(j.trim()).ok())
