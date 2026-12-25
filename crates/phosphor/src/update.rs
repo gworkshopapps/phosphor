@@ -639,10 +639,8 @@ fn fetch(url: &str, to: &std::path::Path, size: Option<u64>, progress: &Arc<Mute
 }
 
 /// Seconds without one byte before a download is given up.
-#[cfg(not(target_arch = "wasm32"))]
 const STALLED: &str = if cfg!(test) { "2" } else { "60" };
 
-#[cfg(not(target_arch = "wasm32"))]
 fn fetch_over(protocols: &str, url: &str, to: &std::path::Path, size: Option<u64>, progress: &Arc<Mutex<String>>) -> Result<(), String> {
     use std::io::{Read as _, Seek as _, Write as _};
     // (Not ".part": a curl left behind by 0.5.75 or older may still be writing that one.)
