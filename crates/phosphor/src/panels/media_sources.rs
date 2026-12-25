@@ -652,10 +652,7 @@ pub(crate) fn browser_pick(ui: &mut egui::Ui, view: &mut MediaView) {
             }
         }
     });
-    if !*view
-        .has_gallery_dl
-        .get_or_insert_with(|| crate::web_media::find_gallery_dl().is_some())
-    {
+    if crate::web_media::GALLERY_DL.missing(ui.ctx()) {
         ui.colored_label(WARN, crate::online::following::NO_TOOL);
     }
 }

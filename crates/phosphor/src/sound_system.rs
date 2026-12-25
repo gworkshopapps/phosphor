@@ -74,7 +74,10 @@ pub const NO_ANSWER: Duration = Duration::from_secs(15);
 /// How old a list may get while a menu shows it.
 const FRESH: Duration = Duration::from_secs(2);
 
-/// A list of devices (sound, cameras) the system may take long to give: the last one it gave.
+/// How often something missing is looked for again.
+const AGAIN: Duration = Duration::from_secs(10);
+
+/// A list of devices (sound, cameras) or installed tools the system may take long to give: the last one it gave.
 pub struct Devices<T: 'static> {
     list: Mutex<Vec<T>>,
     asking: AtomicBool,
@@ -122,6 +125,19 @@ impl<T: Clone + Send + 'static> Devices<T> {
             self.refresh();
         }
         self.get()
+    }
+
+    /// Asked, and there's nothing (a tool that isn't installed): for a panel, each frame. Asks again every
+    /// `AGAIN` while there's nothing, so one installed meanwhile is noticed.
+    pub fn missing(&'static self, ctx: &eframe::egui::Context) -> bool {
+        if !self.get().is_empty() {
+            return false;
+        }
+        if self.asked.lock().unwrap_or_else(PoisonError::into_inner).is_none_or(|t| t.elapsed() >= AGAIN) {
+            self.refresh();
+        }
+        ctx.request_repaint_after(if self.waiting() { Duration::from_millis(100) } else { AGAIN });
+        !self.waiting()
     }
 
     /// The last list (empty until the first answer).
@@ -172,6 +188,25 @@ mod tests {
         };
         until_quick(ask, Duration::from_millis(500), Duration::from_millis(1));
         assert_eq!(asked.load(Ordering::SeqCst), 3);
+    }
+
+    /// A panel asks every frame whether a tool is there: it's looked for once (starting it to see took a second, and
+    /// was done every frame), never waited for, and only said to be missing after a look.
+    #[test]
+    fn a_missing_tool_is_looked_for_once() {
+        static LOOKS: AtomicUsize = AtomicUsize::new(0);
+        static TOOL: Devices<u8> = Devices::new(|| {
+            LOOKS.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(300));
+            Vec::new()
+        });
+        let ctx = eframe::egui::Context::default();
+        let began = Instant::now();
+        assert!(!TOOL.missing(&ctx) && began.elapsed() < Duration::from_millis(200), "still looking, not waited for");
+        while !TOOL.missing(&ctx) && began.elapsed() < Duration::from_secs(8) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(TOOL.missing(&ctx) && LOOKS.load(Ordering::SeqCst) == 1);
     }
 
     /// Jobs run in order (a device is closed before it's opened again), also after one that panics.

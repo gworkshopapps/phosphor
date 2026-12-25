@@ -24,9 +24,15 @@ pub const NEEDS_YTDLP: &str = if cfg!(target_os = "macos") {
     "Needs yt-dlp (free): get it from github.com/yt-dlp/yt-dlp and put it in Phosphor's bin folder."
 };
 
-/// yt-dlp: Phosphor's own copy, Homebrew's, or one on the PATH.
+/// The tools as panels ask for them (`missing`): looked for on another thread. Asking a program on the PATH for its
+/// version takes up to a second.
+pub static YTDLP: crate::sound_system::Devices<PathBuf> = crate::sound_system::Devices::new(|| find_ytdlp().into_iter().collect());
+pub static GALLERY_DL: crate::sound_system::Devices<PathBuf> = crate::sound_system::Devices::new(|| find_gallery_dl().into_iter().collect());
+
+/// yt-dlp: Phosphor's own copy, Homebrew's, or one on the PATH. (Takes a moment: panels ask `YTDLP`.)
 pub fn find_ytdlp() -> Option<PathBuf> {
-    let own = crate::show::storage_dir().map(|d| d.join("bin").join("yt-dlp"));
+    // (On Windows the program is called yt-dlp.exe.)
+    let own = crate::show::storage_dir().map(|d| d.join("bin").join(format!("yt-dlp{}", std::env::consts::EXE_SUFFIX)));
     let fixed = ["/opt/homebrew/bin/yt-dlp", "/usr/local/bin/yt-dlp", "/opt/local/bin/yt-dlp"].map(PathBuf::from);
     own.into_iter().chain(fixed).find(|p| p.exists()).or_else(|| {
         crate::os::command("yt-dlp").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().ok().filter(|s| s.success()).map(|_| PathBuf::from("yt-dlp"))

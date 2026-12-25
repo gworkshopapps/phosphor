@@ -104,8 +104,6 @@ pub struct MediaView {
     pub following: crate::online::following::Following,
     #[cfg(not(target_arch = "wasm32"))]
     pub refresh: Option<std::sync::Arc<std::sync::Mutex<crate::online::following::Progress>>>,
-    #[cfg(not(target_arch = "wasm32"))]
-    pub has_gallery_dl: Option<bool>,
     /// Movies' lengths, read in the background (Sort by Length).
     #[cfg(not(target_arch = "wasm32"))]
     pub durations: crate::media::durations::Durations,
@@ -138,8 +136,6 @@ impl Default for MediaView {
             following: crate::online::following::Following::load(),
             #[cfg(not(target_arch = "wasm32"))]
             refresh: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            has_gallery_dl: None,
             #[cfg(not(target_arch = "wasm32"))]
             kept: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]

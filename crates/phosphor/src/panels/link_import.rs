@@ -84,7 +84,7 @@ pub(crate) fn link_window(ctx: &egui::Context, st: &mut State) {
         return;
     }
     let mut open = true;
-    let have_tool = crate::web_media::find_ytdlp().is_some();
+    let have_tool = !crate::web_media::YTDLP.missing(ctx);
     crate::ui::dialog(ctx, label(icon::LINK, "From a link")).open(&mut open).default_width(460.0).help("Paste the link to a post on X, Instagram, TikTok, YouTube, Vimeo… Its video or GIF comes into Phosphor. Only use clips you have the right to show.").show(ctx, |ui| {
         crate::ui::text_field(ui, &mut li.url, "https://x.com/…/status/…", None);
         crate::ui::toolbar(ui, |ui| {

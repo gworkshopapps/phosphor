@@ -9,6 +9,8 @@ Phosphor opens and runs on a computer whose sound system hangs.
 
 - A sound system that doesn't answer (a sound driver or device that hangs) no longer keeps Phosphor from opening, and no longer freezes it. Phosphor starts at once, says what's wrong, and turns on sound input and MIDI as soon as the sound system answers.
 - Picking, changing or closing a sound input, and the lists of sound devices and cameras, no longer make the picture stop for a moment.
+- The Inputs panel and the From a link window no longer slow Phosphor down when yt-dlp isn't in one of its usual places. On Windows and Linux they did so all the time.
+- Windows: yt-dlp is found in Phosphor's own bin folder.
 - Problem reports say which start their numbers are from.
 
 ## 0.5.88 (2026-12-25)

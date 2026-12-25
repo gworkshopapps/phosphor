@@ -80,10 +80,8 @@ pub struct Online {
     bench: bool,
     /// A shader just downloaded, to put on a layer once it's loaded: (slug, layer, give up at).
     apply: Option<(String, Option<u64>, f64)>,
-    /// GIFs from X: saved accounts and the browser to sign in with (read when first shown), and whether gallery-dl
-    /// is installed (looked for once).
+    /// GIFs from X: saved accounts and the browser to sign in with (read when first shown).
     x: Option<crate::online::x::XSettings>,
-    has_gallery_dl: Option<bool>,
     /// A starter show being built.
     filling: Vec<Filling>,
     starter: Option<&'static str>,
@@ -270,7 +268,7 @@ fn x_accounts(ui: &mut egui::Ui, o: &mut Online) -> bool {
         .response
         .on_hover_text("X only shows an account's posts to people signed in: gallery-dl uses that browser's X sign-in (only to list the posts)");
     });
-    if !*o.has_gallery_dl.get_or_insert_with(|| crate::web_media::find_gallery_dl().is_some()) {
+    if crate::web_media::GALLERY_DL.missing(ui.ctx()) {
         ui.colored_label(WARN, x::NO_TOOL);
     }
     if changed {
