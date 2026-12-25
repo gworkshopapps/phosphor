@@ -4,6 +4,13 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.89 (2026-12-25)
+Phosphor opens and runs on a computer whose sound system hangs.
+
+- A sound system that doesn't answer (a sound driver or device that hangs) no longer keeps Phosphor from opening, and no longer freezes it. Phosphor starts at once, says what's wrong, and turns on sound input and MIDI as soon as the sound system answers.
+- Picking, changing or closing a sound input, and the lists of sound devices and cameras, no longer make the picture stop for a moment.
+- Problem reports say which start their numbers are from.
+
 ## 0.5.88 (2026-12-25)
 Recordings and streams have their sound in step with the picture, and damaged projects open.
 
