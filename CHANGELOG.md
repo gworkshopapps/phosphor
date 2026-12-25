@@ -28,6 +28,7 @@ Recordings and streams have their sound in step with the picture, and damaged pr
 - Following another Phosphor no longer hangs on a computer that doesn't answer.
 - A live stream connects again when the network dies without a word. It said it was live for minutes while nobody saw it.
 - An update whose download stalls says so after a minute and goes on from there at the next try. It said "Downloading" until you closed Phosphor.
+- Big projects are saved to and opened from your account over slow connections too. Before, it gave up after 30 seconds.
 
 ## 0.5.87 (2026-12-24)
 Sound that goes away comes back by itself.

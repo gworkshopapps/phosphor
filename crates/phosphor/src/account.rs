@@ -289,6 +289,7 @@ impl Account {
             None => ehttp::Request::get(url),
         };
         req.method = method.to_string();
+        req.timeout = Some(time_for(method, path, req.body.len()));
         req.headers.insert("Content-Type", "application/json");
         if !self.token.is_empty() {
             req.headers.insert("Authorization", format!("Bearer {}", self.token));
@@ -560,6 +561,13 @@ impl Account {
     }
 }
 
+/// How long an answer may take in all, sending included: half a minute, and more for what's big, so a slow connection
+/// (a venue's Wi-Fi, 25 kB a second) still gets a whole project across. It always ended after 30 s.
+fn time_for(method: &str, path: &str, sending: usize) -> std::time::Duration {
+    let one_project = method == "GET" && path.starts_with("/api/projects/");
+    std::time::Duration::from_secs(if one_project { 900 } else { 30 + sending as u64 / 25_000 })
+}
+
 fn error_of(status: u16, v: &serde_json::Value) -> String {
     let e = v.get("error").and_then(serde_json::Value::as_str).unwrap_or_default();
     let mut c = e.chars();
@@ -626,6 +634,15 @@ mod tests {
         assert!(matches!(browser_asked(410, r#"{"error":"the browser sign-in expired or was cancelled: try again"}"#), Reply::BrowserEnded(e) if e.contains("expired")));
         let signed_in = r#"{"user":{"email":"a@b.c","role":"user"},"token":"t"}"#;
         assert!(matches!(browser_asked(200, signed_in), Reply::Auth(a) if a.token.as_deref() == Some("t")));
+    }
+
+    #[test]
+    fn a_big_project_gets_the_time_a_slow_connection_needs() {
+        let secs = |m, p, n| time_for(m, p, n).as_secs();
+        assert_eq!(secs("GET", "/api/projects", 0), 30);
+        assert_eq!(secs("POST", "/api/auth/login", 120), 30);
+        assert!(secs("PUT", "/api/projects/7", MAX_PROJECT_BYTES) > 800, "20 MB at 25 kB a second");
+        assert!(secs("GET", "/api/projects/7", 0) > 800, "and back again");
     }
 
     fn pump(a: &mut Account, ctx: &egui::Context, until: impl Fn(&Account) -> bool) -> Vec<Event> {
