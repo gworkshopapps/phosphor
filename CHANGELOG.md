@@ -4,7 +4,7 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
-## 0.5.88 (unreleased)
+## 0.5.88 (2026-12-25)
 Recordings and streams have their sound in step with the picture, and damaged projects open.
 
 - "Record to file" only records to the file. With "Also send to" left on from an earlier stream, it went live to that second destination and the file was not written.
