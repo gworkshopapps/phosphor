@@ -428,6 +428,9 @@ pub fn wait_for_cameras(st: &mut State, secs: f64) {
     }
 }
 
+/// Before the measurements in a crash report: it's made by the next start, whose first moments they are.
+const NEW_RUN: &str = "Measured in the new run, just started (not the one that ended): ";
+
 pub fn diagnostics(st: &mut State) -> String {
     diagnostics_from(st, false)
 }
@@ -443,9 +446,11 @@ fn diagnostics_named(st: &mut State, crash: bool) -> String {
     let comp = &st.comp;
     let effects: usize = comp.layers.iter().map(|l| l.effects.len()).sum::<usize>() + comp.master_effects.len();
     let mut out = format!(
-        "Phosphor {} · {os} {}\n{:.0} fps · engine {:.2} ms · CPU {:.0}% · {:.0} MB\nProject: {}×{}, {} layers, {} groups, {} effects, {} outputs, {} clips/row; session {}; stream {}\n",
+        "Phosphor {} · {os} {}\n{}{:.0} fps · engine {:.2} ms · CPU {:.0}% · {:.0} MB\nProject: {}×{}, {} layers, {} groups, {} effects, {} outputs, {} clips/row; session {}; stream {}\n",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::ARCH,
+        // (Read as the run that ended, "2 fps, CPU 141 %" looked like a hang: report #495.)
+        if crash { NEW_RUN } else { "" },
         s.fps,
         s.render_ms,
         s.cpu_percent,
