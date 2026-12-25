@@ -79,6 +79,17 @@ struct AuthReply {
     /// The server said this sign-in is no good (401, 403), not that it had trouble of its own.
     #[serde(skip)]
     refused: bool,
+    /// The answer to "who is signed in?", which Phosphor asks by itself.
+    #[serde(skip)]
+    just_asked: bool,
+}
+
+impl AuthReply {
+    /// What to tell about a sign-in that failed: nothing when nobody was signed in and nobody tried to (the browser
+    /// version showed every visitor without an account "sign in required" as an error, first thing).
+    fn problem(&self, signed_in: bool) -> String {
+        if self.just_asked && self.refused && !signed_in { String::new() } else { self.error.clone().unwrap_or_default() }
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -329,7 +340,10 @@ impl Account {
         }
         // (Asked again if this one never gets an answer; an answer that settles it takes this back.)
         self.ask_again_at = Some(ctx.input(|i| i.time) + 60.0);
-        self.request(ctx, "GET", "/api/auth/me", None, Self::auth_reply);
+        self.request(ctx, "GET", "/api/auth/me", None, |status, text| match Self::auth_reply(status, text) {
+            Reply::Auth(a) => Reply::Auth(AuthReply { just_asked: true, ..a }),
+            other => other,
+        });
     }
 
     pub fn sign_in(&mut self, ctx: &egui::Context, email: &str, password: &str, code: &str) {
@@ -472,7 +486,7 @@ impl Account {
                     self.browser = None;
                     self.checked = true;
                     self.need_code = a.two_factor;
-                    if let Some(e) = a.error {
+                    if a.error.is_some() {
                         // (A server in trouble, 429, 502…: still signed in, asked again in a while. Throwing the
                         // token away signed people out for good over a hiccup.)
                         if !a.refused && !self.token.is_empty() {
@@ -480,11 +494,11 @@ impl Account {
                             continue;
                         }
                         crate::support::set_supporter(false);
+                        self.error = a.problem(self.user.is_some() || !self.token.is_empty());
                         if self.user.take().is_some() || !self.token.is_empty() {
                             self.token.clear();
                             store_token(&self.token);
                         }
-                        self.error = e;
                     } else {
                         self.user = a.user;
                         self.ent = a.entitlements.unwrap_or_default();
@@ -634,6 +648,18 @@ mod tests {
         assert!(matches!(browser_asked(410, r#"{"error":"the browser sign-in expired or was cancelled: try again"}"#), Reply::BrowserEnded(e) if e.contains("expired")));
         let signed_in = r#"{"user":{"email":"a@b.c","role":"user"},"token":"t"}"#;
         assert!(matches!(browser_asked(200, signed_in), Reply::Auth(a) if a.token.as_deref() == Some("t")));
+    }
+
+    #[test]
+    fn a_visitor_without_an_account_sees_no_error() {
+        let answer = |status, just_asked| match Account::auth_reply(status, r#"{"error":"sign in required"}"#) {
+            Reply::Auth(a) => AuthReply { just_asked, ..a },
+            _ => panic!("not an auth reply"),
+        };
+        assert_eq!(answer(401, true).problem(false), "", "nobody asked to sign in");
+        assert_eq!(answer(401, true).problem(true), "sign in required", "signed out by the server");
+        assert_eq!(answer(401, false).problem(false), "sign in required", "a sign-in that failed");
+        assert_eq!(answer(502, true).problem(false), "sign in required", "the server is in trouble");
     }
 
     #[test]
