@@ -98,6 +98,8 @@ mod stream;
 #[cfg(not(target_arch = "wasm32"))]
 mod sound_link;
 #[cfg(not(target_arch = "wasm32"))]
+mod sound_system;
+#[cfg(not(target_arch = "wasm32"))]
 mod stream_audio;
 #[cfg(not(target_arch = "wasm32"))]
 mod video_encoders;

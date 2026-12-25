@@ -18,9 +18,7 @@ pub(crate) fn stream(ui: &mut egui::Ui, st: &mut State) {
         .chain(st.comp.comps.iter().filter(|_| st.comp.comps.len() > 1).map(|c| (c.id, format!("Comp: {}", c.name))))
         .collect();
     let waiting = st.stream_bar.is_some();
-    let State { stream, notice, stream_audio_devices, .. } = st;
-    #[cfg(not(target_os = "macos"))]
-    let _ = stream_audio_devices;
+    let State { stream, notice, .. } = st;
     let running = stream.active();
     ui.add_enabled_ui(!running, |ui| {
         let s = &mut stream.settings;
@@ -137,19 +135,20 @@ pub(crate) fn stream(ui: &mut egui::Ui, st: &mut State) {
         let sound = s.uses_sound();
         #[cfg(target_os = "macos")]
         ui.add_enabled_ui(sound, |ui| crate::ui::field(ui, "Audio", |ui| {
+            let devices = crate::stream::AUDIO_DEVICES.get();
             let current = if s.audio_device < 0 {
                 "None".to_string()
             } else {
-                stream_audio_devices.iter().find(|(i, _)| *i == s.audio_device).map(|(_, n)| n.clone()).unwrap_or_else(|| format!("Device {}", s.audio_device))
+                devices.iter().find(|(i, _)| *i == s.audio_device).map(|(_, n)| n.clone()).unwrap_or_else(|| format!("Device {}", s.audio_device))
             };
             crate::ui::dropdown(ui, "stream_audio", 220.0).selected_text(current).show_ui(ui, |ui| {
                 crate::ui::pick_value(ui, &mut s.audio_device, -1, "None");
-                for (i, name) in stream_audio_devices.iter() {
+                for (i, name) in &devices {
                     crate::ui::pick_value(ui, &mut s.audio_device, *i, name);
                 }
             });
             if crate::ui::command(ui, icon::ARROWS_CLOCKWISE).on_hover_text("Scan audio devices (mic, interface, BlackHole loopback)").clicked() {
-                *stream_audio_devices = crate::stream::list_audio_devices();
+                crate::stream::AUDIO_DEVICES.refresh();
             }
         }));
         crate::ui::toolbar(ui, |ui| {

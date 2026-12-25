@@ -140,7 +140,7 @@ impl PhosphorApp {
             st.notice = Some(crate::ui::notice::problem(e));
         }
         if s.audio_open {
-            let _ = st.audio.open(s.audio_device.as_deref());
+            st.audio.open_quietly(s.audio_device.as_deref());
         }
     }
 

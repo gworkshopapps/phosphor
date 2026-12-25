@@ -166,8 +166,11 @@ pub fn output_device() -> Option<String> {
     OUT_DEVICE.lock().ok().and_then(|d| d.clone())
 }
 
-/// The outputs that can play sound (asks the system: call when a menu opens, not every frame).
-pub fn output_devices() -> Vec<String> {
+/// The outputs that can play sound, for menus.
+pub static OUTPUTS: crate::sound_system::Devices<String> = crate::sound_system::Devices::new(output_devices);
+
+/// Asks the system for its outputs: it may take minutes to answer, so never on the main thread (`OUTPUTS`).
+fn output_devices() -> Vec<String> {
     use cpal::traits::{DeviceTrait, HostTrait};
     cpal::default_host().output_devices().map(|ds| ds.filter_map(|d| d.description().ok().map(|n| n.name().to_string())).collect()).unwrap_or_default()
 }

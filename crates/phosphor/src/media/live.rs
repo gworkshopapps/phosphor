@@ -304,7 +304,7 @@ pub fn inputs(cameras: &[String]) -> (Vec<LiveInput>, Vec<(InputKind, String)>) 
     let mut out: Vec<LiveInput> = cameras.iter().map(|n| LiveInput { kind: InputKind::Camera, label: n.clone(), source: camera_source(&Camera { name: n.clone() }) }).collect();
     let mut notes = Vec::new();
     if cameras.is_empty() {
-        notes.push((InputKind::Camera, "None found.".to_string()));
+        notes.push((InputKind::Camera, if CAMERAS.waiting() { "Looking…" } else { "None found." }.to_string()));
     }
     #[cfg(target_os = "macos")]
     {
@@ -352,15 +352,19 @@ fn not_here(format: &str) -> Option<String> {
     Some(format!("{what} isn't in Phosphor for {system} yet."))
 }
 
-/// The camera list, asked for once and kept in egui's memory (`refresh` asks again).
+/// The cameras there are, by name. (Listing them takes a while, and on the Mac it asks the sound system too, which can
+/// hang: `sound_system`.)
+static CAMERAS: crate::sound_system::Devices<String> = crate::sound_system::Devices::new(|| cameras().into_iter().map(|c| c.name).collect());
+
+/// The camera list, asked for once (`refresh` asks again); never waits for it.
 pub fn cameras_cached(ctx: &eframe::egui::Context, refresh: bool) -> Vec<String> {
-    let id = eframe::egui::Id::new("live_cameras");
-    if !refresh && let Some(c) = ctx.data(|d| d.get_temp::<Vec<String>>(id)) {
-        return c;
+    if refresh {
+        CAMERAS.refresh();
     }
-    let list: Vec<String> = cameras().into_iter().map(|c| c.name).collect();
-    ctx.data_mut(|d| d.insert_temp(id, list.clone()));
-    list
+    if CAMERAS.waiting() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    CAMERAS.first()
 }
 
 /// Stream addresses a live layer may open.

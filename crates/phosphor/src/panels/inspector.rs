@@ -846,7 +846,7 @@ fn sound_row(ui: &mut egui::Ui, layer: &mut LayerState) {
         let width = (ui.available_width() - 24.0).clamp(80.0, 180.0);
         crate::ui::dropdown(ui, ("sound_device", layer.id), width).selected_text(current).show_ui(ui, |ui| {
             crate::ui::pick_value(ui, &mut layer.sound_device, None, "Main output");
-            for d in crate::media::video::sound::output_devices() {
+            for d in crate::media::video::sound::OUTPUTS.in_menu(ui.ctx()) {
                 crate::ui::pick_value(ui, &mut layer.sound_device, Some(d.clone()), d);
             }
         })

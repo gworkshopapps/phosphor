@@ -1262,7 +1262,16 @@ mod tests {
         other.lock().unwrap();
         assert!(get().unwrap_err().contains("Another open Phosphor"));
         drop(other);
-        get().unwrap();
+        // (A program another test starts at this moment holds a copy of the lock until it runs: a second go.)
+        let mut end = get();
+        for _ in 0..50 {
+            if !end.as_ref().is_err_and(|e| e.contains("Another open")) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            end = get();
+        }
+        end.unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

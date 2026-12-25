@@ -453,7 +453,6 @@ pub struct State {
     pub stream: Streamer,
     /// Waiting to start (true) or stop the stream on the next bar: (start, the bar it was asked in).
     pub stream_bar: Option<(bool, i64)>,
-    pub stream_audio_devices: Vec<(i32, String)>,
     pub net: NetSession,
     net_audio: Vec<f32>,
     /// Audience play: whose turn it is.

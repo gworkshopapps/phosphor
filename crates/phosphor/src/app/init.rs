@@ -282,7 +282,6 @@ impl PhosphorApp {
                 map_draft: None,
                 map_search: String::new(),
                 stream: Streamer::new(stream_settings),
-                stream_audio_devices: Vec::new(),
                 net: NetSession::new(),
                 net_audio: Vec::new(),
                 jam: Default::default(),
@@ -699,8 +698,8 @@ impl PhosphorApp {
         if app.bench.as_ref().is_some_and(|b| b.cfg.show_clock) {
             app.state.cue_run.clock.toggle(now);
         }
-        if open_audio && let Err(e) = app.state.audio.open(None) {
-            eprintln!("audio input: {e}");
+        if open_audio {
+            app.state.audio.open_quietly(None);
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(dir) = app.bench.as_ref().and_then(|b| b.cfg.watch.clone()) {

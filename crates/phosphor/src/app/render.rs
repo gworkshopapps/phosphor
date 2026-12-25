@@ -57,7 +57,7 @@ impl PhosphorApp {
         #[cfg(target_arch = "wasm32")]
         let show = now;
         let heard = {
-            let State { clip_page, comp, core, audio, mod_inputs, clock, net, net_audio, notice, models, #[cfg(not(target_arch = "wasm32"))] tracker, #[cfg(not(target_arch = "wasm32"))] milkdrop, #[cfg(not(target_arch = "wasm32"))] gdrop, .. } = &mut self.state;
+            let State { clip_page, comp, core, audio, #[cfg(not(target_arch = "wasm32"))] audio_declined, mod_inputs, clock, net, net_audio, notice, models, #[cfg(not(target_arch = "wasm32"))] tracker, #[cfg(not(target_arch = "wasm32"))] milkdrop, #[cfg(not(target_arch = "wasm32"))] gdrop, .. } = &mut self.state;
             #[cfg(target_arch = "wasm32")]
             let _ = clip_page;
             let mut held = core.lock();
@@ -102,6 +102,13 @@ impl PhosphorApp {
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(news) = audio.take_news() {
                 *notice = Some(news.into());
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(e) = audio.take_failed() {
+                // No input or no permission: the motion still runs from the LFOs; Quick doesn't ask for it each time.
+                let default = audio.current().is_none();
+                *audio_declined |= default;
+                *notice = Some(crate::ui::notice::problem(if default { format!("No audio input ({e}); music-following motion is off, beat-synced motion still runs") } else { e }));
             }
             // Sound band modulators: up at once, down smoothly.
             for m in comp.modulators.iter_mut() {

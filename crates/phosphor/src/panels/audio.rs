@@ -11,7 +11,7 @@ pub(crate) fn audio(ui: &mut egui::Ui, st: &mut State) {
     crate::ui::toolbar(ui, |ui| {
         let current = audio.current().unwrap_or("Default input").to_string();
         crate::ui::dropdown(ui, "audio_device", 220.0).selected_text(current).show_ui(ui, |ui| {
-            let devices: Vec<String> = audio.devices().to_vec();
+            let devices: Vec<String> = audio.devices();
             if crate::ui::pick_item(ui, audio.current().is_none(), "Default input").clicked()
                 && let Err(e) = audio.open(None)
             {
@@ -127,19 +127,14 @@ pub(crate) fn audio(ui: &mut egui::Ui, st: &mut State) {
 }
 
 /// Mute all, master volume and levelling for everything Phosphor plays (Audio panel).
-/// Which output movie sound plays on (the list is asked for when the menu opens, then kept).
+/// Which output movie sound plays on (the list is asked for while the menu is open).
 #[cfg(not(target_arch = "wasm32"))]
 fn sound_device(ui: &mut egui::Ui) {
     use crate::media::video::sound;
-    let key = egui::Id::new("sound_out_devices");
     crate::ui::field(ui, "Plays on", |ui| {
         let current = sound::output_device();
         let r = crate::ui::dropdown(ui, "sound_out_device", 220.0).selected_text(current.clone().unwrap_or_else(|| "This computer's default output".into())).show_ui(ui, |ui| {
-            let devices: Vec<String> = ui.ctx().data_mut(|d| d.get_temp(key)).unwrap_or_else(|| {
-                let list = sound::output_devices();
-                ui.ctx().data_mut(|d| d.insert_temp(key, list.clone()));
-                list
-            });
+            let devices = sound::OUTPUTS.in_menu(ui.ctx());
             if crate::ui::pick_item(ui, current.is_none(), "This computer's default output").clicked() {
                 sound::set_output_device(None);
             }
@@ -149,10 +144,6 @@ fn sound_device(ui: &mut egui::Ui) {
                 }
             }
         });
-        // Asked again next time it opens (headphones plugged in…).
-        if r.response.clicked() {
-            ui.ctx().data_mut(|d| d.remove_temp::<Vec<String>>(key));
-        }
         r.response.on_hover_text("Where movie sound plays: headphones, an audio interface, a loopback for the DJ mixer… Streams get it from Stream & Record › Movie sound.");
     });
 }

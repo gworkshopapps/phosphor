@@ -78,5 +78,8 @@ impl Drop for ClockOut {
 
 /// Every MIDI output on the system, by name.
 pub fn outputs() -> Vec<String> {
+    if !crate::sound_system::midi_may_open() {
+        return Vec::new();
+    }
     midir::MidiOutput::new("Phosphor").map(|o| o.ports().iter().filter_map(|p| o.port_name(p).ok()).filter(|n| !super::native::is_own_port(n)).collect()).unwrap_or_default()
 }

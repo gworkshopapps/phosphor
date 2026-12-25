@@ -483,10 +483,14 @@ pub fn reconnect_delay(n: u32) -> f64 {
     (2.0 * 2f64.powi(n.saturating_sub(1).min(3) as i32)).min(15.0)
 }
 
+/// The devices a stream can take its sound from.
+#[cfg(target_os = "macos")]
+pub static AUDIO_DEVICES: crate::sound_system::Devices<(i32, String)> = crate::sound_system::Devices::new(list_audio_devices);
+
 /// AVFoundation audio capture devices as (index, name), from FFmpeg's device listing (the Mac's; other systems record
 /// Phosphor's own sound only).
 #[cfg(target_os = "macos")]
-pub fn list_audio_devices() -> Vec<(i32, String)> {
+fn list_audio_devices() -> Vec<(i32, String)> {
     let Some(ffmpeg) = ffmpeg_path() else { return Vec::new() };
     let Ok(out) = crate::os::command(ffmpeg).args(["-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""]).stdin(Stdio::null()).output() else {
         return Vec::new();

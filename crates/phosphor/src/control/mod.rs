@@ -213,6 +213,9 @@ pub struct ControlHub {
     /// MIDI connections being made on another thread after a device came or went: (what changed, the connections).
     #[cfg(not(target_arch = "wasm32"))]
     midi_reopen: Option<mpsc::Receiver<(String, native::MidiSet)>>,
+    /// MIDI isn't open yet: it waits for the sound system (`sound_system::midi_may_open`).
+    #[cfg(not(target_arch = "wasm32"))]
+    midi_waits: bool,
     /// Another try at the devices that couldn't be opened, and when it began.
     #[cfg(not(target_arch = "wasm32"))]
     midi_retry: Option<(std::time::Instant, mpsc::Receiver<native::MidiSet>)>,
@@ -581,6 +584,8 @@ impl ControlHub {
             #[cfg(not(target_arch = "wasm32"))]
             midi_reopen: None,
             #[cfg(not(target_arch = "wasm32"))]
+            midi_waits: false,
+            #[cfg(not(target_arch = "wasm32"))]
             midi_retry: None,
             activity: Default::default(),
             osc_port: DEFAULT_OSC_PORT,
@@ -660,9 +665,8 @@ impl ControlHub {
         #[cfg(not(target_arch = "wasm32"))]
         {
             (self.midi_reopen, self.midi_retry) = (None, None);
-            let (all, open) = self.backend.open_midi(self.tx.clone(), self.clock_tx.clone(), &self.midi_disabled, self.activity.clone());
-            self.midi_all = all;
-            self.midi_ports = open;
+            self.midi_waits = true;
+            self.open_waiting_midi();
             self.local_ip = local_ip();
             self.osc_status = match self.backend.open_osc(self.osc_port, &self.osc_extra_ports, self.tx.clone(), self.text_tx.clone(), self.ask_tx.clone(), self.local_ip.as_deref(), self.activity.clone()) {
                 Ok(failed) => {
@@ -694,12 +698,27 @@ impl ControlHub {
         }
     }
 
+    /// Opens MIDI once it may be (true = it's open).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn open_waiting_midi(&mut self) -> bool {
+        if self.midi_waits && crate::sound_system::midi_may_open() {
+            self.midi_waits = false;
+            let (all, open) = self.backend.open_midi(self.tx.clone(), self.clock_tx.clone(), &self.midi_disabled, self.activity.clone());
+            self.midi_all = all;
+            self.midi_ports = open;
+        }
+        !self.midi_waits
+    }
+
     /// Drains incoming messages; binds the learning target if one is waiting.
     /// Takes in what controllers sent; true if anything came (someone's there: the idle cue waits).
     /// MIDI devices that came or went since last time: reopens MIDI (the mappings carry on) and says what changed.
     /// Cheap: the system is asked on a thread of its own, and connections are made on one.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn watch_midi_devices(&mut self) -> Option<String> {
+        if !self.open_waiting_midi() {
+            return None;
+        }
         let rx = self.midi_watch.get_or_insert_with(|| {
             let (tx, rx) = mpsc::channel();
             let _ = std::thread::Builder::new().name("midi-devices".into()).spawn(move || {
@@ -934,7 +953,7 @@ impl ControlHub {
                 self.clock_out_error = None;
                 return;
             }
-            if self.clock_out.as_ref().is_none_or(|c| c.port != self.clock_out_port) && self.clock_out_error.is_none() {
+            if self.clock_out.as_ref().is_none_or(|c| c.port != self.clock_out_port) && !self.midi_waits && self.clock_out_error.is_none() {
                 match clock_out::ClockOut::start(&self.clock_out_port, beats, bpm as f64) {
                     Ok(c) => self.clock_out = Some(c),
                     Err(e) => self.clock_out_error = Some(e),
@@ -959,7 +978,7 @@ impl ControlHub {
                 return;
             }
             let (secs, run) = if self.mtc_time_of_day { (time_of_day, true) } else { (show, running) };
-            if self.mtc_out.as_ref().is_none_or(|m| m.port != self.mtc_out_port) && self.mtc_out_error.is_none() {
+            if self.mtc_out.as_ref().is_none_or(|m| m.port != self.mtc_out_port) && !self.midi_waits && self.mtc_out_error.is_none() {
                 match mtc_out::MtcOut::start(&self.mtc_out_port, secs) {
                     Ok(m) => self.mtc_out = Some(m),
                     Err(e) => self.mtc_out_error = Some(e),

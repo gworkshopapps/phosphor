@@ -1,0 +1,154 @@
+//! One thread that opens and closes sound devices, in the order asked, and the lists of devices (`Devices`).
+//! The system can take minutes to answer (a driver or device that hangs: a Mac took ten and a half, twice, and
+//! Phosphor showed no window all that time; reports #496 to #498, 2026-12-25). Nothing on the main thread may ever
+//! wait for it: hand it over with `later`, or read a `Devices` list.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
+
+type Job = Box<dyn FnOnce() + Send>;
+
+static WORKER: OnceLock<Option<Mutex<Sender<Job>>>> = OnceLock::new();
+
+/// Runs `job` on the sound system's thread, after those handed over before it. (No thread to be had: it's left out.)
+pub fn later(job: impl FnOnce() + Send + 'static) {
+    let worker = WORKER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        let run = move || {
+            for job in rx {
+                // (One that panics doesn't take the thread with it.)
+                let _ = catch_unwind(AssertUnwindSafe(job));
+            }
+        };
+        std::thread::Builder::new().name("sound-system".into()).spawn(run).ok().map(|_| Mutex::new(tx))
+    });
+    if let Some(tx) = worker {
+        let _ = tx.lock().unwrap_or_else(PoisonError::into_inner).send(Box::new(job));
+    }
+}
+
+static ANSWERED: AtomicBool = AtomicBool::new(false);
+
+/// The sound system has answered once.
+pub fn answered() {
+    ANSWERED.store(true, Ordering::SeqCst);
+}
+
+/// May MIDI be opened? On the Mac opening it makes macOS look at the computer's volume on the main thread by itself
+/// (App Nap: "Application started playing MIDI"), which froze the window for as long as the sound system didn't
+/// answer (#497). So MIDI waits there until the list of inputs has come in once.
+pub fn midi_may_open() -> bool {
+    !cfg!(target_os = "macos") || cfg!(test) || ANSWERED.load(Ordering::SeqCst)
+}
+
+/// The system owes an answer for this long: it hangs, and the person is told.
+pub const NO_ANSWER: Duration = Duration::from_secs(15);
+
+/// How old a list may get while a menu shows it.
+const FRESH: Duration = Duration::from_secs(2);
+
+/// A list of devices (sound, cameras) the system may take long to give: the last one it gave.
+pub struct Devices<T: 'static> {
+    list: Mutex<Vec<T>>,
+    asking: AtomicBool,
+    answers: AtomicUsize,
+    asked: Mutex<Option<Instant>>,
+    ask: fn() -> Vec<T>,
+}
+
+impl<T: Clone + Send + 'static> Devices<T> {
+    /// `ask` = asks the system (on a thread of its own, so one list that hangs holds up nothing else).
+    pub const fn new(ask: fn() -> Vec<T>) -> Self {
+        Self { list: Mutex::new(Vec::new()), asking: AtomicBool::new(false), answers: AtomicUsize::new(0), asked: Mutex::new(None), ask }
+    }
+
+    /// Asks the system again (unless it still owes an answer).
+    pub fn refresh(&'static self) {
+        if self.asking.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        *self.asked.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        let asked = std::thread::Builder::new().name("device-list".into()).spawn(move || {
+            let list = catch_unwind(self.ask).unwrap_or_default();
+            *self.list.lock().unwrap_or_else(PoisonError::into_inner) = list;
+            self.answers.fetch_add(1, Ordering::SeqCst);
+            self.asking.store(false, Ordering::SeqCst);
+        });
+        if asked.is_err() {
+            self.asking.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// The system hasn't answered for `NO_ANSWER`.
+    pub fn stuck(&self) -> bool {
+        self.asking.load(Ordering::SeqCst) && self.asked.lock().unwrap_or_else(PoisonError::into_inner).is_some_and(|t| t.elapsed() >= NO_ANSWER)
+    }
+
+    /// No list has come yet ("Looking…", not "None found").
+    pub fn waiting(&self) -> bool {
+        self.answers.load(Ordering::SeqCst) == 0
+    }
+
+    /// Asks once; the list as it is now.
+    pub fn first(&'static self) -> Vec<T> {
+        if self.waiting() {
+            self.refresh();
+        }
+        self.get()
+    }
+
+    /// The last list (empty until the first answer).
+    pub fn get(&self) -> Vec<T> {
+        self.list.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// For a menu, each frame it's open: the list, asked for again when it's a while old (headphones plugged in…).
+    pub fn in_menu(&'static self, ctx: &eframe::egui::Context) -> Vec<T> {
+        if self.asked.lock().unwrap_or_else(PoisonError::into_inner).is_none_or(|t| t.elapsed() >= FRESH) {
+            self.refresh();
+        }
+        ctx.request_repaint_after(Duration::from_millis(100));
+        self.get()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A device list that takes long never holds up whoever wants it, and is there once the system answers.
+    #[test]
+    fn a_slow_list_is_not_waited_for() {
+        static SLOW: Devices<u8> = Devices::new(|| {
+            std::thread::sleep(Duration::from_millis(400));
+            vec![7]
+        });
+        let began = Instant::now();
+        SLOW.refresh();
+        SLOW.refresh();
+        assert!(SLOW.waiting() && SLOW.get().is_empty() && began.elapsed() < Duration::from_millis(200), "waited {:?}", began.elapsed());
+        while SLOW.get().is_empty() && began.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(SLOW.get(), [7]);
+        assert!(!SLOW.waiting());
+    }
+
+    /// Jobs run in order (a device is closed before it's opened again), also after one that panics.
+    #[test]
+    fn jobs_run_in_order() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        for i in 0..5 {
+            let tx = tx.clone();
+            later(move || {
+                tx.send(i).unwrap();
+                assert!(i != 2, "a test's panic");
+            });
+        }
+        drop(tx);
+        assert_eq!(rx.iter().collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
+    }
+}

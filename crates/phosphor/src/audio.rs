@@ -162,6 +162,12 @@ pub use native::AudioInput;
 #[cfg(target_arch = "wasm32")]
 pub use stub::AudioInput;
 
+/// The computer's sound system hangs. (MIDI waits for it on the Mac only: `sound_system::midi_may_open`.)
+#[cfg(target_os = "macos")]
+const STUCK: &str = "This computer's sound system isn't answering. Phosphor goes on without sound input and MIDI until it does.";
+#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+const STUCK: &str = "This computer's sound system isn't answering. Phosphor goes on without sound input until it does.";
+
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use std::collections::VecDeque;
@@ -174,6 +180,7 @@ mod native {
     use rustfft::{Fft, FftPlanner, num_complex::Complex};
 
     use crate::sound_link::{Ended, LASTED, wait_before};
+    use crate::sound_system::NO_ANSWER;
 
     use super::{AudioAnalysis, BeatTracker, FFT_SIZE, SPECTRUM_BARS, FFT_BINS, WAVE_SAMPLES};
 
@@ -345,45 +352,81 @@ mod native {
         }
         .map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
-        Ok(Open { _stream: Box::new(stream), rate, ended, since: Instant::now() })
+        Ok(Open { stream: Some(Box::new(stream)), rate, ended, since: Instant::now() })
     }
 
     /// A device being listened to.
     struct Open {
         /// (Kept for as long as it plays: dropping it closes the device.)
-        _stream: Box<dyn Send>,
+        stream: Option<Box<dyn Send>>,
         rate: u32,
         ended: Ended,
         since: Instant,
     }
 
-    /// A device that went away, being opened again (on a thread of its own: asking the system for devices can take
-    /// most of a second). Dropping this gives up on it.
+    impl Drop for Open {
+        /// Closing asks the sound system too: never waited for.
+        fn drop(&mut self) {
+            if let Some(stream) = self.stream.take() {
+                crate::sound_system::later(move || drop(stream));
+            }
+        }
+    }
+
+    /// The inputs there are.
+    static INPUTS: crate::sound_system::Devices<String> =
+        crate::sound_system::Devices::new(|| {
+            let list = cpal::default_host().input_devices().map(|it| it.filter_map(|d| device_name(&d)).collect()).unwrap_or_default();
+            crate::sound_system::answered();
+            list
+        });
+
+    /// How a device is opened (a test puts its own here).
+    type Opener = fn(Option<&str>, &Sinks) -> Result<Open, String>;
+
+    /// A device being opened on the sound system's thread: one just picked, or one that went away. Dropping this gives
+    /// up on it.
     struct Again {
         done: std::sync::mpsc::Receiver<Result<Open, String>>,
+        since: Instant,
         tries: u32,
-        /// The person was told it went.
-        said: bool,
+        /// Just picked: it isn't tried again when it can't be opened (true = and nobody asked for it, so nothing is
+        /// said about it).
+        picked: Option<bool>,
+        /// The person was told it isn't there: what the Audio panel says meanwhile.
+        said: Option<&'static str>,
     }
 
     impl Again {
-        /// Closes `old`, waits as long as `tries` says and opens `name` (None = the default input) again.
-        fn start(name: Option<String>, sinks: Sinks, old: Option<Open>, tries: u32, said: bool) -> Self {
+        /// Waits as long as `tries` says and opens `name` (None = the default input).
+        fn start(open: Opener, name: Option<String>, sinks: Sinks, tries: u32, said: Option<&'static str>) -> Self {
             let (tx, done) = std::sync::mpsc::channel();
-            let _ = std::thread::Builder::new().name("sound-in-again".into()).spawn(move || {
-                drop(old);
-                std::thread::sleep(wait_before(tries));
-                let _ = tx.send(open_device(name.as_deref(), &sinks));
-            });
-            Self { done, tries, said }
+            let job = move || {
+                let _ = tx.send(open(name.as_deref(), &sinks));
+            };
+            let wait = wait_before(tries);
+            if wait.is_zero() {
+                crate::sound_system::later(job);
+            } else {
+                let _ = std::thread::Builder::new().name("sound-in-again".into()).spawn(move || {
+                    std::thread::sleep(wait);
+                    crate::sound_system::later(job);
+                });
+            }
+            Self { done, since: Instant::now(), tries, picked: None, said }
         }
     }
 
     // "Make a joyful noise unto the LORD, all the earth: make a loud noise, and rejoice, and sing praise." Psalm 98:4 (KJV)
     pub struct AudioInput {
         stream: Option<Open>,
-        /// The device went away: being opened again.
+        /// The device is being opened, or went away and is being opened again.
         again: Option<Again>,
+        opener: Opener,
+        /// The device just picked can't be opened: why.
+        failed: Option<String>,
+        /// The person was told that the sound system doesn't answer.
+        told_stuck: bool,
         /// Tries that opened it but didn't last, for the wait before the next one.
         tries: u32,
         /// The input went or came back: a line for the person.
@@ -392,7 +435,6 @@ mod native {
         /// `Samples::came` when something last came, and when that was.
         heard_at: (u64, Instant),
         sample_rate: u32,
-        devices: Vec<String>,
         current: Option<String>,
         pub gain: f32,
         /// How the meters (and everything modulated by them) rise and fall.
@@ -445,15 +487,17 @@ mod native {
     impl AudioInput {
         pub fn new() -> Self {
             let window = (0..FFT_SIZE).map(|i| 0.5 - 0.5 * (TAU * i as f32 / FFT_SIZE as f32).cos()).collect();
-            let mut input = Self {
+            let input = Self {
                 stream: None,
                 again: None,
+                opener: open_device,
+                failed: None,
+                told_stuck: false,
                 tries: 0,
                 news: None,
                 ring: Arc::new(Mutex::new(Samples { newest: VecDeque::with_capacity(RING_LEN), came: 0 })),
                 heard_at: (0, Instant::now()),
                 sample_rate: 48_000,
-                devices: Vec::new(),
                 current: None,
                 gain: 1.0,
                 envelope: Default::default(),
@@ -484,8 +528,13 @@ mod native {
             input
         }
 
-        pub fn devices(&self) -> &[String] {
-            &self.devices
+        /// The inputs to pick from (the system's come once it has answered).
+        pub fn devices(&self) -> Vec<String> {
+            #[allow(unused_mut)]
+            let mut list = INPUTS.get();
+            #[cfg(any(target_os = "macos", windows))]
+            list.push(super::SYSTEM_SOUND.into());
+            list
         }
 
         /// Decode LTC from the input (only while a cue list follows it).
@@ -593,14 +642,22 @@ mod native {
             (self.stereo[FFT_SIZE - n..].iter().flat_map(|s| s.map(|v| (v * g).clamp(-1.0, 1.0))).collect(), self.sample_rate)
         }
 
-        pub fn refresh_devices(&mut self) {
-            let host = cpal::default_host();
-            self.devices = host.input_devices().map(|it| it.filter_map(|d| device_name(&d)).collect()).unwrap_or_default();
-            #[cfg(any(target_os = "macos", windows))]
-            self.devices.push(super::SYSTEM_SOUND.into());
+        pub fn refresh_devices(&self) {
+            INPUTS.refresh();
         }
 
-        /// Starts listening on a device (`None` = system default input).
+        /// `open` for a device nobody picked just now (at the start, a show brought back): not there = not a word.
+        pub fn open_quietly(&mut self, name: Option<&str>) {
+            if let Err(e) = self.open(name) {
+                log::info!("audio input: {e}");
+            }
+            if let Some(again) = &mut self.again {
+                again.picked = Some(true);
+            }
+        }
+
+        /// Starts listening on a device (`None` = system default input). A device opens on the sound system's thread:
+        /// one that can't be opened comes with `take_failed`.
         pub fn open(&mut self, name: Option<&str>) -> Result<(), String> {
             self.close();
             if name == Some("Clip sound") {
@@ -635,9 +692,8 @@ mod native {
                 self.current = name.map(str::to_string);
                 return Ok(());
             }
-            let open = open_device(name, &self.sinks())?;
-            self.adopt(open);
             self.current = name.map(str::to_string);
+            self.again = Some(Again { picked: Some(false), ..Again::start(self.opener, self.current.clone(), self.sinks(), 0, None) });
             Ok(())
         }
 
@@ -658,12 +714,16 @@ mod native {
         /// A device that went away (unplugged, another format, the sound service started again) is opened again, for
         /// as long as it takes. Only a device that isn't back at once is worth a word.
         fn keep_open(&mut self) {
+            if INPUTS.stuck() {
+                self.tell_stuck();
+            }
             if self.stream.as_ref().is_some_and(|s| s.ended.is()) {
                 let old = self.stream.take();
                 if old.as_ref().is_some_and(|o| o.since.elapsed() >= LASTED) {
                     self.tries = 0;
                 }
-                self.again = Some(Again::start(self.current.clone(), self.sinks(), old, self.tries, false));
+                drop(old);
+                self.again = Some(Again::start(self.opener, self.current.clone(), self.sinks(), self.tries, None));
                 self.tries += 1;
                 return;
             }
@@ -671,25 +731,52 @@ mod native {
             use std::sync::mpsc::TryRecvError;
             let failed = match again.done.try_recv() {
                 Ok(Ok(open)) => {
-                    let said = again.said;
+                    let said = again.said.is_some();
                     self.again = None;
                     self.adopt(open);
-                    log::info!("audio input: listening to {} again at {} Hz", self.called(), self.sample_rate);
+                    log::info!("audio input: listening to {} at {} Hz", self.called(), self.sample_rate);
                     if said {
                         self.news = Some(format!("Sound input is back: {}", self.called()));
                     }
                     return;
                 }
-                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Empty) => {
+                    if again.said.is_none() && again.since.elapsed() >= NO_ANSWER {
+                        self.tell_stuck();
+                        if let Some(again) = &mut self.again {
+                            again.said = Some("This computer's sound system isn't answering. Phosphor listens as soon as it does.");
+                        }
+                    }
+                    return;
+                }
                 Ok(Err(e)) => e,
                 Err(TryRecvError::Disconnected) => String::new(),
             };
             let (tries, said) = (again.tries + 1, again.said);
-            if !said {
+            if let (Some(quiet), None) = (again.picked, said) {
+                self.again = None;
+                log::info!("audio input: {} can't be opened: {failed}", self.called());
+                self.failed = Some(failed).filter(|_| !quiet);
+                return;
+            }
+            if said.is_none() {
                 log::warn!("audio input: {} can't be opened again yet: {failed}", self.called());
                 self.news = Some(format!("Sound input went away: {}. Phosphor listens again as soon as it's back.", self.called()));
             }
-            self.again = Some(Again::start(self.current.clone(), self.sinks(), None, tries, true));
+            self.again = Some(Again::start(self.opener, self.current.clone(), self.sinks(), tries, Some("This input went away. Phosphor listens again as soon as it's back.")));
+        }
+
+        /// Says once that the computer's sound system hangs.
+        fn tell_stuck(&mut self) {
+            if !std::mem::replace(&mut self.told_stuck, true) {
+                log::warn!("the computer's sound system hasn't answered for {} s", NO_ANSWER.as_secs());
+                self.news = Some(super::STUCK.into());
+            }
+        }
+
+        /// Why the device just picked can't be opened (once).
+        pub fn take_failed(&mut self) -> Option<String> {
+            self.failed.take()
         }
 
         /// What happened to the input since the last call, in words for the person.
@@ -727,10 +814,7 @@ mod native {
             if let Some(s) = &self.system {
                 return s.error();
             }
-            if self.again.as_ref().is_some_and(|a| a.said) {
-                return Some("This input went away. Phosphor listens again as soon as it's back.".into());
-            }
-            None
+            self.again.as_ref().and_then(|a| a.said).map(str::to_string)
         }
 
         /// Something to analyze: a device, the session, the clips or this Mac's sound.
@@ -751,6 +835,7 @@ mod native {
             self.again = None;
             self.tries = 0;
             self.news = None;
+            self.failed = None;
             #[cfg(target_os = "macos")]
             {
                 self.system = None;
@@ -914,7 +999,7 @@ mod native {
         }
 
         fn open_at(rate: u32) -> Open {
-            Open { _stream: Box::new(()), rate, ended: Ended::default(), since: Instant::now() }
+            Open { stream: Some(Box::new(())), rate, ended: Ended::default(), since: Instant::now() }
         }
 
         /// A device that goes away is tried again until it's there, says so once, and is listened to again.
@@ -952,6 +1037,51 @@ mod native {
             assert!(!input.is_open() && input.again.is_none());
         }
 
+        /// A sound system that doesn't answer never holds up the start, picking an input, or closing it, and the
+        /// device is listened to once it does (reports #496 to #498: ten minutes without a window, then a freeze).
+        #[test]
+        fn a_sound_system_that_hangs_is_not_waited_for() {
+            let mut input = AudioInput::new();
+            input.opener = |_, _| {
+                std::thread::sleep(std::time::Duration::from_millis(600));
+                Ok(open_at(44_100))
+            };
+            let began = Instant::now();
+            input.open(Some("a slow one")).unwrap();
+            input.update();
+            assert!(input.is_open() && input.stream.is_none(), "on its way");
+            assert!(began.elapsed() < std::time::Duration::from_millis(400), "waited {:?}", began.elapsed());
+            // It takes too long: said once, in the panel too.
+            input.again.as_mut().unwrap().since = Instant::now().checked_sub(NO_ANSWER).unwrap();
+            input.update();
+            assert!(input.take_news().is_some_and(|n| n.contains("isn't answering")) && input.problem().is_some());
+            input.update();
+            assert!(input.take_news().is_none());
+            while input.stream.is_none() && began.elapsed() < std::time::Duration::from_secs(20) {
+                input.update();
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert_eq!((input.sample_rate, input.problem()), (44_100, None));
+        }
+
+        /// A device just picked that can't be opened: said once, not tried again; at the start, not a word.
+        #[test]
+        fn a_picked_device_that_fails_says_why() {
+            let mut input = AudioInput::new();
+            input.opener = |_, _| Err("not there".into());
+            for quiet in [false, true] {
+                if quiet { input.open_quietly(None) } else { input.open(None).unwrap() }
+                let until = Instant::now() + std::time::Duration::from_secs(20);
+                while input.is_open() && Instant::now() < until {
+                    input.update();
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                assert!(!input.is_open() && input.take_news().is_none());
+                assert_eq!(input.take_failed().as_deref(), Some("not there").filter(|_| !quiet));
+                assert!(input.take_failed().is_none());
+            }
+        }
+
         /// Play-through waits at most `FRESH_MAX` samples and the buffers keep their memory between frames.
         #[test]
         fn play_through_buffer_is_bounded_and_kept() {
@@ -987,8 +1117,8 @@ mod stub {
         pub fn new() -> Self {
             Self { gain: 1.0, envelope: Default::default(), beats: Default::default() }
         }
-        pub fn devices(&self) -> &[String] {
-            &[]
+        pub fn devices(&self) -> Vec<String> {
+            Vec::new()
         }
         pub fn current(&self) -> Option<&str> {
             None
@@ -1015,7 +1145,8 @@ mod stub {
         pub fn analysis(&self) -> AudioAnalysis {
             AudioAnalysis::default()
         }
-        pub fn refresh_devices(&mut self) {}
+        pub fn refresh_devices(&self) {}
+        pub fn open_quietly(&mut self, _name: Option<&str>) {}
         pub fn open(&mut self, _name: Option<&str>) -> Result<(), String> {
             Err("Audio input in the browser is coming with network sessions".into())
         }
