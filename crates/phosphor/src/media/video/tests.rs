@@ -162,7 +162,7 @@ fn footage_plays_every_way() {
             p.set_looping(true);
             // How it's used live: forward first, then the switch (reverse) or a short section turning around
             // (ping-pong, 2 s so it turns several times). Measured from the switch.
-            p.set_mode(PlayDirection::Forward, None);
+            p.set_mode(super::PlayDirection::Forward, None);
             let t0 = std::time::Instant::now();
             let lead = if dir == PlayDirection::Forward { 0.0 } else { 2.0 };
             while t0.elapsed().as_secs_f64() < lead + 0.5 && (p.poll_frame(t0.elapsed().as_secs_f64()).is_none() || t0.elapsed().as_secs_f64() < lead) {
@@ -514,4 +514,97 @@ fn a_damaged_hap_frame_does_not_restart_the_movie() {
     assert!(p.error().is_none(), "{:?}", p.error());
     assert_eq!(p.passes(), 0);
     assert!(shown.len() > 45 && shown.windows(2).all(|w| w[1] >= w[0]), "played straight on: {shown:?}");
+}
+
+/// Damaged movies: copies of the clips in `PHOSPHOR_DAMAGE_DIR`, each broken another way (bytes changed, cut short, a
+/// hole, zeros, a changed header), opened, played, turned round and jumped in. Nothing may crash, panic or hang.
+/// Run: `PHOSPHOR_DAMAGE_DIR=folder [PHOSPHOR_DAMAGE_ROUNDS=20] cargo test -p phosphor damaged_movies -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs a folder of clips"]
+fn damaged_movies_never_end_phosphor() {
+    let dir = std::env::var("PHOSPHOR_DAMAGE_DIR").expect("PHOSPHOR_DAMAGE_DIR");
+    let rounds: u64 = std::env::var("PHOSPHOR_DAMAGE_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(20);
+    use super::hap_encode::{HapKind, HapWriter};
+    for (name, kind) in [("own-hap.mov", HapKind::Hap), ("own-hapq.mov", HapKind::HapQ)] {
+        let mut w = HapWriter::create(&format!("{dir}/{name}"), 128, 64, 30, kind).unwrap();
+        (0..90u32).for_each(|i| w.write(&(0..128 * 64u32).flat_map(|p| [(i * 3) as u8, (p % 251) as u8, (p / 128) as u8, 255]).collect::<Vec<u8>>()).unwrap());
+        w.finish().unwrap();
+    }
+    let clips: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).filter(|p| p.is_file()).collect();
+    let out = std::env::temp_dir().join(format!("phosphor-damage-{}", std::process::id()));
+    std::fs::create_dir_all(&out).unwrap();
+    let jobs: Vec<(usize, u64)> = (0..clips.len()).flat_map(|c| (0..rounds).map(move |r| (c, r))).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let counts = std::sync::Mutex::new([0usize; 3]); // refused, no picture, played
+    let slow = std::sync::Mutex::new(Vec::new());
+    super::set_gpu_hap(true);
+    std::thread::scope(|s| {
+        for _ in 0..6 {
+            s.spawn(|| {
+                while let Some(&(c, r)) = jobs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let clip = &clips[c];
+                    let mut b = std::fs::read(clip).unwrap();
+                    let mut seed = (c as u64 + 1) * 7919 + r * 104_729 + 1;
+                    let mut dice = |n: usize| {
+                        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                        ((seed >> 33) as usize) % n.max(1)
+                    };
+                    let n = b.len();
+                    match r % 5 {
+                        0 => (0..1 + n / 2000).for_each(|_| b[dice(n)] = dice(256) as u8),
+                        1 => b.truncate(dice(n)),
+                        2 => drop(b.drain(n / 4..n / 4 + dice(n / 3))),
+                        3 => {
+                            let at = dice(n);
+                            b[at..].iter_mut().take(n / 6).for_each(|x| *x = 0);
+                        }
+                        // The header (at the front, or a movie's index at the end).
+                        _ => (0..12).for_each(|_| {
+                            let at = if dice(2) == 0 { dice(n.min(1500)) } else { n - 1 - dice(n.min(1500)) };
+                            b[at] = dice(256) as u8;
+                        }),
+                    }
+                    let name = out.join(format!("{c}-{r}-{}", clip.file_name().unwrap().to_string_lossy()));
+                    std::fs::write(&name, &b).unwrap();
+                    // (Said first: after a crash the last lines name the file.)
+                    println!("DAMAGE start {}", name.display());
+                    let t0 = std::time::Instant::now();
+                    let opened = VideoPlayer::open(&name.to_string_lossy());
+                    let open_secs = t0.elapsed().as_secs_f64();
+                    let mut drop_secs = 0.0;
+                    let what = match opened {
+                        Err(_) => 0,
+                        Ok(mut p) => {
+                            let mut seen = positions(&mut p, 0.5).len();
+                            p.set_mode(super::PlayDirection::Reverse, None);
+                            seen += positions(&mut p, 0.4).len();
+                            p.set_mode(super::PlayDirection::Forward, None);
+                            for t in [1.5, 0.2, 1.0e9] {
+                                p.seek(t);
+                                seen += positions(&mut p, 0.15).len();
+                            }
+                            if seen == 0 {
+                                println!("DAMAGE no picture, says {:?}: {}", p.error(), name.display());
+                            }
+                            let t = std::time::Instant::now();
+                            drop(p);
+                            drop_secs = t.elapsed().as_secs_f64();
+                            if seen == 0 { 1 } else { 2 }
+                        }
+                    };
+                    counts.lock().unwrap()[what] += 1;
+                    // (Only what the caller waits for: the pictures themselves are never waited for in the app.)
+                    if open_secs > 2.0 || drop_secs > 0.1 {
+                        slow.lock().unwrap().push(format!("{}: open {open_secs:.1} s, drop {drop_secs:.2} s", name.display()));
+                    } else {
+                        let _ = std::fs::remove_file(&name);
+                    }
+                    println!("DAMAGE done {}", name.display());
+                }
+            });
+        }
+    });
+    super::set_gpu_hap(false);
+    println!("DAMAGE refused / no picture / played: {:?}, slow: {:?}", counts.lock().unwrap(), slow.lock().unwrap());
+    assert!(slow.lock().unwrap().is_empty());
 }
