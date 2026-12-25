@@ -565,6 +565,15 @@ impl PhosphorApp {
         }
         app.state.net.block_again(blocked);
         app.install_native_menu();
+        #[cfg(not(target_arch = "wasm32"))]
+        if app.bench.is_none() && !second && crate::show::bundled().is_none() {
+            if let Some(copy) = crate::recovery::keep_unreadable() {
+                app.state.notice = Some(crate::ui::notice::problem(format!("The last project couldn't be opened by this Phosphor. It's kept here: {}", copy.display())));
+            } else if app.state.project_path.is_none() && app.safe_start.is_none() && crate::recovery::last_of().is_some_and(|o| o.edited) {
+                // Never saved to a file: it's back, and still not saved (New or Open replaced it without a question).
+                app.state.mark_unsaved();
+            }
+        }
         // How the last run ended (owner, 2026-12-05): quit without saving = its saved file opens; ended with
         // changes not saved = asked which to keep.
         #[cfg(not(target_arch = "wasm32"))]

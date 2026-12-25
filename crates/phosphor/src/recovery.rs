@@ -435,6 +435,36 @@ fn project_in(snapshot: &str) -> Option<phosphor_engine::Composition> {
     phosphor_engine::Composition::from_json(&comp.to_string()).ok()
 }
 
+/// The last run's project when this Phosphor can't read it (an older one started after a newer one, or a damaged
+/// file): put aside in Recovered before the first snapshot of this run goes over it. Where it is now.
+pub fn keep_unreadable() -> Option<PathBuf> {
+    let text = std::fs::read_to_string(snapshot_path()?).ok()?;
+    keep_in(&dir()?.join("Recovered"), "Not opened", unix_now(), unreadable(&text)?.as_bytes())
+}
+
+/// The project in a snapshot's text when it's there and can't be read (the whole text when even that can't be told).
+fn unreadable(snapshot: &str) -> Option<String> {
+    if snapshot.trim().is_empty() || project_in(snapshot).is_some() {
+        return None;
+    }
+    match serde_json::from_str::<serde_json::Value>(snapshot) {
+        Ok(snap) => snap.get("comp").filter(|c| !c.is_null()).map(|c| c.to_string()),
+        Err(_) => Some(snapshot.to_string()),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_project_that_cant_be_read_is_put_aside() {
+    let good = serde_json::to_string(&Snapshot { comp: Some(std::sync::Arc::new(phosphor_engine::Composition::default())), ..Default::default() }).unwrap();
+    assert_eq!(unreadable(&good), None, "read as it is");
+    assert_eq!(unreadable(""), None);
+    assert_eq!(unreadable(r#"{"comp":null,"session":true}"#), None, "there was none");
+    assert_eq!(unreadable(r#"{"comp":{"layers":"from the future"}}"#).as_deref(), Some(r#"{"layers":"from the future"}"#));
+    let half = &good[..good.len() / 2];
+    assert_eq!(unreadable(half).as_deref(), Some(half));
+}
+
 /// Whose project that is.
 pub fn last_of() -> Option<ProjectOf> {
     let mut snap: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(snapshot_path()?).ok()?).ok()?;
