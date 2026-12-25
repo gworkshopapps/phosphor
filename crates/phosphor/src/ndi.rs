@@ -7,8 +7,9 @@
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 #[repr(C)]
 struct SendCreate {
@@ -227,6 +228,32 @@ fn lib() -> Option<&'static Lib> {
     .as_ref()
 }
 
+/// Is NDI installed? None = still looking: loading its library is a thread's job (it looks at the network), never
+/// waited for by the window.
+fn installed() -> Option<Option<&'static Lib>> {
+    static FOUND: OnceLock<Option<&'static Lib>> = OnceLock::new();
+    static LOOK: std::sync::Once = std::sync::Once::new();
+    LOOK.call_once(|| {
+        let _ = std::thread::Builder::new().name("ndi-library".into()).spawn(|| FOUND.set(lib()));
+    });
+    FOUND.get().copied()
+}
+
+/// The same, waited for a moment (normally it's known at once), so that what's missing can be said right away. A
+/// library that hangs while loading is waited for by the thread that needs it.
+fn installed_soon() -> Option<Option<&'static Lib>> {
+    let until = Instant::now() + Duration::from_millis(300);
+    while installed().is_none() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    installed()
+}
+
+/// The functions that receive, or what's missing.
+fn receiving(lib: Option<&'static Lib>) -> Result<&'static RecvFns, String> {
+    Ok(lib.ok_or("NDI isn't installed on this computer (free NDI Tools from ndi.video)")?.recv.as_ref().ok_or("this NDI runtime can't receive")?)
+}
+
 struct Frame {
     width: u32,
     height: u32,
@@ -246,32 +273,125 @@ struct Running {
     stop: Arc<AtomicBool>,
     connections: Arc<AtomicI32>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// The sender's answer whether it started (None once it's in), and since when it's asked.
+    starting: Option<Receiver<Result<(), String>>>,
+    since: Instant,
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        // (Dropped on the UI thread: the sender ends on its own time.)
         if let Some(t) = self.thread.take() {
-            let _ = t.join();
+            crate::media::video::reaper::join_later(t);
         }
     }
 }
 
-#[derive(Default)]
+/// What a sender's thread works with: pictures and sound to send, when to stop, who's watching, and where it says
+/// that it started or why it can't.
+struct Job {
+    name: String,
+    rx: Receiver<Out>,
+    stop: Arc<AtomicBool>,
+    connections: Arc<AtomicI32>,
+    ready: std::sync::mpsc::Sender<Result<(), String>>,
+}
+
+/// NDI owes an answer for this long: the person is told.
+const NO_ANSWER: Duration = Duration::from_secs(5);
+/// A sender that couldn't start is tried again after this.
+const AGAIN: Duration = Duration::from_secs(5);
+
 pub struct Ndi {
     running: Option<Running>,
     pacer: crate::pacing::FramePacer,
     pub error: Option<String>,
+    /// The name that couldn't be started, and when.
+    failed: Option<(String, Instant)>,
+    /// The sender's thread (a test puts its own here).
+    sender: fn(Job),
+}
+
+impl Default for Ndi {
+    fn default() -> Self {
+        Self { running: None, pacer: Default::default(), error: None, failed: None, sender: send }
+    }
+}
+
+/// The sender's thread: creates the NDI sender, sends what comes in until it's told to stop.
+fn send(job: Job) {
+    let Some(lib) = lib() else {
+        let _ = job.ready.send(Err("NDI isn't installed on this computer".into()));
+        return;
+    };
+    let cname = CString::new(job.name).unwrap_or_default();
+    let create = SendCreate { p_ndi_name: cname.as_ptr(), p_groups: std::ptr::null(), clock_video: false, clock_audio: false };
+    // SAFETY: NDI C API; the instance is used and destroyed on this thread only.
+    let inst = unsafe { (lib.send_create)(&create) };
+    if inst.is_null() {
+        let _ = job.ready.send(Err("NDI couldn't create the sender".into()));
+        return;
+    }
+    let _ = job.ready.send(Ok(()));
+    while !job.stop.load(Ordering::Relaxed) {
+        // SAFETY: valid instance; timeout 0 just reads the count.
+        job.connections.store(unsafe { (lib.connections)(inst, 0) }, Ordering::Relaxed);
+        let f = match job.rx.recv_timeout(std::time::Duration::from_millis(250)) {
+            Ok(Out::Video(f)) => f,
+            Ok(Out::Audio { planar, rate }) => {
+                if let Some(send_audio) = lib.send_audio {
+                    let samples = planar.len() / 2;
+                    let audio = AudioFrameV3 {
+                        sample_rate: rate as c_int,
+                        no_channels: 2,
+                        no_samples: samples as c_int,
+                        timecode: TIMECODE_SYNTHESIZE,
+                        four_cc: FOURCC_FLTP,
+                        p_data: planar.as_ptr().cast(),
+                        channel_stride_in_bytes: (samples * 4) as c_int,
+                        p_metadata: std::ptr::null(),
+                        timestamp: 0,
+                    };
+                    // SAFETY: synchronous send; NDI is done with `planar` when this returns.
+                    unsafe { send_audio(inst, &audio) };
+                }
+                continue;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            // (Nobody holds the other end: the output was let go, perhaps while this was still starting.
+            // Looping on here would spin a core for the rest of the show.)
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        let frame = VideoFrameV2 {
+            xres: f.width as c_int,
+            yres: f.height as c_int,
+            four_cc: FOURCC_RGBX,
+            frame_rate_n: f.fps as c_int,
+            frame_rate_d: 1,
+            picture_aspect_ratio: 0.0,
+            frame_format_type: FORMAT_PROGRESSIVE,
+            timecode: TIMECODE_SYNTHESIZE,
+            p_data: f.rgba.as_ptr(),
+            line_stride_in_bytes: (f.width * 4) as c_int,
+            p_metadata: std::ptr::null(),
+            timestamp: 0,
+        };
+        // SAFETY: synchronous send; NDI is done with `f.rgba` when this returns.
+        unsafe { (lib.send_video)(inst, &frame) };
+    }
+    // SAFETY: valid instance, destroyed once.
+    unsafe { (lib.send_destroy)(inst) };
 }
 
 impl Ndi {
-    /// Where the NDI library was found, or `None` if NDI isn't installed.
-    pub fn library() -> Option<PathBuf> {
-        lib().map(|l| l.path.clone())
+    /// Where the NDI library was found: `Some(None)` = NDI isn't installed, `None` = still looking.
+    pub fn library() -> Option<Option<PathBuf>> {
+        installed().map(|l| l.map(|l| l.path.clone()))
     }
 
     pub fn running(&self) -> bool {
-        self.running.is_some()
+        self.running.as_ref().is_some_and(|r| r.starting.is_none())
     }
 
     /// Receivers watching right now.
@@ -279,100 +399,47 @@ impl Ndi {
         self.running.as_ref().map_or(0, |r| r.connections.load(Ordering::Relaxed))
     }
 
-    /// Starts, renames or stops the sender to match the settings.
+    /// Starts, renames or stops the sender to match the settings. Call every frame: it never waits (NDI looks at the
+    /// network when it starts, and a stuck one used to hold up the whole window for 5 s, again and again).
     pub fn sync(&mut self, enabled: bool, name: &str) {
         let name = if name.trim().is_empty() { "Phosphor" } else { name.trim() };
         if !enabled {
-            self.running = None;
+            (self.running, self.error, self.failed) = (None, None, None);
             return;
         }
-        if self.running.as_ref().is_some_and(|r| r.name == name) {
+        if let Some(r) = &mut self.running {
+            match r.starting.as_ref().map(Receiver::try_recv) {
+                Some(Ok(Ok(()))) => (r.starting, self.error) = (None, None),
+                Some(Err(TryRecvError::Empty)) => {
+                    if r.since.elapsed() >= NO_ANSWER {
+                        self.error = Some("NDI isn't answering. It starts as soon as it does.".into());
+                    }
+                }
+                Some(answer) => {
+                    self.error = Some(answer.ok().and_then(Result::err).unwrap_or_else(|| "NDI didn't start".into()));
+                    self.failed = Some((r.name.clone(), Instant::now()));
+                    self.running = None;
+                }
+                None => {}
+            }
+        }
+        if self.running.as_ref().is_some_and(|r| r.name == name) || self.failed.as_ref().is_some_and(|(n, at)| n == name && at.elapsed() < AGAIN) {
             return;
         }
-        self.running = None;
-        let Some(lib) = lib() else {
-            self.error = Some("NDI isn't installed on this computer".into());
-            return;
-        };
+        (self.running, self.failed) = (None, None);
         // Room for sound blocks between pictures.
         let (tx, rx) = sync_channel::<Out>(8);
         let stop = Arc::new(AtomicBool::new(false));
         let connections = Arc::new(AtomicI32::new(0));
-        let (stop2, conns2, sender_name) = (stop.clone(), connections.clone(), name.to_string());
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
-        let thread = std::thread::Builder::new().name("phosphor-ndi".into()).spawn(move || {
-            let cname = CString::new(sender_name).unwrap_or_default();
-            let create = SendCreate { p_ndi_name: cname.as_ptr(), p_groups: std::ptr::null(), clock_video: false, clock_audio: false };
-            // SAFETY: NDI C API; the instance is used and destroyed on this thread only.
-            let inst = unsafe { (lib.send_create)(&create) };
-            if inst.is_null() {
-                let _ = ready_tx.send(Err("NDI couldn't create the sender".into()));
-                return;
-            }
-            let _ = ready_tx.send(Ok(()));
-            while !stop2.load(Ordering::Relaxed) {
-                // SAFETY: valid instance; timeout 0 just reads the count.
-                conns2.store(unsafe { (lib.connections)(inst, 0) }, Ordering::Relaxed);
-                let f = match rx.recv_timeout(std::time::Duration::from_millis(250)) {
-                    Ok(Out::Video(f)) => f,
-                    Ok(Out::Audio { planar, rate }) => {
-                        if let Some(send_audio) = lib.send_audio {
-                            let samples = planar.len() / 2;
-                            let audio = AudioFrameV3 {
-                                sample_rate: rate as c_int,
-                                no_channels: 2,
-                                no_samples: samples as c_int,
-                                timecode: TIMECODE_SYNTHESIZE,
-                                four_cc: FOURCC_FLTP,
-                                p_data: planar.as_ptr().cast(),
-                                channel_stride_in_bytes: (samples * 4) as c_int,
-                                p_metadata: std::ptr::null(),
-                                timestamp: 0,
-                            };
-                            // SAFETY: synchronous send; NDI is done with `planar` when this returns.
-                            unsafe { send_audio(inst, &audio) };
-                        }
-                        continue;
-                    }
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                    // (Nobody holds the other end: the output was let go, perhaps while this was still starting.
-                    // Looping on here would spin a core for the rest of the show.)
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                };
-                let frame = VideoFrameV2 {
-                    xres: f.width as c_int,
-                    yres: f.height as c_int,
-                    four_cc: FOURCC_RGBX,
-                    frame_rate_n: f.fps as c_int,
-                    frame_rate_d: 1,
-                    picture_aspect_ratio: 0.0,
-                    frame_format_type: FORMAT_PROGRESSIVE,
-                    timecode: TIMECODE_SYNTHESIZE,
-                    p_data: f.rgba.as_ptr(),
-                    line_stride_in_bytes: (f.width * 4) as c_int,
-                    p_metadata: std::ptr::null(),
-                    timestamp: 0,
-                };
-                // SAFETY: synchronous send; NDI is done with `f.rgba` when this returns.
-                unsafe { (lib.send_video)(inst, &frame) };
-            }
-            // SAFETY: valid instance, destroyed once.
-            unsafe { (lib.send_destroy)(inst) };
-        });
-        let thread = match thread {
-            Ok(t) => t,
+        let (ready, starting) = std::sync::mpsc::channel();
+        let job = Job { name: name.to_string(), rx, stop: stop.clone(), connections: connections.clone(), ready };
+        let sender = self.sender;
+        match std::thread::Builder::new().name("phosphor-ndi".into()).spawn(move || sender(job)) {
+            Ok(t) => self.running = Some(Running { name: name.to_string(), tx, stop, connections, thread: Some(t), starting: Some(starting), since: Instant::now() }),
             Err(e) => {
                 self.error = Some(e.to_string());
-                return;
+                self.failed = Some((name.to_string(), Instant::now()));
             }
-        };
-        match ready_rx.recv_timeout(std::time::Duration::from_secs(5)) {
-            Ok(Ok(())) => {
-                self.error = None;
-                self.running = Some(Running { name: name.to_string(), tx, stop, connections, thread: Some(thread) });
-            }
-            Ok(Err(e)) => self.error = Some(e),
-            Err(_) => self.error = Some("NDI didn't start".into()),
         }
     }
 
@@ -406,9 +473,10 @@ pub fn sources() -> Vec<String> {
     static LIST: OnceLock<Arc<std::sync::Mutex<Vec<String>>>> = OnceLock::new();
     let list = LIST.get_or_init(|| {
         let list = Arc::new(std::sync::Mutex::new(Vec::new()));
-        if let Some(r) = lib().filter(|_| crate::control::discovery::may_search()).and_then(|l| l.recv.as_ref()) {
+        if crate::control::discovery::may_search() {
             let out = list.clone();
             let _ = std::thread::Builder::new().name("phosphor-ndi-find".into()).spawn(move || {
+                let Some(r) = lib().and_then(|l| l.recv.as_ref()) else { return };
                 let create = FindCreate { show_local_sources: true, p_groups: std::ptr::null(), p_extra_ips: std::ptr::null() };
                 // SAFETY: NDI C API; the finder lives for the rest of the process on this thread.
                 let finder = unsafe { (r.find_create)(&create) };
@@ -451,13 +519,16 @@ pub struct NdiReceiver {
 
 impl NdiReceiver {
     pub fn connect(source: &str) -> Result<Self, String> {
-        let r = lib().ok_or("NDI isn't installed on this computer (free NDI Tools from ndi.video)")?.recv.as_ref().ok_or("this NDI runtime can't receive")?;
+        if let Some(found) = installed_soon() {
+            receiving(found)?;
+        }
         let latest = Arc::new(std::sync::Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));
         let (latest2, stop2, name) = (latest.clone(), stop.clone(), CString::new(source).map_err(|_| "bad source name")?);
         let thread = std::thread::Builder::new()
             .name(format!("ndi in: {source}"))
             .spawn(move || {
+                let Ok(r) = receiving(lib()) else { return };
                 let recv_name = c"Phosphor";
                 let create = RecvCreateV3 {
                     source_to_connect_to: Source { p_ndi_name: name.as_ptr(), p_url_address: std::ptr::null() },
@@ -528,15 +599,27 @@ pub struct NdiSound {
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
+type Capture = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut AudioFrameV3, *mut c_void, u32) -> c_int;
+type FreeAudio = unsafe extern "C" fn(*mut c_void, *const AudioFrameV3);
+
 impl NdiSound {
-    pub fn connect(source: &str, mut on_sound: impl FnMut(&[[f32; 2]], u32) + Send + 'static) -> Result<Self, String> {
-        let r = lib().ok_or("NDI isn't installed on this computer (free NDI Tools from ndi.video)")?.recv.as_ref().ok_or("this NDI runtime can't receive")?;
+    /// What the library needs to have for sound to come in, or what's missing.
+    fn functions(lib: Option<&'static Lib>) -> Result<(&'static RecvFns, Capture, FreeAudio), String> {
+        let r = receiving(lib)?;
         let (capture, free) = r.recv_audio.ok_or("this NDI runtime can't receive sound (NDI 5 or newer needed)")?;
+        Ok((r, capture, free))
+    }
+
+    pub fn connect(source: &str, mut on_sound: impl FnMut(&[[f32; 2]], u32) + Send + 'static) -> Result<Self, String> {
+        if let Some(found) = installed_soon() {
+            Self::functions(found)?;
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let (stop2, name) = (stop.clone(), CString::new(source).map_err(|_| "bad source name")?);
         let thread = std::thread::Builder::new()
             .name(format!("ndi sound: {source}"))
             .spawn(move || {
+                let Ok((r, capture, free)) = Self::functions(lib()) else { return };
                 let recv_name = c"Phosphor sound";
                 let create = RecvCreateV3 {
                     source_to_connect_to: Source { p_ndi_name: name.as_ptr(), p_url_address: std::ptr::null() },
@@ -583,7 +666,7 @@ impl Drop for NdiSound {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(t) = self.thread.take() {
-            let _ = t.join();
+            crate::media::video::reaper::join_later(t);
         }
     }
 }
@@ -603,10 +686,57 @@ mod tests {
         assert_eq!(FOURCC_FLTP, u32::from_le_bytes(*b"FLTp"));
     }
 
+    /// An NDI that never answers doesn't hold up the window, isn't started again and again, and can be switched off.
+    #[test]
+    fn an_ndi_that_hangs_is_not_waited_for() {
+        static STARTS: AtomicI32 = AtomicI32::new(0);
+        let mut ndi = Ndi {
+            sender: |job| {
+                STARTS.fetch_add(1, Ordering::SeqCst);
+                while !job.stop.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                std::thread::sleep(Duration::from_secs(3)); // stopping hangs too
+            },
+            ..Default::default()
+        };
+        let mut worst = Duration::ZERO;
+        for i in 0..700 {
+            let began = Instant::now();
+            ndi.sync(i < 690, "Test");
+            worst = worst.max(began.elapsed());
+            std::thread::sleep(Duration::from_millis(8));
+            if i == 689 {
+                assert!(ndi.error.as_ref().is_some_and(|e| e.contains("isn't answering")) && !ndi.running(), "{:?}", ndi.error);
+            }
+        }
+        assert!(worst < Duration::from_millis(500), "waited {worst:?}");
+        assert_eq!(STARTS.load(Ordering::SeqCst), 1);
+        assert!(ndi.error.is_none() && ndi.running.is_none());
+    }
+
+    /// A sender that can't start says why, and is tried again only after a while (it was tried every frame).
+    #[test]
+    fn an_ndi_that_cannot_start_is_not_tried_every_frame() {
+        static STARTS: AtomicI32 = AtomicI32::new(0);
+        let mut ndi = Ndi {
+            sender: |job| {
+                STARTS.fetch_add(1, Ordering::SeqCst);
+                let _ = job.ready.send(Err("no".into()));
+            },
+            ..Default::default()
+        };
+        for _ in 0..100 {
+            ndi.sync(true, "Test");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!((ndi.error.as_deref(), STARTS.load(Ordering::SeqCst)), (Some("no"), 1));
+    }
+
     /// Sound sent by Phosphor's own NDI sender comes back through `NdiSound` (skipped without NDI on this computer).
     #[test]
     fn ndi_sound_comes_back_in() {
-        if Ndi::library().is_none() || lib().and_then(|l| l.recv.as_ref()).and_then(|r| r.recv_audio).is_none() {
+        if lib().and_then(|l| l.recv.as_ref()).and_then(|r| r.recv_audio).is_none() {
             return;
         }
         let name = format!("Phosphor sound test {}", std::process::id());

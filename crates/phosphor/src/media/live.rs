@@ -328,7 +328,11 @@ pub fn inputs(cameras: &[String]) -> (Vec<LiveInput>, Vec<(InputKind, String)>) 
     {
         let sources = crate::ndi::sources();
         if sources.is_empty() {
-            let note = if crate::ndi::Ndi::library().is_some() { "No NDI sources found yet (they appear within a second or two)." } else { "Install the free NDI Tools (ndi.video) to receive NDI." };
+            let note = match crate::ndi::Ndi::library() {
+                Some(Some(_)) => "No NDI sources found yet (they appear within a second or two).",
+                Some(None) => "Install the free NDI Tools (ndi.video) to receive NDI.",
+                None => "Looking…",
+            };
             notes.push((InputKind::Ndi, note.into()));
         }
         out.extend(sources.iter().map(|s| LiveInput { kind: InputKind::Ndi, label: s.clone(), source: ndi_source(s) }));
