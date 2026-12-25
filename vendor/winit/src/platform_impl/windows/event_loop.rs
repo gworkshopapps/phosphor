@@ -1255,6 +1255,14 @@ unsafe fn public_window_callback_inner(
             result = ProcResult::DefWindowProc(wparam);
         },
 
+        // PHOSPHOR PATCH: an installer that replaces the program's files asks its visible windows to close: this
+        // message first (1 = ENDSESSION_CLOSEAPP), then WM_CLOSE, which looks like the user's own click. Told apart
+        // for the app here (`crate::platform::windows::CLOSE_FOR_INSTALLER`).
+        windows_sys::Win32::UI::WindowsAndMessaging::WM_ENDSESSION if wparam != 0 && lparam & 1 != 0 => {
+            crate::platform::windows::CLOSE_FOR_INSTALLER.store(true, std::sync::atomic::Ordering::Relaxed);
+            result = ProcResult::Value(0);
+        },
+
         WM_CLOSE => {
             use crate::event::WindowEvent::CloseRequested;
             userdata.send_event(Event::WindowEvent {

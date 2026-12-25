@@ -45,7 +45,8 @@ static CLOSE_ASKED: AtomicBool = AtomicBool::new(false);
 /// Has an installer asked Phosphor to close? It says "close and save by yourself, don't ask": the app quits as if
 /// Quit had been confirmed (`PhosphorApp::guard_close`), and changes not saved are asked about at the next start.
 pub fn close_asked() -> bool {
-    CLOSE_ASKED.load(Ordering::Relaxed)
+    // (It asks the windows it can see: the main one, which winit answers for.)
+    CLOSE_ASKED.load(Ordering::Relaxed) || eframe::close_for_installer()
 }
 
 /// Windows shutting down, restarting or signing the user out ends every program with no word to it but two window

@@ -32,7 +32,9 @@ SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\Phosphor.exe
 SetupIconFile=..\..\assets\icon.ico
-CloseApplications=yes
+; (force: the watchdog beside Phosphor has no window to ask, and "yes" gave up at once. Phosphor itself is asked, saves
+; its work and quits.)
+CloseApplications=force
 ChangesAssociations=yes
 ChangesEnvironment=yes
 

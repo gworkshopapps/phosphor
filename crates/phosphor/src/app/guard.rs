@@ -176,6 +176,7 @@ impl PhosphorApp {
         // An installer (Windows) closes Phosphor without asking: nobody may be there to answer.
         #[cfg(windows)]
         if !self.quit_confirmed && crate::crash_signals::close_asked() {
+            log::info!("closing for an installer");
             self.quit_confirmed = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }

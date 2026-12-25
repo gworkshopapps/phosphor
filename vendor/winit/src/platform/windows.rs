@@ -14,6 +14,9 @@ use crate::window::{BadIcon, Icon, Window, WindowAttributes};
 
 /// Window Handle type used by Win32 API
 pub type HWND = isize;
+
+/// PHOSPHOR PATCH: an installer asked this program's windows to close (WM_ENDSESSION with ENDSESSION_CLOSEAPP).
+pub static CLOSE_FOR_INSTALLER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Menu Handle type used by Win32 API
 pub type HMENU = isize;
 /// Monitor Handle type used by Win32 API

@@ -209,6 +209,12 @@ pub struct Monitor {
     pub primary: bool,
 }
 
+/// PHOSPHOR PATCH: an installer that replaces the program's files asked its windows to close (the vendored winit tells).
+#[cfg(windows)]
+pub fn close_for_installer() -> bool {
+    winit::platform::windows::CLOSE_FOR_INSTALLER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// PHOSPHOR PATCH: the screens winit knows, in `available_monitors()` order: the order
 /// `egui::ViewportCommand::SetMonitor` counts in. None outside the event loop's callbacks (an app's `update` / `logic`
 /// and its viewports' callbacks run inside them).
