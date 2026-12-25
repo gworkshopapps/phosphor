@@ -26,6 +26,7 @@ Recordings and streams have their sound in step with the picture, and damaged pr
 - A project you never saved is still marked as unsaved after a restart, so New and Open ask first.
 - A last project this Phosphor can't read is put aside in the Recovered folder. It used to be written over.
 - Following another Phosphor no longer hangs on a computer that doesn't answer.
+- A live stream connects again when the network dies without a word. It said it was live for minutes while nobody saw it.
 
 ## 0.5.87 (2026-12-24)
 Sound that goes away comes back by itself.

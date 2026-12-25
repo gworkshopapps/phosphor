@@ -448,6 +448,8 @@ pub struct Streamer {
     started: Option<f64>,
     /// A recording ended by itself, and why (`take_stopped`).
     stopped: Option<String>,
+    /// Since when FFmpeg takes no pictures at all (`STUCK_SECS`).
+    stuck: Option<web_time::Instant>,
     /// When the canvas's size first differed from the running movie's.
     resize: Option<f64>,
     /// Size the user started streaming at; while set, a dropped network stream reconnects by itself.
@@ -536,6 +538,10 @@ pub fn ffmpeg_missing() -> String {
 #[cfg(not(target_arch = "wasm32"))]
 const FINISH_SECS: f64 = 20.0;
 
+/// Seconds a live stream may take no picture at all before its connection counts as gone. A network that dies without
+/// a word (Wi-Fi out of reach, a router switched off) leaves FFmpeg waiting for minutes, and it doesn't end by itself.
+const STUCK_SECS: f64 = if cfg!(test) { 2.0 } else { 15.0 };
+
 /// Waits for FFmpeg to exit by itself, up to `secs`; then ends it.
 #[cfg(not(target_arch = "wasm32"))]
 fn reap(mut child: Child, secs: f64) {
@@ -565,6 +571,7 @@ impl Streamer {
             frame_size: (0, 0),
             started: None,
             stopped: None,
+            stuck: None,
             resize: None,
             wanted: None,
             retry_at: None,
@@ -942,6 +949,7 @@ impl Streamer {
             })
             .map_err(|e| e.to_string())?;
         self.tx = Some(tx);
+        self.stuck = None;
         self.frame_size = (width, height);
         self.pacer.reset(now);
         self.begun = begun;
@@ -962,6 +970,20 @@ impl Streamer {
         self.wanted = None;
         self.retry_at = None;
         self.close();
+    }
+
+    /// Lets go of a live stream whose connection hangs: `keep_alive` connects again (its time goes on).
+    fn cut(&mut self) {
+        log::warn!("the stream took no picture for {STUCK_SECS} s: connecting again");
+        self.stuck = None;
+        self.tx = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.program_feed = None;
+            if let Some(c) = self.child.lock().unwrap().take() {
+                std::thread::spawn(move || reap(c, 0.0));
+            }
+        }
     }
 
     /// Closes the pipe and reaps FFmpeg in the background.
@@ -1044,10 +1066,18 @@ impl Streamer {
             return;
         }
         match tx.try_send(msg) {
-            Ok(()) => self.timeline.took(),
+            Ok(()) => {
+                self.stuck = None;
+                self.timeline.took();
+            }
             Err(TrySendError::Full(_)) => {
                 self.timeline.refused();
                 self.shared.lock().unwrap().dropped += 1;
+                // (A recording only waits for its disk: nothing to connect to again, and its file is kept.)
+                let since = *self.stuck.get_or_insert_with(web_time::Instant::now);
+                if self.settings.destination != Destination::File && since.elapsed().as_secs_f64() >= STUCK_SECS {
+                    self.cut();
+                }
             }
             Err(TrySendError::Disconnected(_)) => {
                 self.tx = None;
@@ -1156,6 +1186,44 @@ mod tests {
         s.stop();
         s.frame_due(t + 100.0);
         assert!(!s.running(), "Stop means stop");
+    }
+
+    /// The network dies without a word: the server is there but never answers. The badge said LIVE for minutes.
+    #[test]
+    fn a_stream_that_hangs_connects_again() {
+        use super::*;
+        if ffmpeg_path().is_none() {
+            return;
+        }
+        let deaf = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("rtmp://{}/live", deaf.local_addr().unwrap());
+        let settings = StreamSettings { destination: Destination::CustomRtmp, rtmp_url: url, stream_key: "test".into(), fps: 30, height: 0, audio_device: -1, ..Default::default() };
+        let mut s = Streamer::new(settings);
+        s.start(320, 180, 0.0).unwrap();
+        let from = std::time::Instant::now();
+        while s.running() && from.elapsed().as_secs() < 12 {
+            s.push(320, 180, vec![0u8; 320 * 180 * 4]);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!s.running() && s.active(), "still waiting for a server that never answers");
+        s.frame_due(20.0);
+        assert!(s.status().0.contains("reconnecting"), "{}", s.status().0);
+        s.frame_due(22.1);
+        assert!(s.running(), "connected again");
+        s.stop();
+    }
+
+    /// A disk that stands still for a while (a drive waking up) doesn't end a recording.
+    #[test]
+    fn a_recording_waits_for_its_disk() {
+        use super::*;
+        let mut s = Streamer::new(StreamSettings { destination: Destination::File, ..Default::default() });
+        let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+        (s.tx, s.frame_size) = (Some(tx), (4, 4));
+        s.push(4, 4, vec![0; 64]);
+        s.stuck = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(60));
+        s.push(4, 4, vec![0; 64]);
+        assert!(s.running());
     }
 }
 
