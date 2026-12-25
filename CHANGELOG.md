@@ -7,6 +7,7 @@ What changed in each Phosphor release, newest first. Downloads are on the
 ## 0.5.88 (unreleased)
 Recordings and streams have their sound in step with the picture, and damaged projects open.
 
+- "Record to file" only records to the file. With "Also send to" left on from an earlier stream, it went live to that second destination and the file was not written.
 - The sound in recordings and streams is in step with the picture. On some computers it came up to 0.2 s late.
 - Recordings and streams no longer crackle when the computer is busy, and long recordings stay whole.
 - Clips keep an even pitch: their sound is only nudged when it's really out of step with the picture.

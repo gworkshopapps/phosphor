@@ -249,13 +249,15 @@ impl StreamSettings {
     /// Everything the stream goes to besides the main destination: (container, address).
     fn extra_targets(&self) -> Vec<(&'static str, String)> {
         let mut out = Vec::new();
-        if self.destination == Destination::Whip {
-            return out; // WebRTC goes out on its own (FFmpeg's tee can't carry it)
+        // WebRTC goes out on its own (FFmpeg's tee can't carry it). A recording goes to its file only: "Also send to" left
+        // on from an earlier stream isn't shown then, went live, and the file was never written.
+        if matches!(self.destination, Destination::Whip | Destination::File) {
+            return out;
         }
         if self.second_enabled && let Some(url) = Self::rtmp_target(self.second_destination, &self.second_url, &self.second_key, self.secure) {
             out.push(("flv", url));
         }
-        if self.copy_enabled && self.destination != Destination::File && !self.copy_path.trim().is_empty() {
+        if self.copy_enabled && !self.copy_path.trim().is_empty() {
             out.push(("mp4", self.copy_path.trim().to_string()));
         }
         out
@@ -1260,7 +1262,7 @@ mod target_tests {
         assert_eq!(extra[0].0, "flv");
         assert_eq!(extra[1], ("mp4", "/tmp/c.mp4".to_string()));
         s.destination = Destination::File;
-        assert_eq!(s.extra_targets().len(), 1, "no copy of a file recording");
+        assert!(s.extra_targets().is_empty(), "a recording to a file never goes out live, and needs no copy");
     }
 
     #[test]
