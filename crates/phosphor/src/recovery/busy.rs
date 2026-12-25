@@ -93,14 +93,14 @@ mod tests {
 
     #[test]
     fn work_in_hand_is_known_until_it_is_done() {
-        let a = busy("saving the project");
-        let b = busy("saving the project");
+        let a = busy("the test of work in hand");
+        let b = busy("the test of work in hand");
         assert!(any());
         drop(a);
         assert!(any(), "the second save is still going");
         drop(b);
-        // (Other tests may hold their own: only ours are checked.)
-        assert!(!GOING.lock().unwrap().iter().any(|(_, w)| *w == "saving the project"));
+        // (Other tests save projects at the same time: only ours, by its own name, is looked for.)
+        assert!(!GOING.lock().unwrap().iter().any(|(_, w)| *w == "the test of work in hand"));
     }
 
     #[test]
