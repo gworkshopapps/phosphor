@@ -638,6 +638,11 @@ fn fetch(url: &str, to: &std::path::Path, size: Option<u64>, progress: &Arc<Mute
     fetch_over(protocols, url, to, size, progress)
 }
 
+/// Seconds without one byte before a download is given up.
+#[cfg(not(target_arch = "wasm32"))]
+const STALLED: &str = if cfg!(test) { "2" } else { "60" };
+
+#[cfg(not(target_arch = "wasm32"))]
 fn fetch_over(protocols: &str, url: &str, to: &std::path::Path, size: Option<u64>, progress: &Arc<Mutex<String>>) -> Result<(), String> {
     use std::io::{Read as _, Seek as _, Write as _};
     // (Not ".part": a curl left behind by 0.5.75 or older may still be writing that one.)
@@ -650,6 +655,8 @@ fn fetch_over(protocols: &str, url: &str, to: &std::path::Path, size: Option<u64
     let mut run = |from: u64| -> Result<std::process::Output, String> {
         let mut cmd = crate::os::command("curl");
         cmd.args(["-L", "-f", "-s", "-S", "--proto", protocols, "--proto-redir", protocols]);
+        // (Not one byte for so long: the network died without a word. It said "Downloading…" until Phosphor was closed.)
+        cmd.args(["--connect-timeout", "30", "--speed-limit", "1", "--speed-time", STALLED]);
         if from > 0 {
             cmd.args(["-C", &from.to_string()]);
         }
@@ -679,8 +686,10 @@ fn fetch_over(protocols: &str, url: &str, to: &std::path::Path, size: Option<u64
     let mut out = run(had)?;
     // The size GitHub says it is (curl calls a part that's too long finished: it was unpacked, damaged).
     let whole = || size.is_none_or(|s| std::fs::metadata(&part).is_ok_and(|m| m.len() == s));
+    // (The network went, by curl's own numbers: what came so far is kept, and the next try goes on from there.)
+    let lost = matches!(out.status.code(), Some(5 | 6 | 7 | 18 | 28 | 35 | 52 | 55 | 56));
     // A part the server won't go on from (the release was replaced), or that didn't come out whole: start again.
-    if had > 0 && !(out.status.success() && whole()) {
+    if had > 0 && !lost && !(out.status.success() && whole()) {
         out = run(0)?;
     }
     if !out.status.success() {
@@ -1256,6 +1265,32 @@ mod tests {
         assert!(get().unwrap_err().contains("Another open Phosphor"));
         drop(other);
         get().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The network dies in the middle: the download ends with a word, keeps what it has, and goes on from there later.
+    #[test]
+    fn a_download_that_stalls_ends_and_keeps_its_part() {
+        use std::io::{Read as _, Write as _};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/new.zip", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut kept = Vec::new();
+            for mut s in server.incoming().flatten() {
+                let _ = s.read(&mut [0u8; 2048]);
+                let _ = write!(s, "HTTP/1.1 206 Part\r\nContent-Length: 900\r\nContent-Range: bytes 100-999/1000\r\n\r\n").and_then(|_| s.write_all(&[7; 300]));
+                kept.push(s); // open, and never another byte
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("phosphor-stall-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (to, part) = (dir.join("new.zip"), dir.join("new.download"));
+        std::fs::write(&part, [7; 100]).unwrap();
+        let from = std::time::Instant::now();
+        let end = super::fetch_over("=http", &url, &to, Some(1000), &Arc::new(Mutex::new(String::new())));
+        assert!(end.unwrap_err().starts_with("Download failed"));
+        assert!(from.elapsed().as_secs() < 20);
+        assert_eq!(std::fs::metadata(&part).unwrap().len(), 400, "kept for the next try");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

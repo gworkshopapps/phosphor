@@ -27,6 +27,7 @@ Recordings and streams have their sound in step with the picture, and damaged pr
 - A last project this Phosphor can't read is put aside in the Recovered folder. It used to be written over.
 - Following another Phosphor no longer hangs on a computer that doesn't answer.
 - A live stream connects again when the network dies without a word. It said it was live for minutes while nobody saw it.
+- An update whose download stalls says so after a minute and goes on from there at the next try. It said "Downloading" until you closed Phosphor.
 
 ## 0.5.87 (2026-12-24)
 Sound that goes away comes back by itself.
