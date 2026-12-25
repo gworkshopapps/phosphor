@@ -375,11 +375,7 @@ mod native {
 
     /// The inputs there are.
     static INPUTS: crate::sound_system::Devices<String> =
-        crate::sound_system::Devices::new(|| {
-            let list = cpal::default_host().input_devices().map(|it| it.filter_map(|d| device_name(&d)).collect()).unwrap_or_default();
-            crate::sound_system::answered();
-            list
-        });
+        crate::sound_system::Devices::new(|| cpal::default_host().input_devices().map(|it| it.filter_map(|d| device_name(&d)).collect()).unwrap_or_default());
 
     /// How a device is opened (a test puts its own here).
     type Opener = fn(Option<&str>, &Sinks) -> Result<Open, String>;

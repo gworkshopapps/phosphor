@@ -9,6 +9,8 @@ use std::sync::mpsc::Sender;
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use cpal::traits::{DeviceTrait as _, HostTrait as _};
+
 type Job = Box<dyn FnOnce() + Send>;
 
 static WORKER: OnceLock<Option<Mutex<Sender<Job>>>> = OnceLock::new();
@@ -30,18 +32,40 @@ pub fn later(job: impl FnOnce() + Send + 'static) {
     }
 }
 
-static ANSWERED: AtomicBool = AtomicBool::new(false);
+/// A sound system in order answers in a few thousandths of a second.
+const QUICK: Duration = Duration::from_millis(300);
 
-/// The sound system has answered once.
-pub fn answered() {
-    ANSWERED.store(true, Ordering::SeqCst);
+/// Asks `ask` again and again, `pause` apart, until an answer comes within `quick`. (Waits: for a thread of its own.)
+fn until_quick(ask: impl Fn(), quick: Duration, pause: Duration) {
+    loop {
+        let began = Instant::now();
+        ask();
+        if began.elapsed() < quick {
+            return;
+        }
+        std::thread::sleep(pause);
+    }
 }
 
 /// May MIDI be opened? On the Mac opening it makes macOS look at the computer's volume on the main thread by itself
 /// (App Nap: "Application started playing MIDI"), which froze the window for as long as the sound system didn't
-/// answer (#497). So MIDI waits there until the list of inputs has come in once.
+/// answer (#497). So MIDI waits there until the sound system answers quickly: one that took minutes for its first
+/// answer takes as long for the next.
 pub fn midi_may_open() -> bool {
-    !cfg!(target_os = "macos") || cfg!(test) || ANSWERED.load(Ordering::SeqCst)
+    static ANSWERS: AtomicBool = AtomicBool::new(false);
+    static ASK: std::sync::Once = std::sync::Once::new();
+    if !cfg!(target_os = "macos") || cfg!(test) {
+        return true;
+    }
+    ASK.call_once(|| {
+        let _ = std::thread::Builder::new().name("sound-check".into()).spawn(|| {
+            // (What macOS asks for: the output the volume belongs to.)
+            let ask = || drop(catch_unwind(|| cpal::default_host().default_output_device().map(|d| d.description().is_ok())));
+            until_quick(ask, QUICK, Duration::from_secs(3));
+            ANSWERS.store(true, Ordering::SeqCst);
+        });
+    });
+    ANSWERS.load(Ordering::SeqCst)
 }
 
 /// The system owes an answer for this long: it hangs, and the person is told.
@@ -135,6 +159,19 @@ mod tests {
         }
         assert_eq!(SLOW.get(), [7]);
         assert!(!SLOW.waiting());
+    }
+
+    /// A sound system that answers, but slowly, is asked again until it's quick.
+    #[test]
+    fn a_slow_answer_does_not_count() {
+        let asked = AtomicUsize::new(0);
+        let ask = || {
+            if asked.fetch_add(1, Ordering::SeqCst) < 2 {
+                std::thread::sleep(Duration::from_millis(600));
+            }
+        };
+        until_quick(ask, Duration::from_millis(500), Duration::from_millis(1));
+        assert_eq!(asked.load(Ordering::SeqCst), 3);
     }
 
     /// Jobs run in order (a device is closed before it's opened again), also after one that panics.

@@ -223,6 +223,14 @@ fn locks_to_midi_clock_from_a_real_midi_port() {
     let Ok(out) = midir::MidiOutput::new("phosphor-test") else { return };
     let Ok(mut port) = out.create_virtual("Phosphor Test Clock") else { return };
     let mut hub = ControlHub::with_settings(ControlSettings { osc_port: 18_581, feedback: false, feedback_port: 18_582, soft_takeover: false, dmx_in: false, ..Default::default() });
+    // (MIDI opens on another thread.)
+    for _ in 0..200 {
+        hub.watch_midi_devices();
+        if !hub.midi_ports.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     assert!(hub.midi_ports.iter().any(|p| p.contains("Phosphor Test Clock")), "virtual port not opened: {:?}", hub.midi_ports);
     let start = std::time::Instant::now();
     let tick = std::time::Duration::from_secs_f64(60.0 / 128.0 / 24.0);

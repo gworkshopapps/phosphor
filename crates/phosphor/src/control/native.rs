@@ -23,20 +23,6 @@ pub struct Backend {
 }
 
 impl Backend {
-    /// Opens every MIDI input except the disabled ones. Returns (all inputs, opened inputs).
-    pub fn open_midi(
-        &mut self,
-        tx: mpsc::Sender<Incoming>,
-        clock_tx: mpsc::Sender<(super::ClockEvent, std::time::Instant)>,
-        disabled: &std::collections::BTreeSet<String>,
-        activity: Arc<std::sync::Mutex<super::Activity>>,
-    ) -> (Vec<String>, Vec<String>) {
-        // (The old connections close first: a device can't be opened twice.)
-        self.midi.clear();
-        self.midi_out.clear();
-        self.install_midi(connect_midi(tx, clock_tx, disabled, None, activity))
-    }
-
     /// Puts connections made elsewhere (`connect_midi` on another thread) in place of the old ones.
     pub fn install_midi(&mut self, set: MidiSet) -> (Vec<String>, Vec<String>) {
         self.midi = set.inputs;
@@ -45,7 +31,6 @@ impl Backend {
     }
 
     /// Lets go of every connection, for another thread to close (that can take a moment for a device that's gone).
-    #[cfg(not(target_os = "macos"))]
     pub fn take_midi(&mut self) -> impl Send + use<> {
         (std::mem::take(&mut self.midi), std::mem::take(&mut self.midi_out))
     }

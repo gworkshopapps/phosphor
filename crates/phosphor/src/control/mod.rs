@@ -216,6 +216,9 @@ pub struct ControlHub {
     /// MIDI isn't open yet: it waits for the sound system (`sound_system::midi_may_open`).
     #[cfg(not(target_arch = "wasm32"))]
     midi_waits: bool,
+    /// MIDI being opened on another thread (at the start, or after "reconnect").
+    #[cfg(not(target_arch = "wasm32"))]
+    midi_opening: Option<mpsc::Receiver<native::MidiSet>>,
     /// Another try at the devices that couldn't be opened, and when it began.
     #[cfg(not(target_arch = "wasm32"))]
     midi_retry: Option<(std::time::Instant, mpsc::Receiver<native::MidiSet>)>,
@@ -586,6 +589,8 @@ impl ControlHub {
             #[cfg(not(target_arch = "wasm32"))]
             midi_waits: false,
             #[cfg(not(target_arch = "wasm32"))]
+            midi_opening: None,
+            #[cfg(not(target_arch = "wasm32"))]
             midi_retry: None,
             activity: Default::default(),
             osc_port: DEFAULT_OSC_PORT,
@@ -665,7 +670,7 @@ impl ControlHub {
         #[cfg(not(target_arch = "wasm32"))]
         {
             (self.midi_reopen, self.midi_retry) = (None, None);
-            self.midi_waits = true;
+            (self.midi_waits, self.midi_opening) = (true, None);
             self.open_waiting_midi();
             self.local_ip = local_ip();
             self.osc_status = match self.backend.open_osc(self.osc_port, &self.osc_extra_ports, self.tx.clone(), self.text_tx.clone(), self.ask_tx.clone(), self.local_ip.as_deref(), self.activity.clone()) {
@@ -698,16 +703,37 @@ impl ControlHub {
         }
     }
 
-    /// Opens MIDI once it may be (true = it's open).
+    /// Opens MIDI once it may be, on another thread (true = it's open).
     #[cfg(not(target_arch = "wasm32"))]
     fn open_waiting_midi(&mut self) -> bool {
         if self.midi_waits && crate::sound_system::midi_may_open() {
             self.midi_waits = false;
-            let (all, open) = self.backend.open_midi(self.tx.clone(), self.clock_tx.clone(), &self.midi_disabled, self.activity.clone());
-            self.midi_all = all;
-            self.midi_ports = open;
+            // (The old connections close first: a device can't be opened twice.)
+            let old = self.backend.take_midi();
+            let (tx, clock_tx, disabled, activity) = (self.tx.clone(), self.clock_tx.clone(), self.midi_disabled.clone(), self.activity.clone());
+            let (done_tx, done_rx) = mpsc::channel();
+            self.midi_opening = Some(done_rx);
+            let _ = std::thread::Builder::new().name("midi-open".into()).spawn(move || {
+                drop(old);
+                let _ = done_tx.send(native::connect_midi(tx, clock_tx, &disabled, None, activity));
+            });
         }
-        !self.midi_waits
+        match self.midi_opening.as_ref().map(mpsc::Receiver::try_recv) {
+            Some(Ok(set)) => {
+                let (all, open) = self.backend.install_midi(set);
+                self.midi_all = all;
+                self.midi_ports = open;
+                self.midi_opening = None;
+            }
+            Some(Err(mpsc::TryRecvError::Disconnected)) => self.midi_opening = None,
+            _ => {}
+        }
+        self.midi_is_open()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn midi_is_open(&self) -> bool {
+        !self.midi_waits && self.midi_opening.is_none()
     }
 
     /// Drains incoming messages; binds the learning target if one is waiting.
@@ -953,7 +979,7 @@ impl ControlHub {
                 self.clock_out_error = None;
                 return;
             }
-            if self.clock_out.as_ref().is_none_or(|c| c.port != self.clock_out_port) && !self.midi_waits && self.clock_out_error.is_none() {
+            if self.clock_out.as_ref().is_none_or(|c| c.port != self.clock_out_port) && self.midi_is_open() && self.clock_out_error.is_none() {
                 match clock_out::ClockOut::start(&self.clock_out_port, beats, bpm as f64) {
                     Ok(c) => self.clock_out = Some(c),
                     Err(e) => self.clock_out_error = Some(e),
@@ -978,7 +1004,7 @@ impl ControlHub {
                 return;
             }
             let (secs, run) = if self.mtc_time_of_day { (time_of_day, true) } else { (show, running) };
-            if self.mtc_out.as_ref().is_none_or(|m| m.port != self.mtc_out_port) && !self.midi_waits && self.mtc_out_error.is_none() {
+            if self.mtc_out.as_ref().is_none_or(|m| m.port != self.mtc_out_port) && self.midi_is_open() && self.mtc_out_error.is_none() {
                 match mtc_out::MtcOut::start(&self.mtc_out_port, secs) {
                     Ok(m) => self.mtc_out = Some(m),
                     Err(e) => self.mtc_out_error = Some(e),
