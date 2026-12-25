@@ -631,7 +631,8 @@ mod tests {
         .expect("connects");
         // A quiet 440 Hz tone, a block at a time, with a small picture beside it (as the app sends).
         let tone: Vec<f32> = (0..960).flat_map(|i| [0.25 * (i as f32 * 440.0 * std::f32::consts::TAU / 48_000.0).sin(); 2]).collect();
-        for _ in 0..200 {
+        // (Up to 20 s: on a Windows PC the NDI library connected after 4, 6 or 8 s.)
+        for _ in 0..1000 {
             out.push(16, 16, vec![0; 16 * 16 * 4], 60);
             out.push_audio(&tone, 48_000);
             std::thread::sleep(std::time::Duration::from_millis(20));
