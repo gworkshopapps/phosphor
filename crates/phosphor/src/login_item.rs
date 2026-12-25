@@ -44,7 +44,8 @@ pub fn set(on: bool) -> Result<String, String> {
     #[cfg(windows)]
     {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        std::fs::write(&path, format!("@echo off\r\nstart \"\" \"{}\"\r\n", exe.display())).map_err(|e| e.to_string())?;
+        // (chcp: the file is UTF-8, and a user's folder may be called "José".)
+        std::fs::write(&path, format!("@echo off\r\nchcp 65001 >nul\r\nstart \"\" \"{}\"\r\n", exe.display())).map_err(|e| e.to_string())?;
         return Ok(format!("Phosphor will start when you log in ({})", exe.display()));
     }
     #[allow(unreachable_code)]

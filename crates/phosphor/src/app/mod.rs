@@ -601,6 +601,8 @@ pub struct State {
     /// `history.generation()` as of the last save or open: the project is "edited" (window title, the question
     /// before New) while they differ.
     saved_generation: u64,
+    /// `history.generation()` as a look was opened: nothing was changed in it while they're the same.
+    look_at: Option<u64>,
     /// The last save of the open project didn't reach its file.
     save_failed: bool,
     /// The project as last handed to a thread (saves, the recovery snapshot), shared: handed over again without a copy
@@ -645,6 +647,23 @@ pub struct State {
     pub clip_page: usize,
     /// This frame's audio/LFO signals, also shown in the Audio panel.
     pub mod_inputs: ModInputs,
+}
+
+/// Is there work in the open project that would be lost? (A look just opened counts as unsaved, but it's among the
+/// presets: going from look to look keeps nothing.)
+#[cfg(not(target_arch = "wasm32"))]
+fn worth_keeping(edited: bool, edit_pending: bool, generation: u64, look_at: Option<u64>) -> bool {
+    edited && (edit_pending || look_at != Some(generation))
+}
+
+#[cfg(test)]
+#[test]
+fn only_real_work_is_kept_when_a_look_opens() {
+    assert!(!worth_keeping(false, false, 3, None), "saved: nothing to keep");
+    assert!(worth_keeping(true, false, 3, None), "unsaved edits");
+    assert!(!worth_keeping(true, false, 4, Some(4)), "a look as it was opened");
+    assert!(worth_keeping(true, false, 5, Some(4)), "a look that was changed");
+    assert!(worth_keeping(true, true, 4, Some(4)), "a change still settling");
 }
 
 impl State {
@@ -700,6 +719,47 @@ impl State {
         self.led_at = led.then_some(self.opened);
     }
 
+    /// The project open now is about to be replaced without a question: edits that aren't in its file are kept as a
+    /// project of their own, first in Recent. Its name, or the notice that says it couldn't be; None = nothing to keep.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn keep_unsaved(&mut self) -> Option<Result<String, String>> {
+        if !worth_keeping(self.edited(), self.history.edit_pending(), self.history.generation(), self.look_at) {
+            return None;
+        }
+        let name = self.account_name();
+        Some(match crate::recovery::keep_project(&name, self.comp.to_json().as_bytes()) {
+            Some(copy) => {
+                self.add_recent(&copy);
+                Ok(name)
+            }
+            None => Err(crate::ui::notice::failure(format!("Your unsaved changes to \"{name}\" couldn't be kept (is the disk full?)"))),
+        })
+    }
+
+    /// Opens a look (a saved whole project) in place of what's open. No question: looks are changed in the middle of a
+    /// show. What wasn't saved is kept first, and when it can't be, the look isn't opened.
+    pub(crate) fn open_look(&mut self, comp: Composition) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let kept = match self.keep_unsaved() {
+            Some(Err(failed)) => {
+                self.notice = Some(failed);
+                return;
+            }
+            kept => kept.and_then(Result::ok),
+        };
+        self.load_composition(comp);
+        // A look is a project of its own: the file that was open keeps what it has (Save, or autosave a few
+        // minutes later, wrote the look over it).
+        self.project_path = None;
+        self.cloud_project = None;
+        self.mark_unsaved();
+        self.look_at = Some(self.history.generation());
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(name) = kept {
+            self.notice = Some(format!("Your unsaved changes to \"{name}\" are kept in File › Open Recent"));
+        }
+    }
+
     /// The first project from the Phosphor this one follows is about to replace the one open here: the file and the
     /// account copy stay that one's (autosave wrote the leader's show over them), and edits that aren't in its file
     /// are kept as a project of their own.
@@ -708,15 +768,10 @@ impl State {
         if self.led() {
             return;
         }
-        if self.edited() {
-            let name = self.account_name();
-            match crate::recovery::keep_project(&name, self.comp.to_json().as_bytes()) {
-                Some(copy) => {
-                    self.add_recent(&copy);
-                    self.notice = Some(format!("Following: your unsaved changes to \"{name}\" are kept in File › Open Recent"));
-                }
-                None => self.notice = Some(crate::ui::notice::failure(format!("Your unsaved changes to \"{name}\" couldn't be kept (is the disk full?)"))),
-            }
+        match self.keep_unsaved() {
+            Some(Ok(name)) => self.notice = Some(format!("Following: your unsaved changes to \"{name}\" are kept in File › Open Recent")),
+            Some(Err(failed)) => self.notice = Some(failed),
+            None => {}
         }
         self.project_path = None;
         self.cloud_project = None;
@@ -899,7 +954,13 @@ impl State {
         let path = moved.as_deref().unwrap_or(path);
         let name = std::path::Path::new(asked).file_stem().map_or(asked.to_string(), |n| n.to_string_lossy().into_owned());
         #[cfg(not(target_arch = "wasm32"))]
-        let kept = crate::project_files::kept_copy(path);
+        let kept = {
+            // (Work saved while the drive was away is kept under the name the drive had then.)
+            if moved.is_some() {
+                crate::project_files::move_kept_copy(asked, path);
+            }
+            crate::project_files::kept_copy(path)
+        };
         #[cfg(target_arch = "wasm32")]
         let kept: Option<(String, bool)> = None;
         let there = cfg!(target_arch = "wasm32") || std::path::Path::new(path).exists();
@@ -1453,6 +1514,15 @@ impl State {
         }
         #[cfg(target_os = "macos")]
         if self.comp.share_out() && self.core.lock().syphon.clients() > 0 {
+            return true;
+        }
+        self.stream.running()
+    }
+
+    /// A stream or a recording is running (each recorder counts).
+    pub(crate) fn sending(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.recorders.iter().any(|r| r.running()) {
             return true;
         }
         self.stream.running()

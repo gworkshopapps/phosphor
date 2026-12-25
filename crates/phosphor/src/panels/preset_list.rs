@@ -42,12 +42,7 @@ pub(crate) fn presets(ui: &mut egui::Ui, st: &mut State) {
                 if let Some(e) = st.core.lock().engine.as_mut() {
                     e.fade_in_next(secs);
                 }
-                st.load_composition(comp);
-                // A look is a project of its own: the file that was open keeps what it has (Save, or autosave a few
-                // minutes later, wrote the look over it).
-                st.project_path = None;
-                st.cloud_project = None;
-                st.mark_unsaved();
+                st.open_look(comp);
             }
             Err(e) => st.notice = Some(crate::ui::notice::failure(format!("Couldn't load preset: {e}"))),
         },

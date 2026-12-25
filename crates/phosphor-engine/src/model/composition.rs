@@ -400,7 +400,9 @@ impl Composition {
         let generators = self.sources().filter_map(|s| if let SourceSpec::Generator(g) = s { Some(g.clone()) } else { None });
         // Blend shaders and mixer plugins too.
         let mixers = self.layers.iter().filter_map(|l| l.mixer.clone());
-        let mut ids: Vec<String> = effects.chain(generators).chain(mixers).collect();
+        // What the fades go through: every layer's, and the one new layers get.
+        let fades = self.layers.iter().map(|l| &l.transition_effect).chain([&self.launch.transition_effect]).filter(|e| !e.is_empty()).cloned();
+        let mut ids: Vec<String> = effects.chain(generators).chain(mixers).chain(fades).collect();
         ids.sort();
         ids.dedup();
         ids
@@ -1416,4 +1418,14 @@ mod adopt_tests {
         assert_eq!(comp.clip_columns, 13);
         assert_ne!(l.clips[3].id, l.clips[4].id);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_packed_show_takes_the_shaders_its_fades_go_through() {
+    let mut comp = Composition::default();
+    comp.add_layer().transition_effect = "isf:mine".into();
+    comp.launch.transition_effect = "custom:new_layers".into();
+    let ids = comp.used_shader_ids();
+    assert!(ids.contains(&"isf:mine".to_string()) && ids.contains(&"custom:new_layers".to_string()), "{ids:?}");
 }

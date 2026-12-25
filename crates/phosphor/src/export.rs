@@ -58,6 +58,20 @@ fn sh(cmd: &mut Command) -> Result<(), String> {
     if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
 }
 
+/// Linux: what starts Phosphor from its folder.
+const SCRIPT: &str = "Phosphor.sh";
+
+/// A folder with everything in it (what links point at, not the links).
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let path = entry?.path();
+        let into = to.join(path.file_name().unwrap_or_default());
+        if path.is_dir() { copy_dir(&path, &into)? } else { std::fs::copy(&path, &into).map(|_| ())? }
+    }
+    Ok(())
+}
+
 /// Windows (and other folder installs): copies the folder Phosphor.exe runs from into `dest/<name>/` ("<name> 2" when there's one:
 /// what's there already is never touched), the exe
 /// renamed to "<name>.exe" (update leftovers skipped). Returns (folder, its Show folder).
@@ -65,13 +79,23 @@ fn copy_folder_app(src_dir: &Path, exe: &Path, dest: &Path, name: &str) -> Resul
     let out = crate::pack::free_path(dest, name, "");
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let ext = exe.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let scripted = src_dir.join(SCRIPT).is_file();
     for entry in std::fs::read_dir(src_dir).map_err(|e| e.to_string())?.flatten() {
         let from = entry.path();
         let file = entry.file_name().to_string_lossy().into_owned();
+        // The folders Phosphor ships and needs: its shaders, transitions and looks, and FFmpeg's libraries on Linux.
+        if from.is_dir() && ["isf", "gl-transitions", "luts", "lib"].contains(&file.as_str()) {
+            copy_dir(&from, &out.join(&file)).map_err(|e| format!("copying {file}: {e}"))?;
+        }
         if !from.is_file() || file.ends_with(".old") {
             continue;
         }
-        let to = if from == exe { out.join(format!("{name}{ext}")) } else { out.join(&file) };
+        // (Linux: Phosphor.sh starts the program with its own libraries: that one gets the show's name.)
+        let to = match (from == exe, scripted) {
+            (true, false) => out.join(format!("{name}{ext}")),
+            (false, true) if file == SCRIPT => out.join(format!("{name}.sh")),
+            _ => out.join(&file),
+        };
         std::fs::copy(&from, &to).map_err(|e| format!("copying {file}: {e}"))?;
     }
     let show = out.join("Show");
@@ -240,7 +264,9 @@ pub fn plan(comp: &Composition) -> Plan {
     }
     for id in comp.used_shader_ids() {
         if let Some(slug) = id.strip_prefix(shaders::ISF_EFFECT).or_else(|| id.strip_prefix(shaders::ISF_GENERATOR)) {
-            for f in find_isf(slug) {
+            // The mixers of all looks: your own .cube files, each an effect too (the shipped ones are everywhere).
+            let mixer = matches!(slug, "lut_mixer" | "lut_split");
+            for f in if mixer { own_luts() } else { find_isf(slug) } {
                 let rel = format!("isf/{}", f.file_name().unwrap_or_default().to_string_lossy());
                 plan.files.push((f, rel));
             }
@@ -255,6 +281,18 @@ pub fn plan(comp: &Composition) -> Plan {
     let mut seen = HashSet::new();
     plan.files.retain(|(_, rel)| seen.insert(rel.clone()));
     plan
+}
+
+/// The .cube files you added, with the order the LUT mixers list them in.
+fn own_luts() -> Vec<PathBuf> {
+    let Some(dir) = crate::show::storage_dir() else { return Vec::new() };
+    own_luts_in(&dir)
+}
+
+fn own_luts_in(dir: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = ["luts", "isf"].iter().flat_map(|d| crate::isf_lib::shader_files(dir.join(d))).filter(|f| f.extension().is_some_and(|e| e == "cube")).collect();
+    files.extend(Some(dir.join(crate::isf_lib::LUT_ORDER)).filter(|f| f.is_file()));
+    files
 }
 
 /// The file(s) behind an ISF id's slug anywhere in the shader folders: the `.fs` (and its `.vs`), a `.glsl`, or a
@@ -330,6 +368,41 @@ mod tests {
         assert_eq!(out, dest.join("Club Night 2"));
         assert_eq!(std::fs::read_to_string(dest.join("Club Night/own.mov")).unwrap(), "mine");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Linux: the folder's Phosphor.sh finds the program and FFmpeg's libraries beside it, so they keep their names and
+    /// the script gets the show's. The shaders, transitions and looks Phosphor ships go along everywhere.
+    #[test]
+    fn folder_app_takes_its_libraries_and_shaders() {
+        let root = std::env::temp_dir().join(format!("phosphor-export-folders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (install, dest) = (root.join("install"), root.join("out"));
+        std::fs::create_dir_all(&dest).unwrap();
+        for f in ["phosphor", "Phosphor.sh", "lib/libavcodec.so.62", "isf/Blur.fs", "isf/more/Warp.fs", "gl-transitions/cube.glsl", "luts/Warm.cube", "Show/project.phosphor", "other/x"] {
+            std::fs::create_dir_all(install.join(f).parent().unwrap()).unwrap();
+            std::fs::write(install.join(f), f).unwrap();
+        }
+        let (out, _) = super::copy_folder_app(&install, &install.join("phosphor"), &dest, "Club Night").unwrap();
+        for f in ["phosphor", "Club Night.sh", "lib/libavcodec.so.62", "isf/Blur.fs", "isf/more/Warp.fs", "gl-transitions/cube.glsl", "luts/Warm.cube"] {
+            assert!(out.join(f).is_file(), "{f} isn't there");
+        }
+        assert!(!out.join("Show").exists() && !out.join("other").exists(), "another show, or anything else beside it, stays");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A project that mixes looks takes your own .cube files and their order along.
+    #[test]
+    fn the_look_mixers_bring_your_own_looks() {
+        let dir = std::env::temp_dir().join(format!("phosphor-export-luts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("luts")).unwrap();
+        assert!(super::own_luts_in(&dir).is_empty());
+        for f in ["luts/Mine.cube", "luts/notes.txt", "lut-order.json"] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        let names: Vec<String> = super::own_luts_in(&dir).iter().map(|f| f.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["Mine.cube", "lut-order.json"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Everything a project needs goes with it, or is said to be missing.

@@ -182,6 +182,7 @@ impl Decoder {
             0
         };
         let (dec, codec, hw) = open_decoder(&input, stream, true)?;
+        too_wide((dec.width(), dec.height()), phosphor_engine::max_texture_side())?;
         let about = describe(&input, stream, fps);
         let start_secs = if st.start_time() != NOPTS { st.start_time() as f64 * tb } else { 0.0 };
         let chapters = input
@@ -1065,6 +1066,22 @@ unsafe extern "C" fn pick_hw(ctx: *mut ffi::AVCodecContext, fmts: *const Px) -> 
         }
         ffi::avcodec_default_get_format(ctx, fmts)
     }
+}
+
+/// A movie bigger than the graphics card's largest picture can't be shown: said on its layer (it "played", black).
+fn too_wide((w, h): (u32, u32), most: u32) -> Result<(), String> {
+    if w.max(h) <= most {
+        return Ok(());
+    }
+    Err(format!("{w}×{h} is bigger than this graphics card can show ({most} at most on a side). Export the movie smaller, or cut it into parts"))
+}
+
+#[cfg(test)]
+#[test]
+fn a_movie_the_card_cant_hold_says_so() {
+    assert!(too_wide((8192, 1080), 8192).is_ok());
+    assert!(too_wide((11520, 1080), 8192).unwrap_err().contains("11520×1080"));
+    assert!(too_wide((5760, 1080), 4096).is_err(), "older cards");
 }
 
 fn st_is_hap(input: &ff::format::context::Input, stream: usize) -> bool {

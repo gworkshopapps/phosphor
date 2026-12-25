@@ -1613,3 +1613,14 @@ fn devices_switched_off_stay_off() {
     assert!(hub.midi_disabled.contains("Pads"));
     assert!(hub.activity.lock().unwrap().osc_blocked.contains("10.0.0.9"));
 }
+
+/// A sender that puts a counter in its OSC address never fills the memory.
+#[test]
+fn addresses_that_never_repeat_dont_pile_up() {
+    let mut hub = ControlHub::new();
+    let mut comp = Composition::default();
+    for i in 0..10_000 {
+        send(&mut hub, &mut comp, ControlSource::Osc { address: format!("/at/{i}") }, 0.5);
+    }
+    assert!(hub.sent.len() <= 4096, "{}", hub.sent.len());
+}

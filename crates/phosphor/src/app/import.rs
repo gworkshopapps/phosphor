@@ -133,7 +133,7 @@ impl State {
             msg.push_str(&format!(" Effects left out: {}.", left.join(", ")));
         }
         if missing > 0 {
-            msg.push_str(&format!(" {missing} media files aren't on this computer — plug in the drive, or Media › Find missing media…"));
+            msg.push_str(&format!(" {missing} media files aren't on this computer — plug in the drive, or File › Find Missing Media…"));
         }
         // (Files not here are something to fix: it stays until OK.)
         self.notice = Some(if missing > 0 { crate::ui::notice::problem(msg) } else { msg });
@@ -173,7 +173,7 @@ impl State {
         }
         let missing = self.missing_media().len();
         if missing > 0 {
-            msg.push_str(&format!(" {missing} media files aren't on this computer — plug in the drive, or Media › Find missing media…"));
+            msg.push_str(&format!(" {missing} media files aren't on this computer — plug in the drive, or File › Find Missing Media…"));
         }
         // (Files not here are something to fix: it stays until OK.)
         self.notice = Some(if missing > 0 { crate::ui::notice::problem(msg) } else { msg });

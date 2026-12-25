@@ -374,6 +374,8 @@ struct Glide {
 
 /// Messages the MIDI / OSC monitor keeps.
 pub(crate) const MONITOR_LEN: usize = 200;
+/// Values remembered per address at most (`sent`).
+const SENT_LEN: usize = 4096;
 
 /// Ready-made clip pad colors (empty, loaded, playing velocities) for common grid controllers.
 pub(crate) const CLIP_LIGHTS: [(&str, [u8; 3]); 2] = [("Launchpad / APC mini mk2", [0, 13, 21]), ("APC mini (first)", [0, 5, 1])];
@@ -876,6 +878,10 @@ impl ControlHub {
         }
         let each = momentary(&msg.source) || comp.control_maps.iter().any(|m| m.source == msg.source && m.endless().is_some());
         self.keep_fresh(msg.source.clone(), msg.value, each);
+        // (A sender that puts a counter in its address makes a new one each time: they never pile up.)
+        if self.sent.len() >= SENT_LEN && !self.sent.contains_key(&msg.source) {
+            self.sent.clear();
+        }
         self.sent.insert(msg.source.clone(), msg.value);
         self.last = Some(msg);
     }

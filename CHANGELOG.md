@@ -14,6 +14,16 @@ Recordings and streams have their sound in step with the picture, and damaged pr
 - A project or venue with damaged slice groups opens repaired. Before, the Mapping Studio could end Phosphor.
 - Slices and masks whose group is missing are back in the Mapping Studio's list.
 - After a power cut or a crash of the whole computer, the problem report says so instead of nothing.
+- Loading a look keeps your unsaved project first, in File › Open Recent. Before, unsaved work was gone.
+- Phosphor asks before you quit, start or open a project while it streams or records, also with no output window open.
+- A 3D model too big for the graphics card says so. It could stop every output.
+- A movie bigger than the graphics card can show says so. It played black.
+- Mac: projects save to network drives that don't know the Mac's full disk flush.
+- Work saved while a drive was away is found again when the drive comes back under another name.
+- Export Show takes Phosphor's own shaders, transitions and looks along on Windows and Linux, and the exported show starts on Linux.
+- Packed and exported shows bring the shaders their fades use, and your own color looks for LUT Mix and LUT Split.
+- Windows: Start at login works when your user name has accents, and uninstalling takes it away. The installer closes a running Phosphor by itself.
+- Following another Phosphor no longer hangs on a computer that doesn't answer.
 
 ## 0.5.87 (2026-12-24)
 Sound that goes away comes back by itself.

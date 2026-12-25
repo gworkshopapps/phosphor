@@ -289,6 +289,9 @@ fn run(host: &str, password: &str, tx: mpsc::Sender<Incoming>, fix: Arc<Mutex<Op
             }
         };
         let _ = stream.set_nodelay(true);
+        // (Something that takes the call and never answers held this thread for good.)
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
         let Ok((mut ws, _)) = tungstenite::client(format!("ws://{host}/follow"), stream.try_clone().unwrap()) else {
             let _ = tx.send(Incoming::Status(format!("{host} didn't answer as a Phosphor")));
             std::thread::sleep(Duration::from_secs(2));

@@ -177,7 +177,8 @@ pub fn install_shaders(dir: &Path) -> usize {
         let files: Vec<(PathBuf, bool)> = entries
             .flatten()
             .map(|e| e.path())
-            .filter(|f| f.is_file())
+            // (The order of the show's looks is the show's: this computer keeps its own.)
+            .filter(|f| f.is_file() && f.file_name().is_some_and(|n| n != crate::isf_lib::LUT_ORDER))
             .map(|f| {
                 let have = if kind == "isf" {
                     // An ISF shader or LUT of that name anywhere in the shader folders.

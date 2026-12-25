@@ -62,6 +62,8 @@ impl PhosphorApp {
                             }
                             if cfg!(windows) {
                                 crate::ui::help(ui, &format!("Copy the folder (or the zip) to the other PC and run the .exe inside. First time Windows warns: More info {} Run anyway.", icon::ARROW_RIGHT));
+                            } else if cfg!(target_os = "linux") {
+                                crate::ui::help(ui, "Copy the folder (or the zip) to the other computer and run the .sh file inside.");
                             } else {
                                 crate::ui::help(ui, &format!("Copy it to the other Mac and double-click. First time macOS says it can't verify it: System Settings {} Privacy & Security {} Open Anyway.", icon::ARROW_RIGHT, icon::ARROW_RIGHT));
                             }
@@ -83,7 +85,9 @@ impl PhosphorApp {
                         }
                     }
                     None => {
-                        ui.label(if cfg!(windows) {
+                        ui.label(if cfg!(target_os = "linux") {
+                            "Packs this project, every media file, the shaders it uses, and all MIDI/OSC/key mappings and outputs into one folder that runs on another Linux computer: no Phosphor install needed."
+                        } else if cfg!(windows) {
                             "Packs this project, every media file, the shaders it uses, and all MIDI/OSC/key mappings and outputs into one folder that runs on another PC: no Phosphor install needed."
                         } else {
                             "Packs this project, every media file, the shaders it uses, and all MIDI/OSC/key mappings and outputs into one app that runs on another Mac: no Phosphor install needed."

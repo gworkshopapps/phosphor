@@ -25,7 +25,10 @@ pub fn cached_movie(path: &str, folder: &str, draw: impl FnOnce(&[u8]) -> Result
     let d = draw(&std::fs::read(path).map_err(|e| format!("{name}: {e}"))?).map_err(|e| format!("{name}: {e}"))?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     // Written under another name and renamed when whole, so a half-made movie is never reused.
-    let part = dir.join(format!("{h:016x}.part.mov"));
+    // (A name of its own each time: the same animation is read ahead and played at once.)
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let part = dir.join(format!("{h:016x}.{}-{n}.part.mov", std::process::id()));
     let part_path = part.to_string_lossy().to_string();
     use super::video::hap_encode::{HapKind, HapWriter};
     let mut writer = HapWriter::create(&part_path, d.size.0, d.size.1, d.fps, HapKind::HapQAlpha)?;
@@ -33,6 +36,12 @@ pub fn cached_movie(path: &str, folder: &str, draw: impl FnOnce(&[u8]) -> Result
         writer.write(&f)?;
     }
     writer.finish()?;
-    std::fs::rename(&part, &movie).map_err(|e| e.to_string())?;
+    if let Err(e) = std::fs::rename(&part, &movie) {
+        let _ = std::fs::remove_file(&part);
+        // (Made by the other one meanwhile, and playing: Windows keeps it.)
+        if !movie.exists() {
+            return Err(e.to_string());
+        }
+    }
     Ok(movie_path)
 }

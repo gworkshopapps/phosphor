@@ -41,6 +41,9 @@ fn load_images(shader_path: &std::path::Path, images: &[(usize, String)]) -> Vec
         .collect()
 }
 
+/// In the settings folder: the order the LUT mixers list the looks in (it never changes under a project).
+pub(crate) const LUT_ORDER: &str = "lut-order.json";
+
 pub struct IsfLibrary {
     rx: Option<Receiver<Found>>,
     pub loaded: usize,
@@ -501,8 +504,10 @@ impl IsfLibrary {
                 }
                 // Two or more LUTs: the LUT mixer too.
                 if luts.len() >= 2 {
-                    let file = crate::show::storage_dir().map(|d| d.join("lut-order.json"));
-                    let mut order: Vec<String> = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+                    let file = crate::show::storage_dir().map(|d| d.join(LUT_ORDER));
+                    // (An exported show brings the order it was made with.)
+                    let brought = crate::show::shader_dir("isf").map(|d| d.join(LUT_ORDER));
+                    let mut order: Vec<String> = file.iter().chain(&brought).find_map(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
                     let before = order.clone();
                     let luts = in_kept_order(luts, &mut order);
                     if order != before

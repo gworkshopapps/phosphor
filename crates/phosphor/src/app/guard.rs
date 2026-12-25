@@ -42,8 +42,12 @@ const ASK: &str = "show_guard";
 /// Temp data while "Save changes before quitting?" is asked: how many outputs are showing.
 const SAVE_ASK: &str = "save_before_quit";
 
-/// What a question says: (title, body, the button that goes ahead). `showing` = outputs open, `edited` = unsaved edits.
-fn question(g: &Guarded, showing: usize, edited: bool) -> (String, String, &'static str) {
+/// What quitting does to a stream or a recording.
+const ENDS: &str = "A stream or a recording is running: quitting ends it.";
+
+/// What a question says: (title, body, the button that goes ahead). `showing` = outputs open, `edited` = unsaved edits,
+/// `sending` = a stream or a recording is running.
+fn question(g: &Guarded, showing: usize, edited: bool, sending: bool) -> (String, String, &'static str) {
     let replaced = |title: String, yes| {
         let mut body = Vec::new();
         if edited {
@@ -52,13 +56,24 @@ fn question(g: &Guarded, showing: usize, edited: bool) -> (String, String, &'sta
         if showing > 0 {
             body.push(crate::ui::plural(showing, "Its output is showing: it changes at once.", "Its {0} outputs are showing: they change at once."));
         }
+        if sending {
+            body.push("It's being streamed or recorded: that picture changes at once.".to_string());
+        }
         // (One a line: each is translated by itself.)
         (title, body.join("\n"), yes)
     };
     match g {
+        Guarded::Quit if showing == 0 => ("Quit while streaming or recording?".into(), ENDS.into(), "Quit"),
         Guarded::Quit => (
             "Quit while the outputs are showing?".into(),
-            crate::ui::plural(showing, "1 output is on screen: quitting turns it off and its screen goes dark.", "{0} outputs are on screen: quitting turns them off and their screens go dark."),
+            {
+                let mut body = crate::ui::plural(showing, "1 output is on screen: quitting turns it off and its screen goes dark.", "{0} outputs are on screen: quitting turns them off and their screens go dark.");
+                if sending {
+                    body.push('\n');
+                    body.push_str(ENDS);
+                }
+                body
+            },
             "Quit",
         ),
         Guarded::OutputsOff => (
@@ -78,11 +93,12 @@ fn question(g: &Guarded, showing: usize, edited: bool) -> (String, String, &'sta
     }
 }
 
-/// Does `g` need asking? (Outputs open, edits not saved.)
-fn needs_asking(g: &Guarded, showing: usize, edited: bool) -> bool {
+/// Does `g` need asking? (Outputs open, edits not saved, a stream or a recording running.)
+fn needs_asking(g: &Guarded, showing: usize, edited: bool, sending: bool) -> bool {
     match g {
-        Guarded::Quit => showing > 0 || edited,
         Guarded::OutputsOff => showing > 0,
+        _ if sending => true,
+        Guarded::Quit => showing > 0 || edited,
         Guarded::NewProject | Guarded::Import | Guarded::Template(_) | Guarded::FromAccount(..) | Guarded::OpenFile(..) => showing > 0 || edited,
         #[cfg(not(target_arch = "wasm32"))]
         Guarded::Unpacked(..) => showing > 0 || edited,
@@ -96,7 +112,7 @@ impl PhosphorApp {
     pub(crate) fn guard(&mut self, ctx: &egui::Context, g: Guarded) {
         let showing = self.state.output.lock().map_or(0, |m| m.values().filter(|o| o.open).count());
         let edited = self.state.edited();
-        if (self.bench_session && !bench_asks()) || !needs_asking(&g, showing, edited) {
+        if (self.bench_session && !bench_asks()) || !needs_asking(&g, showing, edited, self.state.sending()) {
             self.perform(ctx, g);
             return;
         }
@@ -118,7 +134,7 @@ impl PhosphorApp {
             ctx.data_mut(|d| d.insert_temp(egui::Id::new(SAVE_ASK), showing));
             return;
         }
-        let (title, body, yes) = question(&g, showing, edited);
+        let (title, body, yes) = question(&g, showing, edited, self.state.sending());
         log::info!(target: "phosphor::action", "asking first: {title}");
         if self.bench.is_some() {
             println!("ASK {title} | {body}");
@@ -163,7 +179,7 @@ impl PhosphorApp {
             self.quit_confirmed = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        if !ctx.input(|i| i.viewport().close_requested()) || self.quit_confirmed || (self.bench_session && !bench_asks()) || !(self.state.output_open() || self.state.edited()) {
+        if !ctx.input(|i| i.viewport().close_requested()) || self.quit_confirmed || (self.bench_session && !bench_asks()) || !(self.state.output_open() || self.state.edited() || self.state.sending()) {
             return;
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -207,6 +223,10 @@ impl PhosphorApp {
             // (A line of its own: each is translated by itself.)
             body.push('\n');
             body.push_str(&crate::ui::plural(showing, "Its output is on screen and goes dark.", "Its {0} outputs are on screen and go dark."));
+        }
+        if self.state.sending() {
+            body.push('\n');
+            body.push_str(ENDS);
         }
         let words = Answers { main: Some(if name.is_some() { "Save and quit" } else { "Save…" }), danger: Some("Quit without saving"), cancel: Some("Cancel"), ..Default::default() };
         let Some(answer) = crate::ui::question(ctx, "phosphor_save_before_quit", "Save changes before quitting?", &words, |ui| {
@@ -323,33 +343,45 @@ mod tests {
     /// Asked only when something would be lost: an output showing, or edits not saved.
     #[test]
     fn asks_only_when_the_show_or_edits_are_at_stake() {
-        assert!(!needs_asking(&Guarded::OutputsOff, 0, true), "nothing showing: nothing goes dark");
-        assert!(needs_asking(&Guarded::OutputsOff, 1, false));
-        assert!(needs_asking(&Guarded::Quit, 1, false));
-        assert!(needs_asking(&Guarded::Quit, 0, true), "quitting with unsaved changes asks to save (owner, 2026-12-05)");
-        assert!(!needs_asking(&Guarded::Quit, 0, false));
+        assert!(!needs_asking(&Guarded::OutputsOff, 0, true, false), "nothing showing: nothing goes dark");
+        assert!(needs_asking(&Guarded::OutputsOff, 1, false, false));
+        assert!(needs_asking(&Guarded::Quit, 1, false, false));
+        assert!(needs_asking(&Guarded::Quit, 0, true, false), "quitting with unsaved changes asks to save (owner, 2026-12-05)");
+        assert!(!needs_asking(&Guarded::Quit, 0, false, false));
         #[cfg(not(target_arch = "wasm32"))]
-        assert!(needs_asking(&Guarded::Unpacked("/shows/Club/project.phosphor".into(), None), 0, true), "a packed show too");
+        assert!(needs_asking(&Guarded::Unpacked("/shows/Club/project.phosphor".into(), None), 0, true, false), "a packed show too");
         for g in [Guarded::NewProject, Guarded::Import, Guarded::Template(0), Guarded::OpenFile("/shows/Club.phosphor".into(), false)] {
-            assert!(!needs_asking(&g, 0, false), "a saved project with no output open is replaced at once");
-            assert!(needs_asking(&g, 0, true), "unsaved edits");
-            assert!(needs_asking(&g, 2, false), "on the outputs");
+            assert!(!needs_asking(&g, 0, false, false), "a saved project with no output open is replaced at once");
+            assert!(needs_asking(&g, 0, true, false), "unsaved edits");
+            assert!(needs_asking(&g, 2, false, false), "on the outputs");
         }
+    }
+
+    /// A stream or a recording with no output window open is a show too.
+    #[test]
+    fn asks_while_streaming_or_recording() {
+        for g in [Guarded::Quit, Guarded::NewProject, Guarded::Template(0), Guarded::OpenFile("/shows/Club.phosphor".into(), false)] {
+            assert!(needs_asking(&g, 0, false, true));
+            let (title, body, _) = question(&g, 0, false, true);
+            assert!(body.contains("record") && !title.contains("outputs"), "{title}: {body}");
+        }
+        assert!(!needs_asking(&Guarded::OutputsOff, 0, false, true), "closing no windows ends nothing");
+        assert!(question(&Guarded::Quit, 1, false, true).1.contains(ENDS));
     }
 
     /// The words never promise an Undo that doesn't exist, and say what's at stake.
     #[test]
     fn questions_say_what_is_lost() {
-        let (_, body, yes) = question(&Guarded::NewProject, 0, true);
+        let (_, body, yes) = question(&Guarded::NewProject, 0, true, false);
         assert!(body.contains("aren't saved") && body.contains("can't bring it back"), "{body}");
         assert_eq!(yes, "New project");
-        let (_, body, _) = question(&Guarded::Template(0), 2, false);
+        let (_, body, _) = question(&Guarded::Template(0), 2, false, false);
         assert!(body.contains("2 outputs") && !body.contains("saved"), "{body}");
-        let (title, body, yes) = question(&Guarded::OpenFile("/shows/Club night.phosphor".into(), true), 0, true);
+        let (title, body, yes) = question(&Guarded::OpenFile("/shows/Club night.phosphor".into(), true), 0, true, false);
         assert_eq!(title, "Open \"Club night\"?");
         assert!(body.contains("aren't saved"), "{body}");
         assert_eq!(yes, "Open");
-        let (title, body, _) = question(&Guarded::Quit, 1, false);
+        let (title, body, _) = question(&Guarded::Quit, 1, false, false);
         assert!(title.starts_with("Quit") && body.contains("1 output"), "{body}");
     }
 }

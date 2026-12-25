@@ -43,7 +43,13 @@ impl Models {
             self.uploaded.insert(id, path.to_string());
             match phosphor_engine::mapping::obj_mesh(path).as_ref() {
                 Ok(mesh) => {
-                    let (cols, rows, bytes) = texels(mesh);
+                    let (cols, rows, bytes) = match texels(mesh, engine.device().limits().max_texture_dimension_2d) {
+                        Ok(t) => t,
+                        Err(e) => {
+                            errors.push((id, e));
+                            continue;
+                        }
+                    };
                     let texture = engine.device().create_texture(&wgpu::TextureDescriptor {
                         label: Some("model points"),
                         size: wgpu::Extent3d { width: cols, height: rows, depth_or_array_layers: 1 },
@@ -71,7 +77,14 @@ impl Models {
 
 /// A model's triangles as point texels: (columns, rows, 16-bit float RGBA bytes), a vertex a texel, in order, the
 /// place in rgb (the model fits -0.5..0.5) and 1 in alpha; the rest of the last row is empty (not drawn).
-pub fn texels(mesh: &phosphor_engine::mapping::ObjMesh) -> (u32, u32, Vec<u8>) {
+/// `max_side` = the tallest texture the graphics card takes: a model that needs more is an error that says so (asked
+/// for anyway, the card refused the picture and every output stopped with it).
+pub fn texels(mesh: &phosphor_engine::mapping::ObjMesh, max_side: u32) -> Result<(u32, u32, Vec<u8>), String> {
+    let most = WIDTH as usize * max_side as usize / 3;
+    if mesh.tris.len() > most {
+        let millions = |n: usize| format!("{:.1}", n as f64 / 1e6);
+        return Err(format!("This model is too big for this graphics card: {} million triangles, and {} million fit. Make it simpler in a 3D program.", millions(mesh.tris.len()), millions(most)));
+    }
     let n = (mesh.tris.len() * 3).max(1) as u32;
     let cols = n.min(WIDTH).max(1);
     let rows = n.div_ceil(cols).max(1);
@@ -84,7 +97,7 @@ pub fn texels(mesh: &phosphor_engine::mapping::ObjMesh) -> (u32, u32, Vec<u8>) {
         }
     }
     bytes.resize((cols * rows * 8) as usize, 0);
-    (cols, rows, bytes)
+    Ok((cols, rows, bytes))
 }
 
 #[cfg(test)]
@@ -100,11 +113,20 @@ mod tests {
         assert_eq!(f16(1e6), 0x7c00, "too big: infinity");
         let obj = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n";
         let mesh = phosphor_engine::mapping::parse_obj(obj).unwrap();
-        let (cols, rows, bytes) = texels(&mesh);
+        let (cols, rows, bytes) = texels(&mesh, 8192).unwrap();
         assert_eq!((cols, rows, bytes.len()), (6, 1, 6 * 8), "a square = two triangles = six vertices");
         let x0 = u16::from_le_bytes([bytes[0], bytes[1]]);
         assert_eq!(x0, f16(-0.5), "the first corner, fitted to -0.5..0.5");
         assert_eq!(u16::from_le_bytes([bytes[6], bytes[7]]), f16(1.0), "drawn");
         assert_eq!(source("/tmp/x.obj"), SourceSpec::Live { name: "Model · x.obj".into(), format: "model".into(), url: "/tmp/x.obj".into() });
+    }
+
+    #[test]
+    fn a_model_too_big_for_the_card_is_refused_with_words() {
+        let tri = [([0.0; 3], [0.0; 2]); 3];
+        let mesh = |n| phosphor_engine::mapping::ObjMesh { tris: vec![tri; n], verts: Vec::new() };
+        // 4 rows of 1024 texels hold 1365 triangles.
+        assert_eq!(texels(&mesh(1365), 4).unwrap().1, 4, "just fits");
+        assert!(texels(&mesh(1366), 4).unwrap_err().contains("too big for this graphics card"));
     }
 }

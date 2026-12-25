@@ -74,6 +74,8 @@ Filename: "{app}\Phosphor.exe"; Description: "Open Phosphor now"; Flags: nowait 
 [UninstallDelete]
 ; Files the updater leaves behind ("<name>.old" while the old ones were in use).
 Type: files; Name: "{app}\*.old"
+; "Start Phosphor at login" (it would call a program that is gone).
+Type: files; Name: "{userstartup}\Phosphor.cmd"
 
 [Code]
 { Is this folder on the user's PATH already? (An update doesn't add it twice.) }

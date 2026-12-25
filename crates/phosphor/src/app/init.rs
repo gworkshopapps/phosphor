@@ -381,6 +381,7 @@ impl PhosphorApp {
                 autosave_at: 0.0,
                 saved_hash: 0,
                 saved_generation: 0,
+                look_at: None,
                 save_failed: false,
                 #[cfg(not(target_arch = "wasm32"))]
                 shared: None,

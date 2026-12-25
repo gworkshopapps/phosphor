@@ -202,6 +202,18 @@ mod tests {
         assert!(skipped("/Users/me/.Trash/a.phosphor") && skipped("/Users/me/Library/x/a.phosphor") && !skipped("/Volumes/WD/shows/a.phosphor"));
     }
 
+    /// A drive that doesn't know the Mac's full flush still takes the save; a full or broken one still fails it.
+    #[cfg(unix)]
+    #[test]
+    fn a_drive_without_full_flush_still_saves() {
+        let err = |n| Err(std::io::Error::from_raw_os_error(n));
+        assert!(synced(err(libc::ENOTSUP), || Ok(())).is_ok());
+        assert!(synced(err(libc::ENOTTY), || Ok(())).is_ok());
+        assert!(synced(err(libc::ENOTSUP), || err(libc::EIO)).is_err());
+        assert!(synced(err(libc::ENOSPC), || Ok(())).is_err(), "a full disk is never a save");
+        assert!(synced(err(libc::EIO), || Ok(())).is_err());
+    }
+
     /// A whole write replaces the file and leaves nothing beside it; a write that can't happen keeps the old file.
     #[test]
     fn whole_writes_replace_or_keep() {
@@ -261,7 +273,7 @@ pub fn write_whole(path: &Path, data: impl AsRef<[u8]>) -> std::io::Result<()> {
     let part = path.with_file_name(format!(".{name}.{}-{n}.part", std::process::id()));
     let written = std::fs::File::create(&part).and_then(|mut f| {
         f.write_all(data.as_ref())?;
-        f.sync_all()
+        synced(f.sync_all(), || plain_sync(&f))
     });
     match written.and_then(|()| std::fs::rename(&part, path)) {
         Ok(()) => Ok(()),
@@ -270,6 +282,32 @@ pub fn write_whole(path: &Path, data: impl AsRef<[u8]>) -> std::io::Result<()> {
             Err(e)
         }
     }
+}
+
+/// What `sync_all` said, or the plainer flush when the drive doesn't know the full one: on the Mac `sync_all` asks for a
+/// flush some network drives answer "not supported" to, and every save to them failed.
+fn synced(full: std::io::Result<()>, plain: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
+    #[cfg(unix)]
+    if let Err(e) = &full
+        && matches!(e.raw_os_error(), Some(libc::ENOTSUP | libc::EOPNOTSUPP | libc::ENOTTY | libc::EINVAL))
+    {
+        return plain();
+    }
+    let _ = plain;
+    full
+}
+
+/// The flush every drive knows; one that knows none at all has the file as written.
+fn plain_sync(f: &std::fs::File) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        if unsafe { libc::fsync(f.as_raw_fd()) } != 0 {
+            return synced(Err(std::io::Error::last_os_error()), || Ok(()));
+        }
+    }
+    let _ = f;
+    Ok(())
 }
 
 fn keep_copy_at(path: &Path, json: &str, ahead: bool) -> std::io::Result<()> {
@@ -320,6 +358,24 @@ pub fn kept_copy(project: &str) -> Option<(String, bool)> {
     kept_copy_at(&kept_copy_path(project)?)
 }
 
+/// A project's drive came back under another name ("_FOOTAGE 1"): a copy that is ahead of the file (saved while the
+/// drive was away) goes with it. One already ahead under the new name stays.
+pub fn move_kept_copy(from: &str, to: &str) {
+    if let (Some(from), Some(to)) = (kept_copy_path(from), kept_copy_path(to)) {
+        move_kept_copy_at(&from, &to);
+    }
+}
+
+fn move_kept_copy_at(from: &Path, to: &Path) {
+    if !ahead_mark(from).exists() || ahead_mark(to).exists() {
+        return;
+    }
+    // The mark last: without its copy it would call an older one newer.
+    if std::fs::rename(from, to).is_ok() {
+        let _ = std::fs::rename(ahead_mark(from), ahead_mark(to));
+    }
+}
+
 /// Whether the file of `project` was changed too since this computer's copy went ahead of it (the drive was used on
 /// another computer meanwhile).
 pub fn changed_too(project: &str) -> bool {
@@ -344,6 +400,26 @@ fn kept_copy_at(path: &Path) -> Option<(String, bool)> {
 
 #[cfg(test)]
 mod kept_copy_tests {
+    /// Work saved while a drive was away is found when the drive comes back under another name.
+    #[test]
+    fn a_copy_that_is_ahead_goes_with_its_renamed_drive() {
+        let dir = std::env::temp_dir().join(format!("phosphor-moved-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (old, new) = (dir.join("old.phosphor"), dir.join("new.phosphor"));
+        super::keep_copy_at(&old, "drive's", false).unwrap();
+        super::move_kept_copy_at(&old, &new);
+        assert!(super::kept_copy_at(&new).is_none(), "level with the drive: nothing to carry");
+        super::keep_copy_at(&old, "newer", true).unwrap();
+        super::move_kept_copy_at(&old, &new);
+        assert_eq!(super::kept_copy_at(&new), Some(("newer".into(), true)));
+        assert!(super::kept_copy_at(&old).is_none());
+        // Work already ahead under the new name is never written over.
+        super::keep_copy_at(&old, "other", true).unwrap();
+        super::move_kept_copy_at(&old, &new);
+        assert_eq!(super::kept_copy_at(&new), Some(("newer".into(), true)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_copy_saved_while_the_drive_was_away_is_known_to_be_newer() {
         let dir = std::env::temp_dir().join(format!("phosphor-copies-{}", std::process::id()));
