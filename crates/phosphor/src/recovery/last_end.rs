@@ -41,7 +41,7 @@ pub(super) fn look(last: Last) {
         // (Started again by hand within a second: that run's watchdog may be about to say what it saw.)
         std::thread::sleep(std::time::Duration::from_millis(1500));
         if !said(super::crash_log_path().as_deref(), last.at) {
-            let events = events_since(last.at.saturating_sub(5));
+            let events = events_since(last.at);
             let line = line(&last, booted_at(), events.as_deref());
             if !said(super::crash_log_path().as_deref(), last.at) {
                 log_line(&line);
@@ -70,6 +70,8 @@ struct Event {
 enum Kind {
     /// Someone or something asked Windows to shut down, restart or sign out.
     ShutdownAsked,
+    /// Windows went down the ordinary way (its own note at the end of every shutdown and restart).
+    ShutDown,
     /// Started again without having shut down (what Windows knows about how).
     WentDown(&'static str),
     /// Windows' stop code (" (0x116)": the graphics driver), when it was noted.
@@ -84,6 +86,7 @@ impl Kind {
     fn words(&self) -> String {
         match self {
             Kind::ShutdownAsked => "a shutdown, restart or sign-out was asked for".into(),
+            Kind::ShutDown => "Windows shut down the ordinary way".into(),
             Kind::WentDown(how) => format!("the computer had gone down without shutting down ({how})"),
             Kind::BlueScreen(code) => format!("Windows itself crashed (blue screen){code}"),
             Kind::DriverReset => "the graphics driver stopped answering and was restarted".into(),
@@ -106,10 +109,16 @@ fn line(last: &Last, booted: Option<u64>, events: Option<&[Event]>) -> String {
     let events = events.unwrap_or_default();
     let went_down = events.iter().any(|e| matches!(e.kind, Kind::WentDown(_)));
     let blue = events.iter().any(|e| matches!(e.kind, Kind::BlueScreen(_)));
-    let asked = events.iter().any(|e| e.kind == Kind::ShutdownAsked && e.at <= at + SHUTDOWN_TAKES);
     let crashed = went_down || blue || events.iter().any(|e| matches!(e.kind, Kind::Crashed(_) | Kind::Hung));
     // (A few seconds: the clock is set right after a start.)
     let restarted = booted.is_some_and(|b| b > at + 5);
+    // (A shutdown takes a while to reach Phosphor: 6 to 26 s on our own PC, drawing all along. So one asked for before the
+    // last sign of life counts too, when the computer really was started again: report #510 said nothing of its restart.)
+    let asked = events.iter().filter(|e| e.at <= at + SHUTDOWN_TAKES).any(|e| match e.kind {
+        Kind::ShutdownAsked => e.at + 5 >= at || (restarted && e.at + SHUTDOWN_TAKES >= at),
+        Kind::ShutDown => e.at + 5 >= at,
+        _ => false,
+    });
     let what = if asked && !crashed {
         // (Not a crash: `only_session_ends` knows these words, and no report goes.)
         "ended by Windows shutting down, restarting or signing out (not a crash)"
@@ -172,14 +181,21 @@ fn events_since(_at: u64) -> Option<Vec<Event>> {
 /// busy).
 #[cfg(windows)]
 fn events_since(at: u64) -> Option<Vec<Event>> {
+    let from = at.saturating_sub(SHUTDOWN_TAKES);
     let query = |log: &str, which: &str| {
-        let ask = || asked(log, &format!("*[System[({which}) and TimeCreated[timediff(@SystemTime) <= {}]]]", unix_now().saturating_sub(at) * 1000));
+        let ask = || asked(log, &format!("*[System[({which}) and TimeCreated[timediff(@SystemTime) <= {}]]]", unix_now().saturating_sub(from) * 1000));
         ask().or_else(ask).map(|out| parse(&out))
     };
-    let mut events = query("System", "EventID=41 or EventID=1001 or EventID=1074 or EventID=4101 or EventID=6008")?;
+    let mut events = query("System", "EventID=41 or EventID=1001 or EventID=13 or EventID=1074 or EventID=4101 or EventID=6006 or EventID=6008")?;
     events.extend(query("Application", "EventID=1000 or EventID=1002")?);
     events.sort_by_key(|e| e.at);
-    Some(events)
+    Some(around(events, at))
+}
+
+/// What happened from just before the last sign of life on; earlier than that, only a shutdown being asked for.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn around(events: Vec<Event>, at: u64) -> Vec<Event> {
+    events.into_iter().filter(|e| e.at + 5 >= at || e.kind == Kind::ShutdownAsked).collect()
 }
 
 /// `wevtutil`'s answer (None when it fails or takes longer than 45 s).
@@ -232,6 +248,7 @@ fn parse(xml: &str) -> Vec<Event> {
                 Kind::BlueScreen(code.map_or(String::new(), |c| format!(" (0x{c:x})")))
             }
             (1074, _) => Kind::ShutdownAsked,
+            (13, "Microsoft-Windows-Kernel-General") | (6006, "EventLog") => Kind::ShutDown,
             (4101, _) => Kind::DriverReset,
             (1000, "Application Error") if ours => {
                 // The module's file name and the exception's code (application, version, stamp, module, version, stamp, code).
@@ -282,6 +299,26 @@ mod tests {
         assert!(text.starts_with(&format!("[{AT}] ended together with the computer: Windows crashed\n")), "{text}");
         assert!(text.contains("ig9icd64.dll") && !text.contains("Jane") && !text.contains("JANE") && !text.contains(r"C:\"), "{text}");
         assert!(!super::super::only_session_ends(&text));
+    }
+
+    /// An ordinary restart as our own PC noted it: asked for 14 s before the end, Phosphor drawing for most of them.
+    #[test]
+    fn a_restart_asked_for_a_while_before_is_no_crash() {
+        let ends = super::super::only_session_ends;
+        let asked = event("User32", 1074, "2026-12-24T19:12:25.4Z", &["x"]);
+        let done = event("EventLog", 6006, "2026-12-24T19:12:51.6Z", &[]) + &event("Microsoft-Windows-Kernel-General", 13, "2026-12-24T19:12:59.5Z", &[]);
+        let told = |xml: &str, booted: u64| line(&last(), Some(booted), Some(&around(parse(xml), AT)));
+        for xml in [asked.clone(), done.clone(), asked.clone() + &done] {
+            assert!(ends(&told(&xml, AT + 60)), "{}", told(&xml, AT + 60));
+        }
+        // Called off (the computer kept running), or long before: not what ended Phosphor.
+        assert!(!ends(&told(&asked, AT - 9000)));
+        assert!(!ends(&told(&event("User32", 1074, "2026-12-24T19:02:00.0Z", &[]), AT + 60)));
+        // An earlier shutdown's end says nothing about this one, and a computer that went down hard is still reported.
+        assert!(!ends(&told(&event("EventLog", 6006, "2026-12-24T19:11:40.0Z", &[]), AT + 60)));
+        let hard = event("Microsoft-Windows-Kernel-Power", 41, "2026-12-24T19:14:00.0Z", &[]);
+        assert!(!ends(&told(&(asked + &hard), AT + 60)));
+        assert!(!ends(&told("", AT + 60)), "nothing noted at all: still reported");
     }
 
     /// Windows' note about a hard stop says how it came about, when it knows.
