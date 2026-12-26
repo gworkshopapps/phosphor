@@ -251,7 +251,7 @@ fn listener() -> std::io::Result<UdpSocket> {
     #[cfg(unix)]
     s.set_reuse_port(true)?;
     s.set_broadcast(true)?;
-    s.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, PORT)).into())?;
+    s.bind(&SocketAddr::from((crate::net_util::listen_on(), PORT)).into())?;
     s.set_nonblocking(true)?;
     Ok(s.into())
 }

@@ -115,7 +115,7 @@ fn open_port(shared: &Shared, i: usize) -> Option<UdpSocket> {
     let (port, _) = PORTS[i];
     let since = Instant::now();
     while !shared.stop.load(Ordering::Relaxed) {
-        match UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)) {
+        match UdpSocket::bind((crate::net_util::listen_on(), port)) {
             Ok(s) => {
                 if let Ok(mut p) = shared.ports[i].lock() {
                     p.busy = None;
@@ -240,7 +240,7 @@ mod tests {
     fn free() -> bool {
         let t = Instant::now();
         while t.elapsed() < Duration::from_secs(2) {
-            if PORTS.iter().all(|(p, _)| UdpSocket::bind(("0.0.0.0", *p)).is_ok()) {
+            if PORTS.iter().all(|(p, _)| UdpSocket::bind((crate::net_util::listen_on(), *p)).is_ok()) {
                 return true;
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -303,7 +303,7 @@ mod tests {
         if !free() {
             return;
         }
-        let other = UdpSocket::bind(("0.0.0.0", ARTNET_PORT)).unwrap();
+        let other = UdpSocket::bind((crate::net_util::listen_on(), ARTNET_PORT)).unwrap();
         let (tx, _rx) = std::sync::mpsc::channel();
         let listener = DmxListener::start(tx, 1);
         wait("it says so", || listener.status().join(" ").contains("Phosphor listens as soon as it's free"));

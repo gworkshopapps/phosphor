@@ -123,7 +123,7 @@ pub struct Server {
 
 impl Server {
     pub fn start(osc_port: u16, ip: Option<&str>) -> Result<Self, String> {
-        let listener = TcpListener::bind(("0.0.0.0", 0)).map_err(|e| e.to_string())?;
+        let listener = TcpListener::bind((crate::net_util::listen_on(), 0)).map_err(|e| e.to_string())?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let tree = Arc::new(Mutex::new(namespace(&[])));

@@ -62,6 +62,20 @@ impl HostCache {
     }
 }
 
+/// This run stays on this computer: tests (a test program has a new path in every build, and Windows' firewall asked
+/// about each one, over the whole screen), and runs with `PHOSPHOR_LOCAL_ONLY=1`. Tests that need the network run with
+/// `PHOSPHOR_NETWORK_TESTS=1`.
+pub fn local_only() -> bool {
+    static LOCAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let on = |name: &str| std::env::var_os(name).is_some();
+    *LOCAL.get_or_init(|| if cfg!(test) { !on("PHOSPHOR_NETWORK_TESTS") } else { on("PHOSPHOR_LOCAL_ONLY") })
+}
+
+/// THE address every port is opened on: every network of this computer, or only the computer itself (`local_only`).
+pub fn listen_on() -> std::net::Ipv4Addr {
+    if local_only() { std::net::Ipv4Addr::LOCALHOST } else { std::net::Ipv4Addr::UNSPECIFIED }
+}
+
 /// Opens a port with `bind`, trying again for a short while when it's still in use: a listener that was just told
 /// to stop lets go of its port at its next wake-up (restarting the Session, reconnecting OSC).
 pub fn bind_retrying<T>(mut bind: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
@@ -77,6 +91,27 @@ pub fn bind_retrying<T>(mut bind: impl FnMut() -> std::io::Result<T>) -> std::io
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every port is opened through `listen_on` (a raw "every network" address in a test makes Windows ask).
+    #[test]
+    fn ports_open_through_listen_on() {
+        let mut found = Vec::new();
+        let mut folders = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        while let Some(dir) = folders.pop() {
+            for p in std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()) {
+                if p.is_dir() {
+                    folders.push(p);
+                } else if p.extension().is_some_and(|e| e == "rs") && !p.ends_with("net_util.rs") {
+                    let text = std::fs::read_to_string(&p).unwrap();
+                    found.extend(text.lines().filter(|l| l.contains("bind(") && (l.contains("0.0.0.0") || l.contains("UNSPECIFIED"))).map(|l| format!("{}: {}", p.display(), l.trim())));
+                }
+            }
+        }
+        // (`local_ip` only asks which network address this computer has: nothing arrives on it.)
+        found.retain(|l| !l.contains("let s = UdpSocket::bind(\"0.0.0.0:0\").ok()?;"));
+        assert!(found.is_empty(), "use net_util::listen_on():\n{}", found.join("\n"));
+        assert!(local_only() == std::env::var_os("PHOSPHOR_NETWORK_TESTS").is_none());
+    }
 
     /// A port let go of a moment later is opened once it's free; one that stays taken still fails.
     #[test]

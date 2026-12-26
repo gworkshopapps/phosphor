@@ -73,7 +73,7 @@ impl Backend {
             return;
         }
         if self.osc_out.is_none() {
-            self.osc_out = UdpSocket::bind("0.0.0.0:0").and_then(|s| s.set_nonblocking(true).map(|()| s)).ok();
+            self.osc_out = UdpSocket::bind((crate::net_util::listen_on(), 0)).and_then(|s| s.set_nonblocking(true).map(|()| s)).ok();
         }
         let Some(sock) = &self.osc_out else { return };
         let msg = rosc::OscPacket::Message(rosc::OscMessage { addr: address.to_string(), args });
@@ -159,7 +159,7 @@ pub(super) fn decode_osc(bytes: &[u8]) -> Option<rosc::OscPacket> {
 /// One OSC port's listener thread: every message is counted per sender (unless blocked) and delivered.
 fn listen_osc(port: u16, stop: Arc<AtomicBool>, tx: mpsc::Sender<Incoming>, text_tx: mpsc::Sender<(String, String)>, ask_tx: mpsc::Sender<super::ask::OscAsk>, activity: Arc<std::sync::Mutex<super::Activity>>) -> Result<(), String> {
     // (The listener being replaced lets go of the port within its read timeout.)
-    let socket = crate::net_util::bind_retrying(|| UdpSocket::bind(("0.0.0.0", port))).map_err(|e| e.to_string())?;
+    let socket = crate::net_util::bind_retrying(|| UdpSocket::bind((crate::net_util::listen_on(), port))).map_err(|e| e.to_string())?;
     socket.set_read_timeout(Some(Duration::from_millis(200))).map_err(|e| e.to_string())?;
     std::thread::Builder::new()
         .name(format!("phosphor-osc {port}"))

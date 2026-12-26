@@ -736,7 +736,8 @@ mod tests {
     /// Sound sent by Phosphor's own NDI sender comes back through `NdiSound` (skipped without NDI on this computer).
     #[test]
     fn ndi_sound_comes_back_in() {
-        if lib().and_then(|l| l.recv.as_ref()).and_then(|r| r.recv_audio).is_none() {
+        // (Only with PHOSPHOR_NETWORK_TESTS=1: NDI opens ports on every network.)
+        if crate::net_util::local_only() || lib().and_then(|l| l.recv.as_ref()).and_then(|r| r.recv_audio).is_none() {
             return;
         }
         let name = format!("Phosphor sound test {}", std::process::id());

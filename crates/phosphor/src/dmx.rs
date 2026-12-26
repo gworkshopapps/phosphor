@@ -163,7 +163,7 @@ impl DmxOut {
 
 /// A sending socket: on `adapter`'s address with multicast going out of it, or anywhere (the default route).
 fn open_socket(adapter: Option<Ipv4Addr>) -> std::io::Result<UdpSocket> {
-    let sock = UdpSocket::bind((adapter.unwrap_or(Ipv4Addr::UNSPECIFIED), 0))?;
+    let sock = UdpSocket::bind((adapter.unwrap_or_else(crate::net_util::listen_on), 0))?;
     sock.set_broadcast(true)?;
     sock.set_nonblocking(true)?;
     if let Some(ip) = adapter {
@@ -350,7 +350,7 @@ mod tests {
         assert_eq!(sock.local_addr().unwrap().ip(), std::net::IpAddr::V4(lo));
         assert_eq!(socket2::SockRef::from(&sock).multicast_if_v4().unwrap(), lo);
         // Automatic: anywhere, the system's choice.
-        assert!(open_socket(None).unwrap().local_addr().unwrap().ip().is_unspecified());
+        assert!(open_socket(None).unwrap().local_addr().unwrap().ip() == crate::net_util::listen_on());
         // Through DmxOut, to an address: it arrives from the adapter's address.
         let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
         rx.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();

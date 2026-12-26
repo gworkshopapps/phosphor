@@ -26,7 +26,7 @@ const OSC_SERVICE: &str = "_osc._udp.local.";
 /// nothing is announced or searched for, so macOS has no "find devices on local networks" question to leave open.
 pub fn may_search() -> bool {
     static MAY: OnceLock<bool> = OnceLock::new();
-    *MAY.get_or_init(|| std::env::var_os("PHOSPHOR_NO_NETWORK_SEARCH").is_none())
+    *MAY.get_or_init(|| !crate::net_util::local_only() && std::env::var_os("PHOSPHOR_NO_NETWORK_SEARCH").is_none())
 }
 
 /// THE way to Bonjour, for announcing and for listening (None = not in this run, or it couldn't start).
