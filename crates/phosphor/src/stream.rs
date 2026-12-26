@@ -1286,10 +1286,11 @@ mod record_tests {
         assert!(flashes.len() >= 4 && beeps.len() >= 4, "flashes {flashes:?}, beeps {beeps:?}, {:?}", s.status());
         let (picture, heard) = (gray.len() as f64 / 30.0, sound.len() as f64 / 48_000.0);
         assert!((picture - heard).abs() < 0.3, "{picture:.2} s of picture, {heard:.2} s of sound");
-        for f in &flashes {
-            let off = beeps.iter().map(|b| b - f).min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap();
-            assert!(off.abs() < 0.07, "at {f:.2} s the sound is {:.0} ms off (flashes {flashes:.2?}, beeps {beeps:.2?})", off * 1000.0);
-        }
+        // (One beep may be late on a busy computer, 79 ms on GitHub's; the fault this is for shifts all of them.)
+        let mut offs: Vec<f64> = flashes.iter().map(|f| beeps.iter().map(|b| b - f).min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap() * 1000.0).collect();
+        offs.sort_by(f64::total_cmp);
+        let (typical, worst) = (offs[offs.len() / 2], offs[0].abs().max(offs[offs.len() - 1].abs()));
+        assert!(typical.abs() < 60.0 && worst < 130.0, "the sound is {typical:.0} ms off, at worst {worst:.0} (flashes {flashes:.2?}, beeps {beeps:.2?})");
     }
 
     #[test]
