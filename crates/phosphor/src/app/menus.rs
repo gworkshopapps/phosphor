@@ -372,7 +372,7 @@ impl PhosphorApp {
                 if crate::ui::icon_toggle(ui, &mut self.state.panel_browser, icon::SQUARES_FOUR).on_hover_text(format!("Panel browser ({}): every panel here, open or closed: show, close, bring back", crate::menu::shortcut_of(crate::menu::Action::PanelBrowser))).changed() {
                     // (the toggle flips it)
                 }
-                if crate::ui::mode_button(ui, self.state.map_mode, format!("{} MAP", icon::PLUG))
+                if crate::ui::mode_button(ui, self.state.map_mode, if squeezed >= 3 { icon::PLUG.to_string() } else { format!("{} MAP", icon::PLUG) })
                     .on_hover_text(format!("Map mode ({}): click any control, then move a MIDI knob, send OSC or press a key to link them", crate::menu::shortcut_of(crate::menu::Action::MapMode)))
                     .clicked()
                 {
@@ -482,7 +482,7 @@ impl PhosphorApp {
                     if self.ui_brightness != before {
                         theme::set_brightness(ui.ctx(), self.ui_brightness);
                     }
-                    if crate::ui::command(ui, icon::BUG).on_hover_text("Report a bug").clicked() {
+                    if squeezed < 3 && crate::ui::command(ui, icon::BUG).on_hover_text("Report a bug").clicked() {
                         self.state.bug.open = true;
                     }
                     // Frame rate and CPU live in the status line (bottom right), where there's room.
@@ -496,6 +496,9 @@ impl PhosphorApp {
                 let now_squeezed = match squeezed {
                     0 if gap < 8.0 => 1,
                     1 if gap < 8.0 => 2,
+                    // Level 3 (a small laptop with big text): MAP is its icon, the bug button is in the Help menu.
+                    2 if gap < 8.0 => 3,
+                    3 if gap > 110.0 => 2,
                     2 if gap > if in_window { 330.0 } else { 200.0 } => 1,
                     1 if gap > 300.0 => 0,
                     s => s,
