@@ -1678,3 +1678,82 @@ fn a_soft_hit_is_still_a_press() {
     assert!(hub.triggers.contains(&Deferred::Clip(layer, 0)), "{:?}", hub.triggers);
     assert!(!comp.layers[0].enabled);
 }
+
+/// A controller plugged in while Phosphor runs works, and again after its cable was out (0.5.89 on the Mac: neither, until
+/// Phosphor was started again). Done with a second program, as in life: devices a program makes itself are always in its
+/// own list.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_controller_plugged_in_later_works() {
+    use midir::os::unix::VirtualOutput as _;
+    use std::io::BufRead as _;
+    use std::time::{Duration, Instant};
+    const NAME: &str = "Phosphor Test Plugged Later";
+    if let Ok(how) = std::env::var("PHOSPHOR_TEST_MIDI_CHILD") {
+        // The program that's running: it says which knob values it hears.
+        if how == "fixed" {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || crate::sound_system::keep_midi_current(move || tx.send(()).unwrap()));
+            rx.recv().unwrap();
+        }
+        let mut hub = ControlHub::with_settings(ControlSettings { osc_port: 18_595, feedback: false, feedback_port: 18_596, soft_takeover: false, dmx_in: false, ..Default::default() });
+        let (began, mut ready, mut open) = (Instant::now(), false, Vec::new());
+        while began.elapsed() < Duration::from_secs(40) {
+            hub.watch_midi_devices();
+            if !ready && began.elapsed() > Duration::from_secs(2) {
+                ready = true;
+                println!("\nMIDI ready");
+            }
+            if hub.midi_ports != open {
+                open.clone_from(&hub.midi_ports);
+                eprintln!("open now: {open:?}");
+            }
+            while let Ok(m) = hub.rx.try_recv() {
+                if m.source == (ControlSource::MidiCc { channel: 0, cc: 119 }) {
+                    println!("\nMIDI {}", (m.value * 127.0).round());
+                }
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        return;
+    }
+    let plug = || midir::MidiOutput::new("phosphor-test").ok().and_then(|o| o.create_virtual(NAME).ok());
+    // (No MIDI on this computer: nothing to test.)
+    let Some(first) = plug() else {
+        println!("no MIDI here: not tested");
+        return;
+    };
+    drop(first);
+    let how = std::env::var("PHOSPHOR_TEST_MIDI_HOW").unwrap_or_else(|_| "fixed".into());
+    let mut child = crate::os::command(std::env::current_exe().unwrap())
+        .args(["control::tests::a_controller_plugged_in_later_works", "--exact", "--nocapture"])
+        .env("PHOSPHOR_TEST_MIDI_CHILD", how)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let out = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for l in std::io::BufReader::new(out).lines().map_while(Result::ok).filter(|l| l.starts_with("MIDI ")) {
+            let _ = tx.send(l);
+        }
+    });
+    // Turns the knob to `v` until that's heard (it takes a moment to be connected).
+    let heard = |device: &mut Option<midir::MidiOutputConnection>, v: u8| {
+        (0..40).any(|_| {
+            let _ = device.as_mut().map(|d| d.send(&[0xB0, 119, v]));
+            std::thread::sleep(Duration::from_millis(200));
+            rx.try_iter().any(|l| l == format!("MIDI {v}"))
+        })
+    };
+    let started = rx.recv_timeout(Duration::from_secs(20));
+    let mut device = plug();
+    let later = heard(&mut device, 10);
+    drop(device);
+    std::thread::sleep(Duration::from_secs(2));
+    let mut device = plug();
+    let again = heard(&mut device, 20);
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!((started.is_ok(), later, again), (true, true, true), "started, plugged in later, pulled and plugged in again");
+}

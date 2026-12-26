@@ -62,10 +62,29 @@ pub fn midi_may_open() -> bool {
             // (What macOS asks for: the output the volume belongs to.)
             let ask = || drop(catch_unwind(|| cpal::default_host().default_output_device().map(|d| d.description().is_ok())));
             until_quick(ask, QUICK, Duration::from_secs(3));
-            ANSWERS.store(true, Ordering::SeqCst);
+            keep_midi_current(|| ANSWERS.store(true, Ordering::SeqCst));
         });
     });
     ANSWERS.load(Ordering::SeqCst)
+}
+
+/// Opens MIDI for the whole program, says so (`opened`), and stays: for a thread of its own, before anything else uses
+/// MIDI. macOS updates a program's list of MIDI devices through the thread that opened MIDI first, and only while that
+/// thread runs its event loop. When it was a thread that ended (0.5.89), a controller plugged in later was never seen.
+#[cfg(target_os = "macos")]
+pub fn keep_midi_current(opened: impl FnOnce()) {
+    let _first = midir::MidiInput::new("Phosphor").ok();
+    opened();
+    loop {
+        objc2_core_foundation::CFRunLoop::run();
+        // (It only comes back when there's nothing to wait for: MIDI couldn't be opened.)
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn keep_midi_current(opened: impl FnOnce()) {
+    opened();
 }
 
 /// The system owes an answer for this long: it hangs, and the person is told.
