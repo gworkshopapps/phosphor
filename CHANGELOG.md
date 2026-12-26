@@ -4,6 +4,14 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.91 (2026-12-26)
+The show goes on when Phosphor's window is minimized.
+
+- With Phosphor's window minimized, or fully covered on a Mac, and no output window open, controllers, OSC, cues, autopilot, timelines, the phone remote and autosave stood still until the window came back. They go on now. This was the case for shows sent out by NDI, Syphon, Spout, a stream or lights only.
+- MIDI clock and timecode out start by themselves when their device is plugged in, and again after its cable slipped out. Before, the device had to be chosen again.
+- Choosing where MIDI clock and timecode go no longer makes the picture stop for a moment.
+- Windows: a problem report says so when Windows' own notes about a crash couldn't be read.
+
 ## 0.5.90 (2026-12-25)
 Mac: a MIDI controller plugged in while Phosphor runs works again.
 
