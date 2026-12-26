@@ -314,18 +314,34 @@ const SESSION_END: &str = "] ended by Windows shutting down";
 /// Ctrl+C in the terminal Phosphor was started from, or that window closed (`crash_signals::windows::exit_words`).
 const CONSOLE_END: &str = "(0xC000013A)";
 
+/// The computer being switched off or restarted on a Mac or Linux: told to end while still drawing, and started again
+/// since (`booted`, when it is known). It may take a while to go: then the next start has added what it found.
+fn went_with_the_computer(line: &str, ago: Option<u64>, booted: Option<u64>) -> bool {
+    let at = line.strip_prefix('[').and_then(|l| l.split_once(']')).and_then(|(t, _)| t.parse::<u64>().ok());
+    line.contains("] ended by SIGTERM") && ago.is_some_and(|s| s <= LIVE_SECS) && at.zip(booted).is_some_and(|(at, b)| b > at)
+}
+
 /// Is everything in this part of crash.log somebody ending Phosphor on purpose: Windows ending the session, or Ctrl+C
 /// while it was still drawing (reports #459 to #464)? That isn't a crash and is never reported (the show still comes
 /// back at the next start). Ctrl+C after the frames had stopped is a stuck window given up on: reported.
 pub fn only_session_ends(part: &str) -> bool {
+    only_session_ends_since(part, last_end::booted_at())
+}
+
+fn only_session_ends_since(part: &str, booted: Option<u64>) -> bool {
     let mut lines = part.lines().peekable();
     let mut ends = 0;
+    let mut off = false;
     while let Some(line) = lines.next() {
         if !line.starts_with('[') {
             continue;
         }
         let ago = lines.peek().and_then(|l| l.trim().strip_prefix("last frame: ")).and_then(|l| l.split(' ').next()).and_then(|n| n.parse::<u64>().ok());
-        if !line.contains(SESSION_END) && !(line.contains(CONSOLE_END) && ago.is_some_and(|s| s <= LIVE_SECS)) {
+        if off && line.contains("] ended together with the computer: it was started again since") {
+            continue; // the same end, seen from the next start (report #508)
+        }
+        off = went_with_the_computer(line, ago, booted);
+        if !off && !line.contains(SESSION_END) && !(line.contains(CONSOLE_END) && ago.is_some_and(|s| s <= LIVE_SECS)) {
             return false;
         }
         ends += 1;
@@ -1182,12 +1198,28 @@ mod tests {
         assert!(only_session_ends(end));
         assert!(only_session_ends(&format!("{end}{end}")));
         assert!(!only_session_ends(&format!("{end}[101] crashed: access violation (touched memory it doesn't have)\n  code 0xC0000005 at a.dll+0x1\n")));
-        assert!(!only_session_ends("[100] ended by SIGTERM (told to end from outside, not by quitting)\n  last frame: 1 s before the end\n"));
+        assert!(!super::only_session_ends_since("[100] ended by SIGTERM (told to end from outside, not by quitting)\n  last frame: 1 s before the end\n", None));
         assert!(!only_session_ends(""));
         // Ctrl+C in a terminal, in the watchdog's own words; not when the frames had stopped before it.
         let ctrl_c = |ago: u64| format!("[100] ended without quitting: ended by Ctrl+C or its console closing (0xC000013A)\n  last frame: {ago} s before the end; window minimized=no\n");
         assert!(only_session_ends(&ctrl_c(1)) && only_session_ends(&format!("{end}{}", ctrl_c(0))));
         assert!(!only_session_ends(&ctrl_c(20)));
+    }
+
+    /// Linux: the computer was switched off with Phosphor open, and the next start called it a crash (report #508).
+    #[test]
+    fn a_computer_switched_off_is_not_a_crash() {
+        use super::only_session_ends_since as ends;
+        let term = |ago: u64| format!("[1000] ended by SIGTERM (told to end from outside, not by quitting)\n  last frame: {ago} s before the end\n  main thread at: ioctl < submit\n");
+        let after = "[1009] ended together with the computer: it was started again since\n  last frame: window minimized=no\n  computer started: 2026-12-26 10:27 UTC\n";
+        assert!(ends(&term(0), Some(5000)));
+        assert!(ends(&format!("{}{after}", term(0)), Some(5000)));
+        // The computer kept running (ended by hand), nobody knows, or its picture had stopped: reported as before.
+        assert!(!ends(&term(0), Some(900)) && !ends(&term(0), None));
+        assert!(!ends(&format!("{}{after}", term(20)), Some(5000)));
+        // The computer went without telling Phosphor to end: that is no ordinary shutdown.
+        assert!(!ends(after, Some(5000)));
+        assert!(!ends(&format!("{}[1001] crashed: SIGSEGV\n", term(0)), Some(5000)));
     }
 
     #[test]

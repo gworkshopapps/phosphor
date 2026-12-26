@@ -68,9 +68,10 @@ struct Event {
 enum Kind {
     /// Someone or something asked Windows to shut down, restart or sign out.
     ShutdownAsked,
-    /// Started again without having shut down.
-    WentDown,
-    BlueScreen,
+    /// Started again without having shut down (what Windows knows about how).
+    WentDown(&'static str),
+    /// Windows' stop code (" (0x116)": the graphics driver), when it was noted.
+    BlueScreen(String),
     DriverReset,
     /// Windows' own note about Phosphor crashing (the module it happened in, the code) or not answering.
     Crashed(String),
@@ -81,14 +82,16 @@ impl Kind {
     fn words(&self) -> String {
         match self {
             Kind::ShutdownAsked => "a shutdown, restart or sign-out was asked for".into(),
-            Kind::WentDown => "the computer had gone down without shutting down (power, reset button or a crash of Windows)".into(),
-            Kind::BlueScreen => "Windows itself crashed (blue screen)".into(),
+            Kind::WentDown(how) => format!("the computer had gone down without shutting down ({how})"),
+            Kind::BlueScreen(code) => format!("Windows itself crashed (blue screen){code}"),
             Kind::DriverReset => "the graphics driver stopped answering and was restarted".into(),
             Kind::Crashed(what) => format!("Windows noted a crash of Phosphor{what}"),
             Kind::Hung => "Windows noted Phosphor not answering".into(),
         }
     }
 }
+
+const UNKNOWN_HOW: &str = "power, reset button or a crash of Windows";
 
 /// Seconds after the last sign of life within which a shutdown that was asked for is what ended Phosphor.
 const SHUTDOWN_TAKES: u64 = 120;
@@ -99,17 +102,18 @@ fn line(last: &Last, booted: Option<u64>, events: Option<&[Event]>) -> String {
     let at = last.at;
     let unread = events.is_none();
     let events = events.unwrap_or_default();
-    let has = |k: Kind| events.iter().any(|e| e.kind == k);
+    let went_down = events.iter().any(|e| matches!(e.kind, Kind::WentDown(_)));
+    let blue = events.iter().any(|e| matches!(e.kind, Kind::BlueScreen(_)));
     let asked = events.iter().any(|e| e.kind == Kind::ShutdownAsked && e.at <= at + SHUTDOWN_TAKES);
-    let crashed = has(Kind::WentDown) || has(Kind::BlueScreen) || events.iter().any(|e| matches!(e.kind, Kind::Crashed(_) | Kind::Hung));
+    let crashed = went_down || blue || events.iter().any(|e| matches!(e.kind, Kind::Crashed(_) | Kind::Hung));
     // (A few seconds: the clock is set right after a start.)
     let restarted = booted.is_some_and(|b| b > at + 5);
     let what = if asked && !crashed {
         // (Not a crash: `only_session_ends` knows these words, and no report goes.)
         "ended by Windows shutting down, restarting or signing out (not a crash)"
-    } else if has(Kind::BlueScreen) {
+    } else if blue {
         "ended together with the computer: Windows crashed"
-    } else if restarted || has(Kind::WentDown) {
+    } else if restarted || went_down {
         "ended together with the computer: it was started again since"
     } else if booted.is_some() {
         "ended without a word, its watchdog too, while the computer kept running"
@@ -133,7 +137,7 @@ fn line(last: &Last, booted: Option<u64>, events: Option<&[Event]>) -> String {
 }
 
 /// When the computer was started (Unix seconds). On Windows a shutdown with Fast Startup doesn't count as one.
-fn booted_at() -> Option<u64> {
+pub(super) fn booted_at() -> Option<u64> {
     #[cfg(windows)]
     {
         // SAFETY: only reads the time since the start.
@@ -208,10 +212,23 @@ fn parse(xml: &str) -> Vec<Event> {
         let id: u32 = e.split_once("<EventID")?.1.split_once('>')?.1.split_once('<')?.0.trim().parse().ok()?;
         let at = unix_of(&attribute(e.split_once("<TimeCreated")?.1, "SystemTime")?)?;
         let data: Vec<&str> = e.split("<Data").skip(1).filter_map(|d| d.split_once('>')?.1.split_once('<').map(|(v, _)| v)).collect();
+        let number = |name: &str| e.split("<Data").skip(1).find(|d| attribute(d, "Name").as_deref() == Some(name)).and_then(|d| between(d, ">", '<')).and_then(|v| v.trim().parse::<u64>().ok());
         let ours = data.first().is_some_and(|app| ["phosphor.exe", "phosphor.com"].contains(&app.to_lowercase().as_str()));
         let kind = match (id, source.as_str()) {
-            (41, "Microsoft-Windows-Kernel-Power") | (6008, _) => Kind::WentDown,
-            (1001, s) if s.contains("BugCheck") || s.contains("WER-SystemErrorReporting") => Kind::BlueScreen,
+            // Its own words on how: a stop code, the power button held down, or neither (which Windows also says when it
+            // had no time left to write one: Microsoft's notes on event 41).
+            (41, "Microsoft-Windows-Kernel-Power") => match (number("BugcheckCode"), number("PowerButtonTimestamp")) {
+                (Some(code), _) if code != 0 => Kind::BlueScreen(format!(" (0x{code:x})")),
+                (_, Some(held)) if held != 0 => Kind::WentDown("the power button was held down"),
+                (Some(_), _) => Kind::WentDown("no stop code noted: power, reset button or a hang"),
+                _ => Kind::WentDown(UNKNOWN_HOW),
+            },
+            (6008, _) => Kind::WentDown(UNKNOWN_HOW),
+            (1001, s) if s.contains("BugCheck") || s.contains("WER-SystemErrorReporting") => {
+                // ("0x00000116 (0xffff…, …)": the code alone, never the addresses.)
+                let code = data.first().and_then(|d| d.split_whitespace().next()?.strip_prefix("0x")).and_then(|c| u32::from_str_radix(c, 16).ok());
+                Kind::BlueScreen(code.map_or(String::new(), |c| format!(" (0x{c:x})")))
+            }
             (1074, _) => Kind::ShutdownAsked,
             (4101, _) => Kind::DriverReset,
             (1000, "Application Error") if ours => {
@@ -257,12 +274,26 @@ mod tests {
             + &event("Application Error", 1000, "2026-12-24T19:12:42.0Z", &["other.exe"])
             + &event("Something else", 41, "2026-12-24T19:12:42.0Z", &[]);
         let events = parse(&xml);
-        assert_eq!(events.iter().map(|e| e.kind.clone()).collect::<Vec<_>>(), [Kind::WentDown, Kind::BlueScreen, Kind::Crashed(" in ig9icd64.dll (0xc0000005)".into())]);
+        assert_eq!(events.iter().map(|e| e.kind.clone()).collect::<Vec<_>>(), [Kind::WentDown(UNKNOWN_HOW), Kind::BlueScreen(" (0x9f)".into()), Kind::Crashed(" in ig9icd64.dll (0xc0000005)".into())]);
         assert_eq!(events[2].at, AT + 1);
         let text = line(&last(), Some(AT + 400), Some(&events));
         assert!(text.starts_with(&format!("[{AT}] ended together with the computer: Windows crashed\n")), "{text}");
         assert!(text.contains("ig9icd64.dll") && !text.contains("Jane") && !text.contains("JANE") && !text.contains(r"C:\"), "{text}");
         assert!(!super::super::only_session_ends(&text));
+    }
+
+    /// Windows' note about a hard stop says how it came about, when it knows.
+    #[test]
+    fn a_hard_stop_says_how() {
+        let note = |code: &str, button: &str| {
+            let xml = event("Microsoft-Windows-Kernel-Power", 41, "2026-12-24T19:20:00.0Z", &[]);
+            let data = format!("<EventData><Data Name='BugcheckCode'>{code}</Data><Data Name='BugcheckParameter1'>0xffffe00012345678</Data><Data Name='PowerButtonTimestamp'>{button}</Data></EventData>");
+            line(&last(), Some(AT + 400), Some(&parse(&xml.replace("<EventData></EventData>", &data))))
+        };
+        assert!(note("278", "0").contains("Windows crashed\n") && note("278", "0").contains("(blue screen) (0x116)"), "{}", note("278", "0"));
+        assert!(!note("278", "0").contains("ffffe000"));
+        assert!(note("0", "133111111111111111").contains("power button was held down"));
+        assert!(note("0", "0").contains("no stop code noted") && note("0", "0").contains("started again since"));
     }
 
     #[test]
