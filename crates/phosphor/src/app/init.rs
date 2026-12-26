@@ -720,11 +720,11 @@ impl PhosphorApp {
         // frame a second and freezes; say why once, at the start (report 2026-11-26, the only card on that PC).
         #[cfg(not(target_arch = "wasm32"))]
         if app.state.render_state.as_ref().is_some_and(|rs| rs.adapter.get_info().device_type == eframe::wgpu::DeviceType::Cpu) {
-            let n = "No graphics card driver was found, so the picture is drawn by the processor and will be very slow. Install the driver for this computer's graphics card, then restart Phosphor.";
+            let n = no_driver_notice();
             log::warn!(target: "phosphor::gpu", "{n}");
             // (What was just said about the project stays: this hint comes again at the next start.)
             if app.state.notice.is_none() {
-                app.state.notice = Some(n.into());
+                app.state.notice = Some(n);
             }
             app.heartbeat.slow = true;
         }
@@ -842,5 +842,19 @@ impl PhosphorApp {
             }
         }
         app
+    }
+}
+
+/// Said at the start when the processor draws the picture. A problem: it stays until OK, not gone behind the welcome window.
+#[cfg(not(target_arch = "wasm32"))]
+fn no_driver_notice() -> String {
+    crate::ui::notice::problem("No graphics card driver was found, so the picture is drawn by the processor and will be very slow. Install the driver for this computer's graphics card, then restart Phosphor.")
+}
+
+#[cfg(test)]
+mod notice_tests {
+    #[test]
+    fn a_missing_driver_is_said_until_ok() {
+        assert_eq!(crate::ui::notice::kind_of(&super::no_driver_notice()), crate::ui::notice::Kind::Problem);
     }
 }

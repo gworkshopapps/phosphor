@@ -285,7 +285,7 @@ fn system_font_file(lang: Lang) -> Option<Arc<Vec<u8>>> {
             return Some(bytes);
         }
     }
-    log::warn!("no font with {} characters found: that text will show as boxes", lang.code());
+    log::warn!("no font with {} characters found: the interface stays English", lang.code());
     None
 }
 
