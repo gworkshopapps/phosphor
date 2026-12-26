@@ -16,6 +16,7 @@ On Ubuntu, Debian and Raspberry Pi OS the `.deb` file is easier than this folder
      libxkbcommon-x11-0 libx11-6 libx11-xcb1 libxcursor1 libxi6 libxrandr2 curl
    ```
    Ubuntu 22.04 and Debian 12: the same with `libasound2` instead of `libasound2t64`.
+   If Save and Import open no file window, install `zenity` too.
 3. Start: `Phosphor/Phosphor.sh`
 
 FFmpeg comes in the `lib` folder next to the program.

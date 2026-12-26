@@ -85,7 +85,13 @@ impl PhosphorApp {
         }
         let dialogs = self.state.dialogs.poll();
         if self.state.dialogs.take_failed() {
-            self.state.notice = Some(crate::ui::notice::problem("macOS didn't open the file window. Drag the file onto Phosphor instead, or quit and open Phosphor again."));
+            self.state.notice = Some(crate::ui::notice::problem(if cfg!(target_os = "macos") {
+                "macOS didn't open the file window. Drag the file onto Phosphor instead, or quit and open Phosphor again."
+            } else if cfg!(windows) {
+                "Windows didn't open the file window. Drag the file onto Phosphor instead, or quit and open Phosphor again."
+            } else {
+                "No file window opened: this computer seems to have none. Install the package zenity, then try again."
+            }));
         }
         if dialogs.is_empty() {
             return;

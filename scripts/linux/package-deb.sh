@@ -35,7 +35,7 @@ Section: video
 Priority: optional
 Homepage: https://phosphorvj.com
 Depends: libc6 (>= 2.35), libstdc++6, libasound2t64 | libasound2, libudev1, libusb-1.0-0, libvulkan1, libxkbcommon0, libxkbcommon-x11-0, libegl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxrandr2, curl, pkexec | policykit-1
-Recommends: mesa-vulkan-drivers, xdg-utils
+Recommends: mesa-vulkan-drivers, xdg-utils, xdg-desktop-portal-gtk | xdg-desktop-portal-backend | zenity
 Description: VJ and live visuals
  Real-time visuals that follow the music: clips, effects, projection mapping
  on many outputs, LED and laser output, MIDI and OSC control.

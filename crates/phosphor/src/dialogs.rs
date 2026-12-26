@@ -103,6 +103,16 @@ impl Default for Dialogs {
     }
 }
 
+/// Linux: a desktop with neither a file window service (xdg-desktop-portal) nor zenity answers at once, as if Cancel
+/// had been pressed: Save and Import did nothing and said nothing. No person cancels that fast.
+fn never_opened(paths: usize, after: std::time::Duration) -> bool {
+    cfg!(target_os = "linux") && answered_too_fast(paths, after)
+}
+
+fn answered_too_fast(paths: usize, after: std::time::Duration) -> bool {
+    paths == 0 && after.as_millis() < 150
+}
+
 impl Dialogs {
     /// Opens the dialog `make` builds. A dialog the system won't give (building or showing it panics) is noted in
     /// `failed` and answers with no paths, so the next one can still open.
@@ -121,10 +131,14 @@ impl Dialogs {
         let tx = self.tx.clone();
         let failed = self.failed.clone();
         std::thread::spawn(move || {
+            let asked = std::time::Instant::now();
             let paths = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pollster::block_on(future))).unwrap_or_else(|_| {
                 failed.store(true, std::sync::atomic::Ordering::Relaxed);
                 Vec::new()
             });
+            if never_opened(paths.len(), asked.elapsed()) {
+                failed.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             let _ = tx.send((purpose, paths));
         });
     }
@@ -181,5 +195,16 @@ impl Dialogs {
             self.busy = false;
         }
         done.into_iter().filter(|(_, p)| !p.is_empty()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// No file window on the computer isn't a Cancel.
+    #[test]
+    fn an_answer_no_person_gives_is_a_window_that_never_opened() {
+        let ms = std::time::Duration::from_millis;
+        assert!(super::answered_too_fast(0, ms(4)));
+        assert!(!super::answered_too_fast(0, ms(400)) && !super::answered_too_fast(1, ms(4)));
     }
 }
