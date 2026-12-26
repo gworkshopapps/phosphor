@@ -979,6 +979,17 @@ fn a_value_picks_a_clip() {
     assert_eq!(slots, vec![2, 3]);
 }
 
+/// Waits (10 s at most) until `there`.
+#[cfg(target_os = "macos")]
+fn wait_for(there: impl Fn() -> bool) {
+    for _ in 0..1000 {
+        if there() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 /// MIDI clock out reaches a MIDI destination at 24 pulses a beat (a virtual one made here).
 #[cfg(target_os = "macos")]
 #[test]
@@ -990,8 +1001,10 @@ fn midi_clock_goes_out_at_the_tempo() {
     let g = got.clone();
     let Ok(_sink) = input.create_virtual("Phosphor Clock Sink", move |_, msg, _| g.lock().unwrap().extend_from_slice(msg), ()) else { return };
     std::thread::sleep(std::time::Duration::from_millis(200));
-    let clock = super::clock_out::ClockOut::start("Phosphor Clock Sink", 0.0, 120.0).expect("the sink is an output");
+    let clock = super::clock_out::ClockOut::start("Phosphor Clock Sink", 0.0, 120.0).expect("a thread");
+    wait_for(|| !got.lock().unwrap().is_empty());
     let started = std::time::Instant::now();
+    got.lock().unwrap().truncate(1);
     while started.elapsed().as_millis() < 500 {
         clock.follow(started.elapsed().as_secs_f64() * 2.0, 120.0);
         std::thread::sleep(std::time::Duration::from_millis(16));
@@ -1047,7 +1060,9 @@ fn midi_timecode_goes_out() {
         }
     }, ()) else { return };
     std::thread::sleep(std::time::Duration::from_millis(200));
-    let out = super::mtc_out::MtcOut::start("Phosphor MTC Sink", 3600.0).expect("the sink is an output");
+    let out = super::mtc_out::MtcOut::start("Phosphor MTC Sink", 3600.0).expect("a thread");
+    wait_for(|| !mtc.lock().unwrap().1.is_empty());
+    mtc.lock().unwrap().1.truncate(1);
     let t0 = std::time::Instant::now();
     while t0.elapsed().as_millis() < 600 {
         out.follow(3600.0 + t0.elapsed().as_secs_f64(), true);
@@ -1679,6 +1694,35 @@ fn a_soft_hit_is_still_a_press() {
     assert!(!comp.layers[0].enabled);
 }
 
+/// The test `name` run by a second copy of this program (which finds `PHOSPHOR_TEST_MIDI_CHILD` = `how`), and the
+/// "MIDI …" lines it says.
+#[cfg(target_os = "macos")]
+fn second_program(name: &str, how: &str) -> (std::process::Child, std::sync::mpsc::Receiver<String>) {
+    use std::io::BufRead as _;
+    let mut child = crate::os::command(std::env::current_exe().unwrap())
+        .args([name, "--exact", "--nocapture"])
+        .env("PHOSPHOR_TEST_MIDI_CHILD", how)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let out = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for l in std::io::BufReader::new(out).lines().map_while(Result::ok).filter(|l| l.starts_with("MIDI ")) {
+            let _ = tx.send(l);
+        }
+    });
+    (child, rx)
+}
+
+/// MIDI opened for this program the way Phosphor opens it.
+#[cfg(target_os = "macos")]
+fn midi_as_in_the_app() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || crate::sound_system::keep_midi_current(move || tx.send(()).unwrap()));
+    rx.recv().unwrap();
+}
+
 /// A controller plugged in while Phosphor runs works, and again after its cable was out (0.5.89 on the Mac: neither, until
 /// Phosphor was started again). Done with a second program, as in life: devices a program makes itself are always in its
 /// own list.
@@ -1686,15 +1730,12 @@ fn a_soft_hit_is_still_a_press() {
 #[test]
 fn a_controller_plugged_in_later_works() {
     use midir::os::unix::VirtualOutput as _;
-    use std::io::BufRead as _;
     use std::time::{Duration, Instant};
     const NAME: &str = "Phosphor Test Plugged Later";
     if let Ok(how) = std::env::var("PHOSPHOR_TEST_MIDI_CHILD") {
         // The program that's running: it says which knob values it hears.
         if how == "fixed" {
-            let (tx, rx) = std::sync::mpsc::channel();
-            std::thread::spawn(move || crate::sound_system::keep_midi_current(move || tx.send(()).unwrap()));
-            rx.recv().unwrap();
+            midi_as_in_the_app();
         }
         let mut hub = ControlHub::with_settings(ControlSettings { osc_port: 18_595, feedback: false, feedback_port: 18_596, soft_takeover: false, dmx_in: false, ..Default::default() });
         let (began, mut ready, mut open) = (Instant::now(), false, Vec::new());
@@ -1725,19 +1766,7 @@ fn a_controller_plugged_in_later_works() {
     };
     drop(first);
     let how = std::env::var("PHOSPHOR_TEST_MIDI_HOW").unwrap_or_else(|_| "fixed".into());
-    let mut child = crate::os::command(std::env::current_exe().unwrap())
-        .args(["control::tests::a_controller_plugged_in_later_works", "--exact", "--nocapture"])
-        .env("PHOSPHOR_TEST_MIDI_CHILD", how)
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let out = child.stdout.take().unwrap();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for l in std::io::BufReader::new(out).lines().map_while(Result::ok).filter(|l| l.starts_with("MIDI ")) {
-            let _ = tx.send(l);
-        }
-    });
+    let (mut child, rx) = second_program("control::tests::a_controller_plugged_in_later_works", &how);
     // Turns the knob to `v` until that's heard (it takes a moment to be connected).
     let heard = |device: &mut Option<midir::MidiOutputConnection>, v: u8| {
         (0..40).any(|_| {
@@ -1756,4 +1785,65 @@ fn a_controller_plugged_in_later_works() {
     let _ = child.kill();
     let _ = child.wait();
     assert_eq!((started.is_ok(), later, again), (true, true, true), "started, plugged in later, pulled and plugged in again");
+}
+
+/// MIDI clock and timecode go out to a device that's plugged in after Phosphor started, and again after its cable was
+/// out (until 2026-12-26: neither, until the device was chosen again).
+#[cfg(target_os = "macos")]
+#[test]
+fn clock_and_timecode_find_their_device_again() {
+    use midir::os::unix::VirtualInput as _;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+    const NAME: &str = "Phosphor Test Clock Listener";
+    if std::env::var_os("PHOSPHOR_TEST_MIDI_CHILD").is_some() {
+        // The program that's running: it sends both.
+        midi_as_in_the_app();
+        let mut hub = ControlHub::with_settings(ControlSettings { osc_port: 18_597, feedback: false, feedback_port: 18_598, dmx_in: false, clock_out_port: NAME.into(), mtc_out_port: NAME.into(), ..Default::default() });
+        let (began, mut away) = (Instant::now(), false);
+        while began.elapsed() < Duration::from_secs(60) {
+            let t = began.elapsed().as_secs_f64();
+            hub.watch_midi_devices();
+            hub.tick_clock_out(t * 2.0, 120.0);
+            hub.tick_mtc_out(t, true, 0.0);
+            let now = hub.clock_out_error.is_some() && hub.mtc_out_error.is_some();
+            if now != away {
+                away = now;
+                println!("\nMIDI {}", if away { "away" } else { "there" });
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        return;
+    }
+    let got: Arc<Mutex<Vec<u8>>> = Arc::default();
+    let plug = || {
+        got.lock().unwrap().clear();
+        let g = got.clone();
+        midir::MidiInput::new("phosphor-test").ok().and_then(|i| i.create_virtual(NAME, move |_, msg, _| g.lock().unwrap().push(msg[0]), ()).ok())
+    };
+    // (No MIDI on this computer: nothing to test.)
+    let Some(first) = plug() else {
+        println!("no MIDI here: not tested");
+        return;
+    };
+    drop(first);
+    let (mut child, says) = second_program("control::tests::clock_and_timecode_find_their_device_again", "send");
+    let said = |what: &str| says.recv_timeout(Duration::from_secs(20)).is_ok_and(|l| l == format!("MIDI {what}"));
+    // Start, clock pulses, the whole time and its quarters.
+    let heard = || {
+        wait_for(|| [0xFA, 0xF8, 0xF0, 0xF1].iter().all(|b| got.lock().unwrap().contains(b)));
+        let g = got.lock().unwrap();
+        [0xFA, 0xF8, 0xF0, 0xF1].map(|b| g.contains(&b))
+    };
+    let missing = said("away");
+    let device = plug();
+    let later = (heard(), said("there"));
+    drop(device);
+    let pulled = said("away");
+    let device = plug();
+    let again = (heard(), said("there"));
+    drop(device);
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!((missing, later, pulled, again), (true, ([true; 4], true), true, ([true; 4], true)));
 }

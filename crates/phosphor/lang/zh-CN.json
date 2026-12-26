@@ -5795,7 +5795,7 @@
 "{0} is used by {1}.": "{0} 已被 {1} 使用。",
 "{0} is using it. Phosphor listens as soon as it's free": "被 {0} 占用。一旦空闲，Phosphor 就开始接收",
 "{0} isn't a font Phosphor can read": "{0} 不是 Phosphor 能读取的字体",
-"{0} isn't connected": "{0} 未连接",
+"{0} isn't connected. It starts when it's back": "{0} 未连接。重新连接后会自动开始",
 "{0} isn't in Phosphor for {1} yet.": "{1} 版 Phosphor 暂不支持{0}。",
 "{0} isn't in the media bin any more": "{0} 已不在媒体库中",
 "{0} isn't offering the show anymore": "{0} 已不再提供该演出",

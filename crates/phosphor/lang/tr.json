@@ -5795,7 +5795,7 @@
 "{0} is used by {1}.": "{0} tuşunu {1} kullanıyor.",
 "{0} is using it. Phosphor listens as soon as it's free": "{0} kullanıyor. Boşalır boşalmaz Phosphor dinlemeye başlar",
 "{0} isn't a font Phosphor can read": "{0}, Phosphor'un okuyabildiği bir yazı tipi değil",
-"{0} isn't connected": "{0} bağlı değil",
+"{0} isn't connected. It starts when it's back": "{0} bağlı değil. Geri gelince başlar",
 "{0} isn't in Phosphor for {1} yet.": "{0}, {1} için Phosphor'da henüz yok.",
 "{0} isn't in the media bin any more": "{0} artık medya havuzunda değil",
 "{0} isn't offering the show anymore": "{0} artık gösteriyi sunmuyor",

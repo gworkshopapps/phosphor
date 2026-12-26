@@ -99,7 +99,7 @@ fn settings(ui: &mut egui::Ui, st: &mut State) {
             if crate::ui::pick_item(ui, control.clock_out_port.is_empty(), "Off").clicked() {
                 control.clock_out_port.clear();
             }
-            for p in crate::control::clock_out::outputs() {
+            for p in crate::control::midi_out::OUTPUTS.in_menu(ui.ctx()) {
                 if crate::ui::pick_item(ui, control.clock_out_port == p, &p).clicked() {
                     control.clock_out_port = p;
                     control.clock_out_error = None;
@@ -118,7 +118,7 @@ fn settings(ui: &mut egui::Ui, st: &mut State) {
                 control.mtc_out_port.clear();
                 ui.close();
             }
-            for p in crate::control::clock_out::outputs() {
+            for p in crate::control::midi_out::OUTPUTS.in_menu(ui.ctx()) {
                 if crate::ui::pick_item(ui, control.mtc_out_port == p, &p).clicked() {
                     control.mtc_out_port = p;
                     control.mtc_out_error = None;

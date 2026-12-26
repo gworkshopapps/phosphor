@@ -5795,7 +5795,7 @@
 "{0} is used by {1}.": "{0} đang được {1} dùng.",
 "{0} is using it. Phosphor listens as soon as it's free": "{0} đang dùng. Phosphor sẽ nghe ngay khi cổng trống",
 "{0} isn't a font Phosphor can read": "{0} không phải phông chữ mà Phosphor đọc được",
-"{0} isn't connected": "{0} chưa được kết nối",
+"{0} isn't connected. It starts when it's back": "{0} chưa được kết nối. Nó sẽ bắt đầu khi có lại",
 "{0} isn't in Phosphor for {1} yet.": "{0} chưa có trong Phosphor cho {1}.",
 "{0} isn't in the media bin any more": "{0} không còn trong kho media nữa",
 "{0} isn't offering the show anymore": "{0} không còn chia sẻ buổi diễn nữa",

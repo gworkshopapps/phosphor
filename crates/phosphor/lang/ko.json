@@ -5795,7 +5795,7 @@
 "{0} is used by {1}.": "{0}은(는) {1}에서 사용 중입니다.",
 "{0} is using it. Phosphor listens as soon as it's free": "{0}이(가) 사용 중입니다. 비는 즉시 수신을 시작합니다",
 "{0} isn't a font Phosphor can read": "{0}은(는) Phosphor가 읽을 수 있는 글꼴이 아닙니다",
-"{0} isn't connected": "{0}이(가) 연결되어 있지 않습니다",
+"{0} isn't connected. It starts when it's back": "{0}이(가) 연결되어 있지 않습니다. 다시 연결되면 시작합니다",
 "{0} isn't in Phosphor for {1} yet.": "{0}: {1}용 Phosphor에는 아직 없습니다.",
 "{0} isn't in the media bin any more": "{0}이(가) 더 이상 미디어 빈에 없습니다",
 "{0} isn't offering the show anymore": "{0}이(가) 더 이상 쇼를 제공하지 않습니다",

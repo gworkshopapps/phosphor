@@ -16,6 +16,7 @@ struct Beat {
 pub struct ClockOut {
     beat: Arc<Mutex<Beat>>,
     stop: Arc<AtomicBool>,
+    away: Arc<AtomicBool>,
     /// The output it sends to.
     pub port: String,
 }
@@ -23,20 +24,25 @@ pub struct ClockOut {
 const PPQ: f64 = 24.0;
 
 impl ClockOut {
-    /// Starts sending to the MIDI output named `port` (a Start first, then the pulses).
+    /// Starts sending to the MIDI output named `port` (a Start first, then the pulses), now or once it's plugged in.
     pub fn start(port: &str, beats: f64, bpm: f64) -> Result<Self, String> {
-        let out = midir::MidiOutput::new("Phosphor clock").map_err(|e| e.to_string())?;
-        let p = out.ports().into_iter().find(|p| out.port_name(p).is_ok_and(|n| n == port)).ok_or_else(|| format!("{port} isn't connected"))?;
-        let mut conn = out.connect(&p, "phosphor-clock").map_err(|e| e.to_string())?;
+        let (mut out, away) = super::midi_out::Port::new("Phosphor clock", port)?;
         let beat = Arc::new(Mutex::new(Beat { at: Instant::now(), beats, bpm }));
         let stop = Arc::new(AtomicBool::new(false));
         let (b, s) = (beat.clone(), stop.clone());
         std::thread::Builder::new()
             .name("phosphor-midi-clock".into())
             .spawn(move || {
-                let _ = conn.send(&[0xFA]);
                 let mut sent: Option<i64> = None;
                 while !s.load(Ordering::Relaxed) {
+                    if out.came() {
+                        out.send(&[0xFA]);
+                        sent = None;
+                    }
+                    if !out.is_there() {
+                        std::thread::sleep(Duration::from_millis(20));
+                        continue;
+                    }
                     let Beat { at, beats, bpm } = *b.lock().unwrap();
                     let now = beats + at.elapsed().as_secs_f64() * bpm / 60.0;
                     let due = (now * PPQ).floor() as i64;
@@ -46,7 +52,7 @@ impl ClockOut {
                         sent = Some(due);
                     } else {
                         for _ in last..due {
-                            let _ = conn.send(&[0xF8]);
+                            out.send(&[0xF8]);
                         }
                         if due > last {
                             sent = Some(due);
@@ -56,10 +62,15 @@ impl ClockOut {
                     let next = ((due + 1) as f64 / PPQ - now) * 60.0 / bpm.max(1.0);
                     std::thread::sleep(Duration::from_secs_f64(next.clamp(0.001, 0.02)));
                 }
-                let _ = conn.send(&[0xFC]);
+                out.send(&[0xFC]);
             })
             .map_err(|e| e.to_string())?;
-        Ok(Self { beat, stop, port: port.to_string() })
+        Ok(Self { beat, stop, away, port: port.to_string() })
+    }
+
+    /// The output isn't there (it starts by itself when it is).
+    pub fn away(&self) -> bool {
+        self.away.load(Ordering::Relaxed)
     }
 
     /// Where Phosphor's beat is now (call every frame).
@@ -74,12 +85,4 @@ impl Drop for ClockOut {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
     }
-}
-
-/// Every MIDI output on the system, by name.
-pub fn outputs() -> Vec<String> {
-    if !crate::sound_system::midi_may_open() {
-        return Vec::new();
-    }
-    midir::MidiOutput::new("Phosphor").map(|o| o.ports().iter().filter_map(|p| o.port_name(p).ok()).filter(|n| !super::native::is_own_port(n)).collect()).unwrap_or_default()
 }

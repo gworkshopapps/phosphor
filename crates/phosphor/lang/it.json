@@ -5795,7 +5795,7 @@
 "{0} is used by {1}.": "{0} è usato da {1}.",
 "{0} is using it. Phosphor listens as soon as it's free": "la sta usando {0}. Phosphor ascolterà appena sarà libera",
 "{0} isn't a font Phosphor can read": "{0} non è un font che Phosphor può leggere",
-"{0} isn't connected": "{0} non è connesso",
+"{0} isn't connected. It starts when it's back": "{0} non è collegato. Parte quando torna",
 "{0} isn't in Phosphor for {1} yet.": "{0} non è ancora in Phosphor per {1}.",
 "{0} isn't in the media bin any more": "{0} non è più nella raccolta media",
 "{0} isn't offering the show anymore": "{0} non offre più lo show",

@@ -5795,7 +5795,7 @@
 "{0} is used by {1}.": "{0} wordt gebruikt door {1}.",
 "{0} is using it. Phosphor listens as soon as it's free": "{0} gebruikt hem. Phosphor luistert zodra hij vrij is",
 "{0} isn't a font Phosphor can read": "{0} is geen lettertype dat Phosphor kan lezen",
-"{0} isn't connected": "{0} is niet verbonden",
+"{0} isn't connected. It starts when it's back": "{0} is niet aangesloten. Het start zodra het terug is",
 "{0} isn't in Phosphor for {1} yet.": "{0} zit nog niet in Phosphor voor {1}.",
 "{0} isn't in the media bin any more": "{0} zit niet meer in de mediabak",
 "{0} isn't offering the show anymore": "{0} biedt de show niet meer aan",

@@ -49,14 +49,13 @@ struct Clock {
 pub struct MtcOut {
     clock: Arc<Mutex<Clock>>,
     stop: Arc<AtomicBool>,
+    away: Arc<AtomicBool>,
     pub port: String,
 }
 
 impl MtcOut {
     pub fn start(port: &str, secs: f64) -> Result<Self, String> {
-        let out = midir::MidiOutput::new("Phosphor timecode").map_err(|e| e.to_string())?;
-        let p = out.ports().into_iter().find(|p| out.port_name(p).is_ok_and(|n| n == port)).ok_or_else(|| format!("{port} isn't connected"))?;
-        let mut conn = out.connect(&p, "phosphor-mtc").map_err(|e| e.to_string())?;
+        let (mut out, away) = super::midi_out::Port::new("Phosphor timecode", port)?;
         let clock = Arc::new(Mutex::new(Clock { at: Instant::now(), secs, running: true }));
         let stop = Arc::new(AtomicBool::new(false));
         let (c, s) = (clock.clone(), stop.clone());
@@ -66,6 +65,13 @@ impl MtcOut {
                 // Quarter frames sent so far, counted from zero time (4 a frame).
                 let mut sent: Option<i64> = None;
                 while !s.load(Ordering::Relaxed) {
+                    if out.came() {
+                        sent = None;
+                    }
+                    if !out.is_there() {
+                        std::thread::sleep(Duration::from_millis(20));
+                        continue;
+                    }
                     let Clock { at, secs, running } = *c.lock().unwrap();
                     let now = secs + if running { at.elapsed().as_secs_f64() } else { 0.0 };
                     let due = (now * FPS * 4.0).floor() as i64;
@@ -76,11 +82,11 @@ impl MtcOut {
                                 // Each group of eight describes the time at its start (two frames).
                                 let start = q - q.rem_euclid(8);
                                 let t = hmsf(start as f64 / (FPS * 4.0));
-                                let _ = conn.send(&quarter_frame(q.rem_euclid(8) as u8, t));
+                                out.send(&quarter_frame(q.rem_euclid(8) as u8, t));
                             }
                         }
                         _ => {
-                            let _ = conn.send(&full_frame(hmsf(now)));
+                            out.send(&full_frame(hmsf(now)));
                         }
                     }
                     sent = Some(due);
@@ -88,7 +94,12 @@ impl MtcOut {
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Self { clock, stop, port: port.to_string() })
+        Ok(Self { clock, stop, away, port: port.to_string() })
+    }
+
+    /// The output isn't there (it starts by itself when it is).
+    pub fn away(&self) -> bool {
+        self.away.load(Ordering::Relaxed)
     }
 
     /// Where the time is now (call every frame); `running` false holds it.

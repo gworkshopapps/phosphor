@@ -285,7 +285,7 @@ pub struct ControlHub {
     pub clock_out_port: String,
     #[cfg(not(target_arch = "wasm32"))]
     clock_out: Option<clock_out::ClockOut>,
-    /// Why clock out couldn't start (the port went away…).
+    /// Why clock out isn't going out (the device isn't there…).
     pub clock_out_error: Option<String>,
     /// MIDI timecode goes out to this MIDI output ("" = none): the show clock, or the time of day.
     pub mtc_out_port: String,
@@ -1010,13 +1010,14 @@ impl ControlHub {
                 self.clock_out_error = None;
                 return;
             }
-            if self.clock_out.as_ref().is_none_or(|c| c.port != self.clock_out_port) && self.midi_is_open() && self.clock_out_error.is_none() {
+            if self.clock_out.as_ref().is_none_or(|c| c.port != self.clock_out_port) && self.midi_is_open() {
                 match clock_out::ClockOut::start(&self.clock_out_port, beats, bpm as f64) {
                     Ok(c) => self.clock_out = Some(c),
                     Err(e) => self.clock_out_error = Some(e),
                 }
             }
             if let Some(c) = &self.clock_out {
+                self.clock_out_error = c.away().then(|| not_there(&c.port));
                 c.follow(beats, bpm as f64);
             }
         }
@@ -1035,13 +1036,14 @@ impl ControlHub {
                 return;
             }
             let (secs, run) = if self.mtc_time_of_day { (time_of_day, true) } else { (show, running) };
-            if self.mtc_out.as_ref().is_none_or(|m| m.port != self.mtc_out_port) && self.midi_is_open() && self.mtc_out_error.is_none() {
+            if self.mtc_out.as_ref().is_none_or(|m| m.port != self.mtc_out_port) && self.midi_is_open() {
                 match mtc_out::MtcOut::start(&self.mtc_out_port, secs) {
                     Ok(m) => self.mtc_out = Some(m),
                     Err(e) => self.mtc_out_error = Some(e),
                 }
             }
             if let Some(m) = &self.mtc_out {
+                self.mtc_out_error = m.away().then(|| not_there(&m.port));
                 m.follow(secs, run);
             }
         }
@@ -1578,12 +1580,20 @@ pub fn local_ip() -> Option<String> {
     }
 }
 
+/// What's said beside an output that's chosen and not there.
+#[cfg(not(target_arch = "wasm32"))]
+fn not_there(port: &str) -> String {
+    format!("{port} isn't connected. It starts when it's back")
+}
+
 mod targets;
 pub mod ask;
 pub use targets::*;
 pub use ask::follow_sends;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod midi_out;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod clock_out;
 #[cfg(not(target_arch = "wasm32"))]
