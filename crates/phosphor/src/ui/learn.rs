@@ -36,7 +36,7 @@ pub const ONLY_SHOWN_REQUEST: &str = "phosphor_only_shown_request";
 pub const HELD: &str = "phosphor_held";
 pub const HELD_REQUEST: &str = "phosphor_held_request";
 /// Said wherever that choice is.
-pub const HELD_HELP: &str = "On: the value is up while you hold the key or pad, and drops when you let go. Off: a press moves it to its other end, the next press puts it back where it was";
+pub const HELD_HELP: &str = "On: the value is up while the key or pad is held, and drops when it's released. Off: a press moves it to its other end, the next press puts it back where it was";
 /// Key a control's value now on the timeline (`State::key_now`).
 pub const KEY_REQUEST: &str = "phosphor_key_request";
 

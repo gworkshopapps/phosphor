@@ -2953,6 +2953,7 @@
 "On: controlling from the remote link needs this password, and so does another Phosphor that follows this show; without it people can only watch. Off: anyone who opens the link can control the show. OSC and DMX input never ask for it",
 "On: selected layer",
 "On: the cue sets this layer (as it is now, when you switch it on)",
+"On: the value is up while the key or pad is held, and drops when it's released. Off: a press moves it to its other end, the next press puts it back where it was",
 "On: the whole mix",
 "On: this clip's speed, direction (reverse, ping-pong), loop section and BPM sync are saved with it, come back each time it's triggered (on any layer), and changes you make while it plays are saved into it. Off: it plays with the layer's settings",
 "On: this output shows only its slices. Off: the whole picture, unmapped",

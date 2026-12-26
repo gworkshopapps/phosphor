@@ -4,6 +4,18 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.90 (2026-12-25)
+Mac: a MIDI controller plugged in while Phosphor runs works again.
+
+- Mac: in 0.5.89 a MIDI controller plugged in after Phosphor started wasn't seen, and one whose cable slipped out didn't come back until Phosphor was opened again. Both work again.
+- A key, pad or button linked to a fader is a switch now: press once and the fader goes to its other end, press again and it's back where it was. Before, a key on MASTER left the show dark when it was released. "Only while held" in the control's right-click menu gives the old way. Links you already have keep working as they did.
+- A pad hit softly plays its clip or flips its switch. Hits below half strength did nothing.
+- A clip or picture whose file was missing opens by itself when the file is back.
+- Recording is easier to find: a red Record button is at the top of Stream & Record. It asks for the file, then records.
+- The first start shows one window at a time.
+- An NDI that doesn't answer no longer freezes Phosphor.
+- Downloads (updates, the Online library, From a link) go on where they stopped when the connection drops, and a big file from a link is no longer cut off after two minutes.
+
 ## 0.5.89 (2026-12-25)
 Phosphor opens and runs on a computer whose sound system hangs.
 
