@@ -4207,6 +4207,7 @@
 "That comp is also in the main mix: switch its \"In the master mix\" off (Comp settings) to show it only here.": "그 컴프는 메인 믹스에도 들어 있습니다: 여기에만 표시하려면 \"마스터 믹스에 포함\"(컴프 설정)을 끄세요.",
 "That control has no value to keep (a trigger)": "그 컨트롤에는 유지할 값이 없습니다 (트리거)",
 "That doesn't look like an Anthropic API key (they start with sk-ant-)": "Anthropic API 키처럼 보이지 않습니다 (sk-ant-로 시작합니다)",
+"That drive isn't answering. Try again when it does.": "해당 드라이브가 응답하지 않습니다. 응답하면 다시 시도하세요.",
 "That file is over": "그 파일은 끝났습니다",
 "That file is skipped: right-click it › Play it again to use it": "그 파일은 건너뜁니다: 사용하려면 우클릭 › 다시 재생하기",
 "That isn't an account name": "계정 이름이 아닙니다",

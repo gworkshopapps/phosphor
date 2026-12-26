@@ -3,7 +3,7 @@
 //! failed was that (rather than the end of the file or a damaged one), and where the file can be read now: this
 //! Mac's copy (`clip_cache`), the file itself once its drive is back, or the same file on its drive mounted again
 //! under a new name ("_FOOTAGE 1"). Everything here looks at the disk: call it from a worker thread (a decoder,
-//! the sound, a movie opening), never the UI thread.
+//! the sound, a movie opening), never the UI thread. The UI thread asks through `ask`.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -38,6 +38,38 @@ fn other_letter(path: &str, system: &str) -> bool {
 /// Linux: where desktops and people mount drives and network shares.
 fn mounted(path: &str) -> bool {
     ["/media/", "/run/media/", "/mnt/"].iter().any(|m| path.starts_with(m)) || path.contains("/gvfs/")
+}
+
+/// How long the window waits for a drive when a project opens (a sleeping disk needs a few seconds to wake up).
+pub const OPEN_WAIT: Duration = Duration::from_secs(6);
+
+/// How long for a folder with everything in it. (Below the watchdog's 20 s.)
+pub const FOLDER_WAIT: Duration = Duration::from_secs(12);
+
+/// Said when a drive gave no answer.
+pub const SILENT: &str = "That drive isn't answering. Try again when it does.";
+
+/// For the UI thread: what `look` finds about `path`, or None when its drive hasn't answered within `most` (a network
+/// share whose server is gone can hold a program for minutes; the look is left behind on its own thread). A file on this
+/// computer's own disk is looked at directly.
+pub fn ask<T: Send + 'static>(path: &str, most: Duration, look: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    if !on_other_drive(path) {
+        return Some(look());
+    }
+    // (Asked about the same thing again right after a wait for nothing, as at the start: no second wait.)
+    static SILENT_NOW: std::sync::Mutex<Option<(String, Instant)>> = std::sync::Mutex::new(None);
+    let last = || SILENT_NOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if last().as_ref().is_some_and(|(p, at)| p == path && at.elapsed() < Duration::from_secs(2)) {
+        return None;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new().name("drive-look".into()).spawn(move || drop(tx.send(look()))).ok()?;
+    let found = rx.recv_timeout(most).ok();
+    if found.is_none() {
+        *last() = Some((path.to_string(), Instant::now()));
+        log::warn!("a drive gave no answer within {} s", most.as_secs());
+    }
+    found
 }
 
 /// A read of `opened` (a file on another drive) failed (`io_error`) or came to its end: did its drive go away?
@@ -120,6 +152,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// A drive that never answers is waited for once and only so long; this computer's own files are looked at directly.
+    #[test]
+    fn a_silent_drive_is_not_waited_for_long() {
+        let dir = folder("silent");
+        let file = dir.join("a.phosphor").to_string_lossy().into_owned();
+        let here = std::thread::current().id();
+        assert_eq!(ask(&file, Duration::ZERO, move || std::thread::current().id() == here), Some(true));
+        pretend::add(&dir);
+        assert_eq!(ask(&file, Duration::from_secs(20), || 7), Some(7));
+        let hang = || std::thread::sleep(Duration::from_secs(60));
+        let began = Instant::now();
+        assert_eq!(ask(&file, Duration::from_millis(300), hang), None);
+        assert_eq!(ask(&file, Duration::from_secs(30), hang), None, "asked again at once");
+        assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

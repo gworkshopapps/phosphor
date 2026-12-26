@@ -579,7 +579,10 @@ impl PhosphorApp {
         // changes not saved = asked which to keep.
         #[cfg(not(target_arch = "wasm32"))]
         if app.bench.is_none() && app.recovered.is_none()
-            && let Some(path) = app.state.project_path.clone().filter(|p| std::path::Path::new(p).exists())
+            && let Some(path) = app.state.project_path.clone().filter(|p| {
+                let file = std::path::PathBuf::from(p);
+                crate::media::drive::ask(p, crate::media::drive::OPEN_WAIT, move || file.exists()) == Some(true)
+            })
         {
             match quit_unsaved.as_deref() {
                 Some("discard") => {

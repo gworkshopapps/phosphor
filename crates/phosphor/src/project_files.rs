@@ -376,6 +376,28 @@ fn move_kept_copy_at(from: &Path, to: &Path) {
     }
 }
 
+/// A project's file as its drive has it now.
+pub struct Look {
+    /// Where it is now, when its drive came back under another name.
+    pub moved: Option<String>,
+    pub there: bool,
+    pub text: Result<String, String>,
+}
+
+/// Looks for the project at `path` and reads it. A drive that doesn't answer within `most` counts as one that isn't
+/// there (a network share whose server is gone froze the window, at the start too, when its project was the last one).
+pub fn look(path: &str, most: std::time::Duration) -> Look {
+    let file = path.to_string();
+    let find = move || {
+        let moved = relocated(&file);
+        let now = Path::new(moved.as_deref().unwrap_or(&file));
+        let there = now.exists();
+        let text = if there { read_project(now).map_err(|e| e.to_string()) } else { Err(String::new()) };
+        Look { moved, there, text }
+    };
+    crate::media::drive::ask(path, most, find).unwrap_or_else(|| Look { moved: None, there: false, text: Err(String::new()) })
+}
+
 /// Whether the file of `project` was changed too since this computer's copy went ahead of it (the drive was used on
 /// another computer meanwhile).
 pub fn changed_too(project: &str) -> bool {
@@ -538,6 +560,29 @@ pub(crate) fn relocated_in(volumes: &std::path::Path, path: &str) -> Option<Stri
 
 #[cfg(test)]
 mod relocated_tests {
+    /// A project on a drive that never answers (a pipe nobody writes to: it's there, and reading it waits for ever)
+    /// counts as away, soon; one that answers is read.
+    #[cfg(unix)]
+    #[test]
+    fn a_project_on_a_silent_drive_counts_as_away() {
+        use std::time::{Duration, Instant};
+        let dir = std::env::temp_dir().join(format!("phosphor-silent-project-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::media::drive::pretend::add(&dir);
+        let (fine, silent) = (dir.join("fine.phosphor"), dir.join("silent.phosphor"));
+        std::fs::write(&fine, "{}").unwrap();
+        let name = std::ffi::CString::new(silent.to_string_lossy().as_bytes()).unwrap();
+        // SAFETY: a valid path, ended by a zero.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let found = super::look(&fine.to_string_lossy(), Duration::from_secs(20));
+        assert!(found.there && found.text.as_deref() == Ok("{}"));
+        let began = Instant::now();
+        let found = super::look(&silent.to_string_lossy(), Duration::from_millis(400));
+        assert!(!found.there && found.text.is_err() && began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_drive_mounted_under_another_name_is_found() {
         let root = std::env::temp_dir().join(format!("phosphor-volumes-{}", std::process::id()));

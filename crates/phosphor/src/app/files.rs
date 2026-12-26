@@ -485,8 +485,11 @@ impl PhosphorApp {
                 #[cfg(not(target_arch = "wasm32"))]
                 Purpose::LayersFromFolder => {
                     if let Some(p) = paths.first() {
-                        let n = crate::panels::layers_from_folder(st, p);
-                        st.notice = Some(if n == 0 { crate::ui::notice::problem("No clips found in that folder") } else { crate::ui::plural(n, "{0} layer from {1}", "{0} layers from {1}").replace("{1}", &name_of(p)) });
+                        st.notice = Some(match crate::panels::layers_from_folder(st, p) {
+                            None => crate::ui::notice::problem(crate::media::drive::SILENT),
+                            Some(0) => crate::ui::notice::problem("No clips found in that folder"),
+                            Some(n) => crate::ui::plural(n, "{0} layer from {1}", "{0} layers from {1}").replace("{1}", &name_of(p)),
+                        });
                     }
                 }
                 #[cfg(not(target_arch = "wasm32"))]
@@ -607,7 +610,10 @@ impl PhosphorApp {
             });
         }
         let now = ctx.input(|i| i.time);
-        let files = dropped_media(&dropped);
+        let Some(files) = dropped_media(&dropped) else {
+            self.state.notice = Some(crate::ui::notice::problem(crate::media::drive::SILENT));
+            return;
+        };
         if files.is_empty() {
             self.state.notice = Some(crate::ui::notice::problem("Nothing Phosphor can play in what was dropped (movies and pictures)"));
             return;
@@ -720,11 +726,24 @@ fn add_to_media_only(st: &mut State, files: &[(String, Option<String>)]) -> Stri
     if new < count { format!("{added} {}", crate::ui::plural(count - new, "({0} already there)", "({0} already there)")) } else { added }
 }
 
-/// The playable files in a drop, folders opened (two levels, sorted by name): (file name, path).
-fn dropped_media(dropped: &[egui::DroppedFileHandle]) -> Vec<(String, Option<String>)> {
+/// The playable files in a drop, folders opened (two levels, sorted by name): (file name, path). None = their drive
+/// doesn't answer.
+fn dropped_media(dropped: &[egui::DroppedFileHandle]) -> Option<Vec<(String, Option<String>)>> {
+    let paths: Vec<std::path::PathBuf> = dropped.iter().map(|f| f.path().to_path_buf()).collect();
+    #[cfg(target_arch = "wasm32")]
+    return Some(playable(&paths));
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // (What's dropped together comes from one place; one on another drive speaks for all.)
+        let names: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        let asked = names.iter().find(|p| media::drive::on_other_drive(p)).or(names.first()).cloned().unwrap_or_default();
+        media::drive::ask(&asked, media::drive::FOLDER_WAIT, move || playable(&paths))
+    }
+}
+
+fn playable(paths: &[std::path::PathBuf]) -> Vec<(String, Option<String>)> {
     let mut out = Vec::new();
-    for file in dropped {
-        let path = file.path();
+    for path in paths {
         #[cfg(not(target_arch = "wasm32"))]
         if path.is_dir() {
             folder_media(path, 2, &mut out);

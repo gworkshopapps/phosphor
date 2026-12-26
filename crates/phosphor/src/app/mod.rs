@@ -944,10 +944,11 @@ impl State {
     /// Opens the project at `path`; false when it couldn't be (said in the notice).
     pub fn open_project_file(&mut self, path: &str) -> bool {
         // A drive that came back under another name ("_FOOTAGE 1"): the project is opened from where it is now.
+        // (A drive that doesn't answer counts as one that isn't there: this computer's copy opens.)
         #[cfg(not(target_arch = "wasm32"))]
-        let moved = crate::project_files::relocated(path);
+        let crate::project_files::Look { moved, there, text } = crate::project_files::look(path, crate::media::drive::OPEN_WAIT);
         #[cfg(target_arch = "wasm32")]
-        let moved: Option<String> = None;
+        let (moved, there, text): (Option<String>, bool, _) = (None, true, Self::read_project_text(path));
         if moved.is_some() {
             self.recent.retain(|p| p != path);
         }
@@ -964,12 +965,14 @@ impl State {
         };
         #[cfg(target_arch = "wasm32")]
         let kept: Option<(String, bool)> = None;
-        let there = cfg!(target_arch = "wasm32") || std::path::Path::new(path).exists();
         // Both were changed since (the drive was used on another computer): the drive's opens, this computer's work
         // becomes a project of its own. (Couldn't be kept: this computer's opens, as before.)
         #[cfg(not(target_arch = "wasm32"))]
         let (kept, apart) = match kept {
-            Some((json, true)) if there && crate::project_files::changed_too(path) => match crate::recovery::keep_project(&name, json.as_bytes()) {
+            Some((json, true)) if there && {
+                let file = path.to_string();
+                crate::media::drive::ask(path, crate::media::drive::OPEN_WAIT, move || crate::project_files::changed_too(&file)) == Some(true)
+            } => match crate::recovery::keep_project(&name, json.as_bytes()) {
                 Some(copy) => (None, Some(copy)),
                 None => (Some((json, true)), None),
             },
@@ -1003,7 +1006,8 @@ impl State {
             self.notice = Some(crate::ui::notice::problem(format!("Couldn't open \"{name}\": its drive isn't connected ({asked}), and this computer has no copy of it yet. Plug the drive in once: from then on Phosphor keeps a copy here, so it opens without the drive.")));
             return false;
         }
-        match Self::read_project_text(path).and_then(|j| Composition::from_json(&j).map(|c| (c, j)).map_err(|e| e.to_string())) {
+        let newer = text.as_ref().is_ok_and(|j| Composition::saved_by_newer(j));
+        match text.and_then(|j| Composition::from_json(&j).map(|c| (c, j)).map_err(|e| e.to_string())) {
             Ok((comp, json)) => {
                 let newer = comp.made_by_newer();
                 self.load_composition(comp);
@@ -1027,7 +1031,6 @@ impl State {
             Err(e) => {
                 // (It stays in Recent: right-click › Forget takes it out. A file that can't be read today may be fine
                 // once its drive has finished mounting.)
-                let newer = Self::read_project_text(path).is_ok_and(|j| Composition::saved_by_newer(&j));
                 self.notice = Some(if newer {
                     crate::ui::notice::problem("This project was saved by a newer Phosphor and doesn't open in this one. Update Phosphor (Help > Check for Updates).")
                 } else {

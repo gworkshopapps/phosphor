@@ -4207,6 +4207,7 @@
 "That comp is also in the main mix: switch its \"In the master mix\" off (Comp settings) to show it only here.": "该合成也在主混合中:关闭它的“在总控混合中”(合成设置)即可只在这里显示。",
 "That control has no value to keep (a trigger)": "该控件没有可保留的值(触发器)",
 "That doesn't look like an Anthropic API key (they start with sk-ant-)": "这看起来不像 Anthropic API 密钥(应以 sk-ant- 开头)",
+"That drive isn't answering. Try again when it does.": "该驱动器没有响应。等它恢复响应后再试。",
 "That file is over": "该文件超过",
 "That file is skipped: right-click it › Play it again to use it": "该文件已被跳过:右键点击它 › 恢复播放 即可使用",
 "That isn't an account name": "这不是账号名",

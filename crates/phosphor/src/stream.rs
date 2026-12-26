@@ -438,7 +438,8 @@ pub struct Streamer {
     child: Arc<Mutex<Option<Child>>>,
     /// The thread writing a Hap movie: it writes the movie's index after the last frame, so quitting waits for it.
     #[cfg(not(target_arch = "wasm32"))]
-    hap_writer: Option<std::thread::JoinHandle<()>>,
+    /// And the file it writes.
+    hap_writer: Option<(std::thread::JoinHandle<()>, String)>,
     shared: Arc<Mutex<Shared>>,
     pacer: crate::pacing::FramePacer,
     timeline: crate::pacing::Timeline,
@@ -720,16 +721,33 @@ impl Streamer {
         let path = s.recorded_path();
         let kind = s.file_format.hap().unwrap_or(crate::media::video::hap_encode::HapKind::Hap);
         let fps = s.fps.clamp(1, 120);
-        // One still finishing (stopped a moment ago) is let finish first: two writers never share a file.
-        if let Some(w) = self.hap_writer.take() {
-            let _ = w.join();
+        // One still finishing (stopped a moment ago) goes on beside this one, and the new thread sees it out: the show
+        // never waits for it. Only a file of the same name is finished first (two writers never share a file).
+        let (mut same, mut other) = (None, None);
+        if let Some((w, file)) = self.hap_writer.take() {
+            *(if file == path { &mut same } else { &mut other }) = Some(w);
         }
-        let mut writer = crate::media::video::hap_encode::HapWriter::create(&path, width, height, fps, kind)?;
+        let file = path.clone();
+        let create = move || crate::media::video::hap_encode::HapWriter::create(&file, width, height, fps, kind);
+        let early = if same.is_none() { Some(create()?) } else { None };
         let (tx, rx) = std::sync::mpsc::sync_channel::<Msg>(queue_len(width, height));
+        // (Its own: what the last one still says about its file isn't about this one.)
+        self.shared = Arc::default();
         let shared = self.shared.clone();
         let handle = std::thread::Builder::new()
             .name("phosphor-hap-record".into())
             .spawn(move || {
+                let failed = |status: String| {
+                    let mut s = shared.lock().unwrap();
+                    (s.status, s.error) = (status, true);
+                };
+                if let Some(w) = same {
+                    let _ = w.join();
+                }
+                let mut writer = match early.map_or_else(create, Ok) {
+                    Ok(w) => w,
+                    Err(e) => return failed(format!("Recording stopped: {e}")),
+                };
                 let mut written = Written::default();
                 while let Ok(msg) = rx.recv() {
                     let done = written.add(msg, |f| {
@@ -738,20 +756,19 @@ impl Streamer {
                         Ok::<_, String>(())
                     });
                     if let Err(e) = done {
-                        let mut s = shared.lock().unwrap();
-                        s.status = format!("Recording stopped: {e}");
-                        s.error = true;
+                        failed(format!("Recording stopped: {e}"));
                         break;
                     }
                 }
                 if let Err(e) = writer.finish() {
-                    let mut s = shared.lock().unwrap();
-                    s.status = format!("Couldn't finish the movie: {e}");
-                    s.error = true;
+                    failed(format!("Couldn't finish the movie: {e}"));
+                }
+                if let Some(w) = other {
+                    let _ = w.join();
                 }
             })
             .map_err(|e| e.to_string())?;
-        self.hap_writer = Some(handle);
+        self.hap_writer = Some((handle, path.clone()));
         self.tx = Some(tx);
         self.frame_size = (width, height);
         self.pacer.reset(now);
@@ -1011,7 +1028,7 @@ impl Streamer {
     /// Something is still being written: a recording running, or a Hap movie finishing its file.
     pub fn busy(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        if self.hap_writer.as_ref().is_some_and(|w| !w.is_finished()) {
+        if self.hap_writer.as_ref().is_some_and(|(w, _)| !w.is_finished()) {
             return true;
         }
         self.running()
@@ -1028,7 +1045,7 @@ impl Streamer {
         self.started = None;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if let Some(w) = self.hap_writer.take() {
+            if let Some((w, _)) = self.hap_writer.take() {
                 let _ = w.join();
             }
             let child = self.child.lock().unwrap().take();
@@ -1239,6 +1256,29 @@ mod tests {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod record_tests {
     use super::*;
+
+    /// A recording started right after stopping one doesn't wait for that file to be finished (the show stood still
+    /// meanwhile); quitting does.
+    #[test]
+    fn a_hap_recording_starts_while_the_last_one_finishes() {
+        use std::time::{Duration, Instant};
+        let file = |n: u8| std::env::temp_dir().join(format!("phosphor-hap-again-{n}-{}.mov", std::process::id())).to_string_lossy().to_string();
+        let mut s = Streamer::new(StreamSettings { destination: Destination::File, file_path: file(2), file_format: FileFormat::Hap, fps: 30, ..Default::default() });
+        for last in [1, 2] {
+            // One that takes its time over its file: another one's, then this one's.
+            let slow = std::thread::spawn(|| std::thread::sleep(Duration::from_millis(1500)));
+            s.hap_writer = Some((slow, file(last)));
+            let began = Instant::now();
+            s.start(64, 64, 0.0).unwrap();
+            assert!(began.elapsed() < Duration::from_millis(1000), "waited {:?}", began.elapsed());
+            s.push(64, 64, vec![200; 64 * 64 * 4]);
+            // Quitting waits for both.
+            s.stop_and_wait();
+            assert!(began.elapsed() >= Duration::from_millis(1400));
+            assert!(std::fs::metadata(file(2)).unwrap().len() > 500, "{:?}", s.status());
+            let _ = std::fs::remove_file(file(2));
+        }
+    }
 
     /// Flashes and beeps made at the same moment are at the same moment in the movie, also with a busy start and a
     /// show that stands still for a moment (the picture ran 0.2 to 0.4 s ahead, 2026-12-24). The show's own clock jumps

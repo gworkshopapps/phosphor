@@ -743,9 +743,25 @@ mod tests {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn layers_from_folder(st: &mut State, dir: &std::path::Path) -> usize {
-    let mut made = 0;
-    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+pub(crate) fn layers_from_folder(st: &mut State, dir: &std::path::Path) -> Option<usize> {
+    let folder = dir.to_path_buf();
+    let rows = crate::media::drive::ask(&dir.to_string_lossy(), crate::media::drive::FOLDER_WAIT, move || folder_rows(&folder))?;
+    let made = rows.len();
+    // The first row ends up on top: add from the last.
+    for (name, clips) in rows.into_iter().rev() {
+        let id = st.add_layer();
+        if let Some(l) = st.comp.layer_mut(id) {
+            l.name = name;
+        }
+        st.comp.place_clips(id, 0, clips);
+    }
+    Some(made)
+}
+
+/// The clips in a folder (a row of its own) and in each folder in it.
+#[cfg(not(target_arch = "wasm32"))]
+fn folder_rows(dir: &std::path::Path) -> Vec<(String, Vec<(String, SourceSpec)>)> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut subs: Vec<std::path::PathBuf> = Vec::new();
     let mut files: Vec<std::path::PathBuf> = Vec::new();
     for e in entries.flatten() {
@@ -781,14 +797,5 @@ pub(crate) fn layers_from_folder(st: &mut State, dir: &std::path::Path) -> usize
             rows.push((folder_name(sub), items(&clips)));
         }
     }
-    // The first row ends up on top: add from the last.
-    for (name, clips) in rows.into_iter().rev() {
-        let id = st.add_layer();
-        if let Some(l) = st.comp.layer_mut(id) {
-            l.name = name;
-        }
-        st.comp.place_clips(id, 0, clips);
-        made += 1;
-    }
-    made
+    rows
 }

@@ -212,9 +212,13 @@ impl PhosphorApp {
             }
             A::ShowBackups => {
                 #[cfg(not(target_arch = "wasm32"))]
-                match &st.project_path {
-                    Some(p) if crate::backups::folder(std::path::Path::new(p)).exists() => crate::os::open(crate::backups::folder(std::path::Path::new(p))),
-                    Some(_) => st.notice = Some("No backups yet: they're made each time you save over the project".into()),
+                match st.project_path.as_ref().map(|p| {
+                    let folder = crate::backups::folder(std::path::Path::new(p));
+                    crate::media::drive::ask(p, crate::media::drive::OPEN_WAIT, move || folder.exists().then_some(folder))
+                }) {
+                    Some(Some(Some(folder))) => crate::os::open(folder),
+                    Some(None) => st.notice = Some(crate::ui::notice::problem(crate::media::drive::SILENT)),
+                    Some(Some(None)) => st.notice = Some("No backups yet: they're made each time you save over the project".into()),
                     None => st.notice = Some("Save the project first: backups go in a folder next to it".into()),
                 }
             }

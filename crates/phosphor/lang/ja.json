@@ -4207,6 +4207,7 @@
 "That comp is also in the main mix: switch its \"In the master mix\" off (Comp settings) to show it only here.": "そのコンプはメインミックスにも含まれています: 「マスターミックスに含める」(コンプ設定)をオフにすると、ここだけに表示されます。",
 "That control has no value to keep (a trigger)": "そのコントロールには保持する値がありません(トリガー)",
 "That doesn't look like an Anthropic API key (they start with sk-ant-)": "Anthropic APIキーではないようです(sk-ant-で始まります)",
+"That drive isn't answering. Try again when it does.": "そのドライブが応答していません。応答するようになったら、もう一度お試しください。",
 "That file is over": "そのファイルは上限を超えています",
 "That file is skipped: right-click it › Play it again to use it": "そのファイルはスキップ中です: 使うには右クリック › 再び再生する",
 "That isn't an account name": "アカウント名ではありません",
