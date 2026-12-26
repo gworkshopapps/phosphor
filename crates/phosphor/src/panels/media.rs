@@ -48,7 +48,8 @@ pub(crate) fn plays_on_layer(st: &State) -> Option<u64> {
 pub(crate) fn plays_on_picker(ui: &mut egui::Ui, st: &mut State) {
     let name = |id: u64| st.comp.layer(id).map_or_else(|| "?".to_string(), |l| l.name.clone());
     let current = match (st.media_view.plays_on, plays_on_layer(st)) {
-        (PlaysOn::Selected, Some(id)) => format!("selected ({})", name(id)),
+        // (Translated here: inside "Plays on: …" only whole texts are, not ones with a name in them.)
+        (PlaysOn::Selected, Some(id)) => crate::i18n::tr(&format!("selected ({})", name(id))),
         (PlaysOn::Selected, None) => "selected (none: a new layer)".to_string(),
         (PlaysOn::Layer(_), Some(id)) => name(id),
         (_, _) => "a new layer".to_string(),

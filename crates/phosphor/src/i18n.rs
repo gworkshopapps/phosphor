@@ -460,6 +460,7 @@ mod tests {
             "{0} Recently added": "{0} Añadido hace poco",
             "{0} clip{1} added": "Eklenen klip: {0}",
             "{0} Plays on: {1}": "{0} Suena en: {1}",
+            "selected ({0})": "seleccionada ({0})",
             "selected (none: a new layer)": "seleccionada (ninguna: una capa nueva)"
         }"#)
     }
@@ -484,6 +485,9 @@ mod tests {
         assert_eq!(c.translate("3 clips added").as_deref(), Some("Eklenen klip: 3"));
         assert_eq!(c.translate("1 clip added").as_deref(), Some("Eklenen klip: 1"));
         // An icon that is the template's first gap, then more gaps (the Media panel's "Plays on" stayed English).
+        // With a layer's name in it: the part first, then the whole (`panels::media::plays_on_picker`).
+        let part = c.translate("selected (Intro)").unwrap();
+        assert_eq!(c.translate(&format!("\u{E3D0} Plays on: {part}")).as_deref(), Some("\u{E3D0} Suena en: seleccionada (Intro)"));
         assert_eq!(c.translate("\u{E3D0} Plays on: selected (none: a new layer)").as_deref(), Some("\u{E3D0} Suena en: seleccionada (ninguna: una capa nueva)"));
     }
 
