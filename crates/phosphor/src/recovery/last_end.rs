@@ -40,7 +40,7 @@ pub(super) fn look(last: Last) {
         std::thread::sleep(std::time::Duration::from_millis(1500));
         if !said(super::crash_log_path().as_deref(), last.at) {
             let events = events_since(last.at.saturating_sub(5));
-            let line = line(&last, booted_at(), &events);
+            let line = line(&last, booted_at(), events.as_deref());
             if !said(super::crash_log_path().as_deref(), last.at) {
                 log_line(&line);
             }
@@ -93,9 +93,12 @@ impl Kind {
 /// Seconds after the last sign of life within which a shutdown that was asked for is what ended Phosphor.
 const SHUTDOWN_TAKES: u64 = 120;
 
-/// The entry for crash.log.
-fn line(last: &Last, booted: Option<u64>, events: &[Event]) -> String {
+/// The entry for crash.log. `events` = None: the system's own notes couldn't be read (which is said: silence there would
+/// look like "nothing happened", reports #505 and #506).
+fn line(last: &Last, booted: Option<u64>, events: Option<&[Event]>) -> String {
     let at = last.at;
+    let unread = events.is_none();
+    let events = events.unwrap_or_default();
     let has = |k: Kind| events.iter().any(|e| e.kind == k);
     let asked = events.iter().any(|e| e.kind == Kind::ShutdownAsked && e.at <= at + SHUTDOWN_TAKES);
     let crashed = has(Kind::WentDown) || has(Kind::BlueScreen) || events.iter().any(|e| matches!(e.kind, Kind::Crashed(_) | Kind::Hung));
@@ -114,6 +117,9 @@ fn line(last: &Last, booted: Option<u64>, events: &[Event]) -> String {
         "ended without a word, its watchdog too"
     };
     let mut out = format!("[{at}] {what}\n");
+    if unread {
+        out.push_str("  the computer's own notes about it couldn't be read\n");
+    }
     if !last.state.is_empty() {
         out.push_str(&format!("  last frame: {}\n", last.state));
     }
@@ -152,41 +158,43 @@ fn booted_at() -> Option<u64> {
 }
 
 #[cfg(not(windows))]
-fn events_since(_at: u64) -> Vec<Event> {
-    Vec::new()
+fn events_since(_at: u64) -> Option<Vec<Event>> {
+    Some(Vec::new())
 }
 
-/// What Windows' event log has since then.
+/// What Windows' event log has since then (None = it gave no answer, asked twice: a computer that has just started is
+/// busy).
 #[cfg(windows)]
-fn events_since(at: u64) -> Vec<Event> {
-    let ago = unix_now().saturating_sub(at) * 1000;
+fn events_since(at: u64) -> Option<Vec<Event>> {
     let query = |log: &str, which: &str| {
-        let out = asked(log, &format!("*[System[({which}) and TimeCreated[timediff(@SystemTime) <= {ago}]]]"));
-        parse(&out)
+        let ask = || asked(log, &format!("*[System[({which}) and TimeCreated[timediff(@SystemTime) <= {}]]]", unix_now().saturating_sub(at) * 1000));
+        ask().or_else(ask).map(|out| parse(&out))
     };
-    let mut events = query("System", "EventID=41 or EventID=1001 or EventID=1074 or EventID=4101 or EventID=6008");
-    events.extend(query("Application", "EventID=1000 or EventID=1002"));
+    let mut events = query("System", "EventID=41 or EventID=1001 or EventID=1074 or EventID=4101 or EventID=6008")?;
+    events.extend(query("Application", "EventID=1000 or EventID=1002")?);
     events.sort_by_key(|e| e.at);
-    events
+    Some(events)
 }
 
-/// `wevtutil`'s answer ("" when it takes longer than 15 s).
+/// `wevtutil`'s answer (None when it fails or takes longer than 45 s).
 #[cfg(windows)]
-fn asked(log: &str, query: &str) -> String {
+fn asked(log: &str, query: &str) -> Option<String> {
     use std::io::Read as _;
     let child = crate::os::command("wevtutil").args(["qe", log, &format!("/q:{query}"), "/f:xml", "/c:50"]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn();
-    let Ok(mut child) = child else { return String::new() };
-    let Some(mut pipe) = child.stdout.take() else { return String::new() };
+    let mut child = child.ok()?;
+    let mut pipe = child.stdout.take()?;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
         let _ = pipe.read_to_end(&mut bytes);
         let _ = tx.send(bytes);
     });
-    let bytes = rx.recv_timeout(std::time::Duration::from_secs(15));
-    let _ = child.kill();
-    let _ = child.wait();
-    String::from_utf8_lossy(&bytes.unwrap_or_default()).into_owned()
+    let Ok(bytes) = rx.recv_timeout(std::time::Duration::from_secs(45)) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    };
+    child.wait().ok()?.success().then(|| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// The events in `wevtutil … /f:xml`. Only the kinds above, from the parts of Windows that mean them.
@@ -251,7 +259,7 @@ mod tests {
         let events = parse(&xml);
         assert_eq!(events.iter().map(|e| e.kind.clone()).collect::<Vec<_>>(), [Kind::WentDown, Kind::BlueScreen, Kind::Crashed(" in ig9icd64.dll (0xc0000005)".into())]);
         assert_eq!(events[2].at, AT + 1);
-        let text = line(&last(), Some(AT + 400), &events);
+        let text = line(&last(), Some(AT + 400), Some(&events));
         assert!(text.starts_with(&format!("[{AT}] ended together with the computer: Windows crashed\n")), "{text}");
         assert!(text.contains("ig9icd64.dll") && !text.contains("Jane") && !text.contains("JANE") && !text.contains(r"C:\"), "{text}");
         assert!(!super::super::only_session_ends(&text));
@@ -260,13 +268,22 @@ mod tests {
     #[test]
     fn a_shutdown_is_no_crash_and_the_rest_is_told_apart() {
         let asked = |after: u64| Event { at: AT + after, kind: Kind::ShutdownAsked };
-        assert!(super::super::only_session_ends(&line(&last(), Some(AT + 60), &[asked(3)])));
+        assert!(super::super::only_session_ends(&line(&last(), Some(AT + 60), Some(&[asked(3)]))));
         // Hours later, or after Phosphor crashed: that shutdown isn't what ended it.
-        assert!(!super::super::only_session_ends(&line(&last(), Some(AT), &[asked(7200)])));
-        assert!(!super::super::only_session_ends(&line(&last(), Some(AT + 60), &[Event { at: AT, kind: Kind::Crashed(String::new()) }, asked(3)])));
-        assert!(line(&last(), Some(AT + 60), &[]).contains("started again since"));
-        assert!(line(&last(), Some(AT - 60), &[]).contains("the computer kept running"));
-        assert!(!line(&last(), None, &[]).contains("computer"));
+        assert!(!super::super::only_session_ends(&line(&last(), Some(AT), Some(&[asked(7200)]))));
+        assert!(!super::super::only_session_ends(&line(&last(), Some(AT + 60), Some(&[Event { at: AT, kind: Kind::Crashed(String::new()) }, asked(3)]))));
+        assert!(line(&last(), Some(AT + 60), Some(&[])).contains("started again since"));
+        assert!(line(&last(), Some(AT - 60), Some(&[])).contains("the computer kept running"));
+        assert!(!line(&last(), None, Some(&[])).contains("computer"));
+    }
+
+    /// Nothing noted and nothing readable are told apart (and an end nobody can explain is still reported).
+    #[test]
+    fn notes_that_could_not_be_read_are_said() {
+        let unread = line(&last(), Some(AT + 60), None);
+        assert!(unread.contains("couldn't be read") && unread.contains("started again since"), "{unread}");
+        assert!(!super::super::only_session_ends(&unread));
+        assert!(!line(&last(), Some(AT + 60), Some(&[])).contains("couldn't be read"));
     }
 
     #[test]
@@ -293,7 +310,7 @@ mod tests {
     fn this_computer_answers() {
         let booted = booted_at().unwrap();
         assert!(booted > 1_600_000_000 && booted <= unix_now() + 1, "{booted}");
-        let events = events_since(unix_now() - 30 * 86_400);
+        let events = events_since(unix_now() - 30 * 86_400).expect("the system's notes can be read");
         println!("LAST_END started {}, {} events: {:?}", crate::backups::readable(booted), events.len(), events.iter().take(6).collect::<Vec<_>>());
         assert!(events.iter().all(|e| e.at <= unix_now() + 1));
     }

@@ -1891,7 +1891,10 @@ impl eframe::App for PhosphorApp {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let since = self.last_ui.0.elapsed().as_secs_f64();
-            let slot = self.state.render_rate.fps().map_or(1.0 / 120.0, |f| 1.0 / f as f64);
+            // (Nothing of Phosphor in sight: 60 a second is plenty for NDI, streams and lights.)
+            let unseen = ui.ctx().input(|i| i.viewport().minimized == Some(true) || i.viewport().occluded == Some(true)) && self.heartbeat.outputs == 0;
+            let most = if unseen { 60 } else { 120 };
+            let slot = 1.0 / self.state.render_rate.fps().map_or(most, |f| if unseen { f.min(most) } else { f }) as f64;
             if since < slot - 0.0015 {
                 std::thread::sleep(std::time::Duration::from_secs_f64(slot - since - 0.001));
             }

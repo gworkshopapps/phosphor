@@ -712,7 +712,11 @@ impl WgpuWinitRunning<'_> {
             };
             let mut raw_input = egui_winit.take_egui_input(window);
 
-            let show_ui = is_visible || is_viewport_or_descendant_visible(viewports, viewport_id);
+            // PHOSPHOR PATCH: the main window's interface runs on while nothing of Phosphor is in sight (it isn't
+            // painted): controllers, cues, autopilot, timelines, the remote and autosave live there. Upstream runs only
+            // `App::logic` then, so with the window minimized and no output window open (a show sent by NDI, Syphon, a
+            // stream or lights) a controller did nothing until the window came back (found 2026-12-26).
+            let show_ui = is_visible || viewport_id == ViewportId::ROOT || is_viewport_or_descendant_visible(viewports, viewport_id);
 
             integration.pre_update();
 
@@ -916,6 +920,9 @@ impl WgpuWinitRunning<'_> {
 
         if integration.should_close() {
             Ok(EventResult::CloseRequested)
+        } else if !is_visible && viewport_id == ViewportId::ROOT {
+            // PHOSPHOR PATCH: out of sight it always books its next tick, whatever was asked for (as above).
+            Ok(EventResult::RepaintAt(window_id, Instant::now() + super::run::INVISIBLE_WINDOW_REPAINT_INTERVAL))
         } else {
             Ok(EventResult::Wait)
         }
