@@ -693,7 +693,7 @@ pub fn bug_window(ctx: &egui::Context, st: &mut State) {
     crate::ui::tool_window(ctx, &format!("{} Report a Bug", icon::BUG), &mut open, &mut detached, 460.0, |ui| {
         ui.label("What happened, and what you were doing? One report per problem is perfect.");
         ui.add(egui::TextEdit::multiline(&mut st.bug.text).desired_rows(6).desired_width(f32::INFINITY).hint_text("e.g. Dragging a movie onto the Clips grid shows a black cell. Expected: the first frame."));
-        crate::ui::toggle(ui, &mut st.bug.include_diagnostics, "Include diagnostics (version, macOS, project shape, end of crash.log)");
+        crate::ui::toggle(ui, &mut st.bug.include_diagnostics, "Include diagnostics (version, system, project shape, end of crash.log)");
         #[cfg(not(target_arch = "wasm32"))]
         {
             let ready = crate::crash_report::endpoint().is_some();
@@ -743,7 +743,7 @@ pub fn bug_window(ctx: &egui::Context, st: &mut State) {
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(p) = crate::recovery::crash_log_path()
                 && p.exists()
-                && crate::ui::command(ui, format!("{} crash.log", icon::FILE_TEXT)).on_hover_text("Show the log file in the Finder").clicked()
+                && crate::ui::command(ui, format!("{} crash.log", icon::FILE_TEXT)).on_hover_text(crate::os::SHOW_IN).clicked()
             {
                 crate::os::reveal(&p);
             }

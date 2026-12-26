@@ -133,7 +133,7 @@ fn job_end(ui: &mut egui::Ui, p: &job::Progress, done: &str, note: Option<&str>)
     if let Some(e) = p.error.as_ref().filter(|_| !canceled) {
         ui.colored_label(WARN, e);
     }
-    let show = if cfg!(windows) { "Show in Explorer" } else { "Show in Finder" };
+    let show = crate::os::SHOW_IN;
     let answer = crate::ui::answers(ui, &crate::ui::Answers { main: Some("Close"), other: p.output.is_some().then_some(show), note, ..Default::default() });
     if answer == Some(crate::ui::Answer::Other)
         && let Some(out) = &p.output

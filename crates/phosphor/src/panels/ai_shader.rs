@@ -117,7 +117,7 @@ pub(crate) fn ai_shader_window(ctx: &egui::Context, st: &mut State) {
         match &key {
             Some(_) => {
                 crate::ui::toolbar(ui, |ui| {
-                    hint(ui, if std::env::var_os("ANTHROPIC_API_KEY").is_some() { "Using the key in ANTHROPIC_API_KEY." } else { "Your Anthropic API key is saved (Keychain)." });
+                    hint(ui, if std::env::var_os("ANTHROPIC_API_KEY").is_some() { "Using the key in ANTHROPIC_API_KEY." } else { "Your Anthropic API key is saved." });
                     if std::env::var_os("ANTHROPIC_API_KEY").is_none() && crate::ui::small_command(ui, "Forget it").clicked() {
                         (a.key, a.asking) = (None, Some(KeyAsk::start(Some(String::new()))));
                     }

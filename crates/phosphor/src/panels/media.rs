@@ -977,7 +977,7 @@ pub(crate) fn media_tile(
             ui.close();
         }
         #[cfg(target_os = "macos")]
-        if crate::ui::command(ui, label(icon::FOLDER_OPEN, "Reveal in Finder")).clicked() {
+        if crate::ui::command(ui, label(icon::FOLDER_OPEN, crate::os::SHOW_IN)).clicked() {
             crate::os::reveal(&item.path);
             ui.close();
         }

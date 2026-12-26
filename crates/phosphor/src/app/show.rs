@@ -68,7 +68,7 @@ impl PhosphorApp {
                                 crate::ui::help(ui, &format!("Copy it to the other Mac and double-click. First time macOS says it can't verify it: System Settings {} Privacy & Security {} Open Anyway.", icon::ARROW_RIGHT, icon::ARROW_RIGHT));
                             }
                             crate::ui::toolbar(ui, |ui| {
-                                if crate::ui::command(ui, label_text(icon::FOLDER_OPEN, if cfg!(windows) { "Show in Explorer" } else { "Show in Finder" })).clicked() {
+                                if crate::ui::command(ui, label_text(icon::FOLDER_OPEN, crate::os::SHOW_IN)).clicked() {
                                     crate::os::reveal(app);
                                 }
                                 if crate::ui::command(ui, "Export again").clicked() {

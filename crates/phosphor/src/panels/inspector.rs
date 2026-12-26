@@ -654,7 +654,7 @@ pub(crate) fn source_line(ui: &mut egui::Ui, layer: &LayerState, media: &LayerMe
                 if crate::media::present::file_present(&d) == Some(false) {
                     ui.colored_label(WARN, format!("{} missing", icon::WARNING)).on_hover_text("The file isn't at this path any more: File › Find Missing Media");
                 }
-                if crate::ui::small_command(ui, icon::FOLDER_OPEN).on_hover_text("Show in Finder").clicked() {
+                if crate::ui::small_command(ui, icon::FOLDER_OPEN).on_hover_text(crate::os::SHOW_IN).clicked() {
                     crate::os::reveal(std::path::Path::new(&d));
                 }
             }

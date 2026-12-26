@@ -151,7 +151,7 @@ pub(crate) fn file_info_window(ctx: &egui::Context, st: &mut State) {
                 st.notice = Some("File info copied".into());
             }
             #[cfg(target_os = "macos")]
-            if crate::ui::command(ui, crate::ui::label(icon::FOLDER_OPEN, "Reveal in Finder")).clicked() {
+            if crate::ui::command(ui, crate::ui::label(icon::FOLDER_OPEN, crate::os::SHOW_IN)).clicked() {
                 crate::os::reveal(&item.path);
             }
         });

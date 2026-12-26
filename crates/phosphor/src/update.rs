@@ -1039,7 +1039,7 @@ pub fn update_window(ctx: &egui::Context, up: &mut Updater) {
             Status::Downloaded(path) => {
                 ui.label("Downloaded. Phosphor isn't running from an app bundle, so drag the new app to Applications yourself.");
                 #[cfg(not(target_arch = "wasm32"))]
-                if crate::ui::answers(ui, &crate::ui::Answers { main: Some("Show in Finder"), ..Default::default() }).is_some() {
+                if crate::ui::answers(ui, &crate::ui::Answers { main: Some(crate::os::SHOW_IN), ..Default::default() }).is_some() {
                     crate::os::reveal(&path);
                 }
                 #[cfg(target_arch = "wasm32")]

@@ -567,7 +567,7 @@ fn ai_assistants(ui: &mut egui::Ui, control: &mut crate::control::ControlHub) {
                 let config = serde_json::json!({ "mcpServers": { "phosphor": { "command": exe, "args": ["--mcp"] } } });
                 ui.ctx().copy_text(serde_json::to_string_pretty(&config).unwrap_or_default());
             }
-            if crate::ui::command(ui, "Add phosphor command").on_hover_text("So a terminal knows phosphor (the Mac asks for your password once)").clicked() {
+            if crate::ui::command(ui, "Add phosphor command").on_hover_text(if cfg!(target_os = "macos") { "So a terminal knows phosphor (the Mac asks for your password once)" } else { "So a terminal knows phosphor" }).clicked() {
                 crate::cli::install_command();
             }
             help(ui, "AI assistants can list Phosphor's controls, set them and look at the output (while the Session is on). In a terminal: phosphor ctl list, phosphor ctl set /phosphor/master 0.5, phosphor ctl clip 1 2. Both talk to Phosphor over OSC on this computer, like TouchOSC.");

@@ -333,7 +333,7 @@ impl PhosphorApp {
                             }
                             if let Some(path) = &card.path {
                                 r.right_menu(|ui| {
-                                    if crate::ui::menu_item(ui, true, "Show in Finder", "").clicked() {
+                                    if crate::ui::menu_item(ui, true, crate::os::SHOW_IN, "").clicked() {
                                         pick = Some(Pick::Reveal(path.clone()));
                                         ui.close();
                                     }

@@ -3,7 +3,9 @@
 //! #489, 2026-12-24). The next start asks the system what happened and adds it to crash.log, before its report goes.
 //! Only what kind of event and when: never a computer's or a person's name, or a path.
 
-use super::{beat_state, log_line, logged_since, unix_now};
+#[cfg(any(windows, test))]
+use super::unix_now;
+use super::{beat_state, log_line, logged_since};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 

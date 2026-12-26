@@ -24,7 +24,7 @@ impl PhosphorApp {
             ui.add_space(6.0);
             crate::ui::hint(ui, safe.copy.to_string_lossy());
             ui.add_space(6.0);
-            if crate::ui::command(ui, crate::ui::label(icon::FOLDER_OPEN, if cfg!(windows) { "Show in Explorer" } else { "Show in Finder" })).clicked() {
+            if crate::ui::command(ui, crate::ui::label(icon::FOLDER_OPEN, crate::os::SHOW_IN)).clicked() {
                 crate::os::reveal(&safe.copy);
             }
         });

@@ -61,6 +61,15 @@ pub fn open_url_in(browser: &str, url: &str) {
     open(url);
 }
 
+/// What a button for `reveal` says, in this system's own words.
+pub const SHOW_IN: &str = if cfg!(target_os = "macos") {
+    "Show in Finder"
+} else if cfg!(windows) {
+    "Show in Explorer"
+} else {
+    "Show in its folder"
+};
+
 /// Shows a file selected in its folder.
 pub fn reveal(path: impl AsRef<Path>) {
     let p = path.as_ref();
