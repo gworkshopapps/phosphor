@@ -22,6 +22,15 @@
   #dot { width:9px; height:9px; border-radius:50%; background:var(--warn); }
   #dot.on { background:var(--acc); }
   header .sp { flex:1; }
+  #bpm { white-space:nowrap; }
+  /* A phone held upright: the name and the tempo on one row, the buttons in equal parts under it. In one row they ran
+     past the edge and the whole page slid sideways. */
+  @media (max-width:640px) {
+    header { flex-wrap:wrap; row-gap:5px; }
+    header #status { flex:1 1 0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    header .sp { order:1; flex:0 0 100%; height:0; }
+    header button { order:2; flex:1 1 0; min-width:0; padding:10px 4px; }
+  }
   button { background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:10px; padding:10px 14px; font:inherit; touch-action:manipulation; }
   button.on { background:#1d3a2a; border-color:var(--acc); color:var(--acc); }
   button.big { font-weight:600; }
