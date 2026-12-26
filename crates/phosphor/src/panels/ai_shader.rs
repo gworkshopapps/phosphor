@@ -1,7 +1,7 @@
 //! "Describe it…" (Shader Editor): say what the shader should look like and the AI writes it (`crate::ai_shader`).
 //! The new shader opens in the editor like any other; "Change the open shader" rewrites the one you're editing.
 
-use crate::ai_shader::{Job, Status};
+use crate::ai_shader::{Job, KeyAsk, Status};
 
 use super::*;
 
@@ -22,6 +22,8 @@ pub struct AiShader {
     make: Option<Make>,
     /// The saved key, looked up once when the window opens (`None` = not looked yet).
     key: Option<Option<String>>,
+    /// The key being looked up, saved or removed.
+    asking: Option<KeyAsk>,
     /// Typed into the key field.
     new_key: String,
     key_error: Option<String>,
@@ -67,7 +69,19 @@ pub(crate) fn ai_shader_window(ctx: &egui::Context, st: &mut State) {
     if !a.open {
         return;
     }
-    let key = a.key.get_or_insert_with(crate::ai_shader::load_key).clone();
+    if a.key.is_none() {
+        match a.asking.get_or_insert_with(|| KeyAsk::start(None)).poll() {
+            Some((key, error)) => {
+                if key.is_some() && error.is_none() {
+                    a.new_key.clear();
+                }
+                (a.key, a.key_error, a.asking) = (Some(key), error, None);
+            }
+            None => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
+        }
+    }
+    let looking = a.key.is_none();
+    let key = a.key.clone().flatten();
     let mut open = true;
     crate::ui::dialog(ctx, label(icon::MAGIC_WAND, "Describe a shader")).open(&mut open).default_width(480.0).help("Say what it should look like and the AI writes it: a new effect or source, or a change to the shader you have open. It opens in the Shader Editor, every slider ready to map.").show(ctx, |ui| {
         let mut options = vec![(Make::Effect, "New effect".to_string()), (Make::Generator, "New source".to_string())];
@@ -105,23 +119,18 @@ pub(crate) fn ai_shader_window(ctx: &egui::Context, st: &mut State) {
                 crate::ui::toolbar(ui, |ui| {
                     hint(ui, if std::env::var_os("ANTHROPIC_API_KEY").is_some() { "Using the key in ANTHROPIC_API_KEY." } else { "Your Anthropic API key is saved (Keychain)." });
                     if std::env::var_os("ANTHROPIC_API_KEY").is_none() && crate::ui::small_command(ui, "Forget it").clicked() {
-                        a.key_error = crate::ai_shader::store_key("").err();
-                        a.key = None;
+                        (a.key, a.asking) = (None, Some(KeyAsk::start(Some(String::new()))));
                     }
                 });
+            }
+            None if looking => {
+                hint(ui, "Looking…");
             }
             None => {
                 ui.horizontal(|ui| {
                     crate::ui::password_field(ui, &mut a.new_key, "sk-ant-…", 300.0);
                     if crate::ui::command_if(ui, !a.new_key.trim().is_empty(), "Save key").clicked() {
-                        match crate::ai_shader::store_key(a.new_key.trim()) {
-                            Ok(()) => {
-                                a.new_key.clear();
-                                a.key_error = None;
-                                a.key = None;
-                            }
-                            Err(e) => a.key_error = Some(e),
-                        }
+                        (a.key, a.asking) = (None, Some(KeyAsk::start(Some(a.new_key.trim().to_string()))));
                     }
                     help(
                         ui,

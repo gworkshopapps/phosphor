@@ -116,22 +116,50 @@ fn software_candidates(codec: Codec) -> &'static [Encoder] {
 /// The Mac's encoders. H.264 and HEVC are always there; VideoToolbox's ProRes isn't on every Mac (GitHub's virtual
 /// Macs refuse it: "Error while opening encoder", and the recording ended with nothing in it), so it is test-encoded
 /// once, the first time ProRes is asked for, and FFmpeg's own ProRes encoder is used where it doesn't work.
-fn mac_encoder(codec: Codec) -> Encoder {
+fn mac_encoder(codec: Codec, most: Duration) -> Encoder {
     match codec {
         Codec::H264 => VT_H264,
         Codec::Hevc => VT_HEVC,
         Codec::ProRes => {
-            static VT_PRORES_WORKS: OnceLock<bool> = OnceLock::new();
-            let works_here = *VT_PRORES_WORKS.get_or_init(|| {
-                let ok = crate::stream::ffmpeg_path().is_none_or(|ffmpeg| works(&ffmpeg, &VT_PRORES, &[]));
-                if !ok {
-                    log::info!("ProRes encoder: VideoToolbox can't make ProRes here, using {} ({})", PRORES_KS.name, PRORES_KS.by);
-                }
-                ok
-            });
+            let works_here = prores_within(most);
             if works_here { VT_PRORES } else { PRORES_KS }
         }
     }
+}
+
+static VT_PRORES_WORKS: OnceLock<bool> = OnceLock::new();
+
+/// Mac: can VideoToolbox make ProRes here? Tried once, on a thread of its own; no answer within `most` = not for now.
+fn prores_within(most: Duration) -> bool {
+    static TRYING: AtomicBool = AtomicBool::new(false);
+    if !TRYING.swap(true, Ordering::SeqCst) {
+        let _ = std::thread::Builder::new().name("prores-try".into()).spawn(|| {
+            let ok = crate::stream::ffmpeg_path().is_none_or(|ffmpeg| works(&ffmpeg, &VT_PRORES, &[]));
+            if !ok {
+                log::info!("ProRes encoder: VideoToolbox can't make ProRes here, using {} ({})", PRORES_KS.name, PRORES_KS.by);
+            }
+            let _ = VT_PRORES_WORKS.set(ok);
+        });
+    }
+    answer_within(&VT_PRORES_WORKS, most).unwrap_or(false)
+}
+
+fn answer_within(answer: &OnceLock<bool>, most: Duration) -> Option<bool> {
+    let until = Instant::now() + most;
+    while answer.get().is_none() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    answer.get().copied()
+}
+
+#[cfg(test)]
+#[test]
+fn an_encoder_that_hangs_is_not_waited_for_long() {
+    let (answer, began) = (OnceLock::new(), Instant::now());
+    assert_eq!(answer_within(&answer, Duration::from_millis(50)), None);
+    assert!(began.elapsed() < Duration::from_secs(5));
+    let _ = answer.set(true);
+    assert_eq!(answer_within(&answer, Duration::ZERO), Some(true));
 }
 
 /// What the look found, per codec: (hardware that worked, software this FFmpeg has).
@@ -222,7 +250,8 @@ fn works(ffmpeg: &str, e: &Encoder, extra: &[&str]) -> bool {
 /// software encoder (Mac: VideoToolbox). `baseline` = only one that can make H.264 Baseline (WebRTC).
 pub fn pick(codec: Codec, baseline: bool) -> Encoder {
     if cfg!(target_os = "macos") {
-        return mac_encoder(codec);
+        // (A test encode takes a tenth of a second or two; a video system that hangs holds the show up no longer than this.)
+        return mac_encoder(codec, Duration::from_secs(1));
     }
     warm();
     let i = codec.index();
@@ -237,7 +266,7 @@ pub fn pick(codec: Codec, baseline: bool) -> Encoder {
 /// The encoder for an offline job (file conversion): VideoToolbox on the Mac, else FFmpeg's software encoder
 /// (it has every setting, and nothing waits on its speed).
 pub fn offline(codec: Codec) -> Encoder {
-    if cfg!(target_os = "macos") { mac_encoder(codec) } else { software_candidates(codec)[0] }
+    if cfg!(target_os = "macos") { mac_encoder(codec, Duration::from_secs(TEST_SECS + 2)) } else { software_candidates(codec)[0] }
 }
 
 /// What a live `codec` encode runs on, for the panels (the Mac's says it in words of its own) ("H.264 on the graphics card (NVIDIA)"; "…" while looking).

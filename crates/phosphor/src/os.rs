@@ -47,7 +47,14 @@ pub fn open_url_in(browser: &str, url: &str) {
             "edge" => "Microsoft Edge",
             _ => "",
         };
-        if !app.is_empty() && Command::new("open").args(["-a", app, url]).status().is_ok_and(|s| s.success()) {
+        if !app.is_empty() {
+            // (macOS may take its time, or ask something first: not the window's.)
+            let url = url.to_string();
+            let _ = std::thread::Builder::new().name("open-link".into()).spawn(move || {
+                if !Command::new("open").args(["-a", app, &url]).status().is_ok_and(|s| s.success()) {
+                    open(&url);
+                }
+            });
             return;
         }
     }

@@ -50,6 +50,58 @@ fn stored_key() -> Option<String> {
     std::fs::read_to_string(key_file()?).ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty())
 }
 
+/// The key being looked up or saved, on a thread of its own: macOS may ask for the keychain's password first, and the
+/// show went on standing still until somebody answered.
+pub struct KeyAsk(mpsc::Receiver<KeyAnswer>);
+
+/// The key saved now, and what went wrong with saving or removing it.
+pub type KeyAnswer = (Option<String>, Option<String>);
+
+impl KeyAsk {
+    /// Saves `new` first, if given (an empty one removes the key).
+    pub fn start(new: Option<String>) -> Self {
+        Self::on_a_thread(move || {
+            let error = new.and_then(|k| store_key(&k).err());
+            (load_key(), error)
+        })
+    }
+
+    fn on_a_thread(work: impl FnOnce() -> KeyAnswer + Send + 'static) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let _ = std::thread::Builder::new().name("ai-key".into()).spawn(move || drop(tx.send(work())));
+        Self(rx)
+    }
+
+    /// The answer, once it's in (never waits).
+    pub fn poll(&self) -> Option<KeyAnswer> {
+        match self.0.try_recv() {
+            Ok(answer) => Some(answer),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some((None, None)),
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_keychain_that_asks_first_holds_nothing_up() {
+    use std::time::{Duration, Instant};
+    let (answer, asked) = mpsc::channel::<()>();
+    let ask = KeyAsk::on_a_thread(move || {
+        let _ = asked.recv();
+        (Some("the key".into()), None)
+    });
+    assert_eq!(ask.poll(), None, "nobody answered yet");
+    answer.send(()).unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    let mut got = None;
+    while got.is_none() && Instant::now() < until {
+        got = ask.poll();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(got, Some((Some("the key".into()), None)));
+}
+
 /// Saves the key (an empty one removes it). On the Mac it goes to the Keychain, written through the tool's stdin so
 /// it never shows in a process list.
 pub fn store_key(key: &str) -> Result<(), String> {

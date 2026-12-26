@@ -9,7 +9,7 @@
 //! worker thread.
 
 use std::ffi::{CString, c_void};
-use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
 
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
@@ -265,6 +265,8 @@ struct Running {
 #[derive(Default)]
 pub struct Spout {
     running: Option<Running>,
+    /// One being made, and its answer (making a Direct3D device can take seconds: nobody waits for it).
+    starting: Option<(Running, Receiver<Result<(), String>>)>,
     pacer: crate::pacing::FramePacer,
     pub error: Option<String>,
 }
@@ -278,10 +280,19 @@ impl Spout {
         self.running.as_ref().map(|r| r.name.as_str())
     }
 
-    /// Starts or stops the sender to match the setting.
+    /// Starts or stops the sender to match the setting (each frame: a sender being made is taken when it's ready).
     pub fn sync(&mut self, enabled: bool, name: &str) {
         if !enabled {
-            self.running = None;
+            (self.running, self.starting) = (None, None);
+            return;
+        }
+        if let Some((r, answer)) = self.starting.take_if(|(r, _)| r.name == name) {
+            match answer.try_recv() {
+                Ok(Ok(())) => self.running = Some(r),
+                Ok(Err(e)) => self.error = Some(e),
+                Err(TryRecvError::Empty) => self.starting = Some((r, answer)),
+                Err(TryRecvError::Disconnected) => self.error = Some("Spout didn't start".into()),
+            }
             return;
         }
         if self.running.as_ref().is_some_and(|r| r.name == name) || self.error.is_some() {
@@ -310,14 +321,8 @@ impl Spout {
             self.error = Some(e.to_string());
             return;
         }
-        match ready_rx.recv_timeout(std::time::Duration::from_secs(5)) {
-            Ok(Ok(())) => {
-                self.error = None;
-                self.running = Some(Running { name: name.to_string(), tx });
-            }
-            Ok(Err(e)) => self.error = Some(e),
-            Err(_) => self.error = Some("Spout didn't start".into()),
-        }
+        self.running = None;
+        self.starting = Some((Running { name: name.to_string(), tx }, ready_rx));
     }
 
     /// Lets the setting be retried after an error (the panel's toggle).
@@ -350,6 +355,24 @@ mod tests {
         write_names(&mut block, &["Resolume".into(), "Phosphor".into(), "Phosphor".into()]);
         assert_eq!(read_names(&block), vec!["Phosphor".to_string(), "Resolume".to_string()]);
         assert_eq!(block[NAME_LEN * 2], 0, "an empty slot ends the list");
+    }
+
+    /// Switching it on never waits for the sender to be made, and it's there soon after.
+    #[test]
+    fn switching_on_does_not_wait() {
+        use std::time::{Duration, Instant};
+        let name = format!("Phosphor start test {}", std::process::id());
+        let mut s = Spout::default();
+        s.sync(true, &name);
+        assert!(!s.running() && s.starting.is_some(), "taken a frame later, not waited for");
+        let until = Instant::now() + Duration::from_secs(30);
+        while s.starting.is_some() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+            s.sync(true, &name);
+        }
+        assert!(s.running() || s.error.is_some());
+        s.sync(false, &name);
+        assert!(!s.running() && s.starting.is_none());
     }
 
     /// The real thing on Windows: publish a frame and read the shared blocks back the way a receiver does,

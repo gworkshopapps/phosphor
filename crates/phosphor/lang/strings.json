@@ -5569,6 +5569,7 @@
 "the graphics driver stopped answering and was restarted",
 "the input stopped (unplugged or closed?)",
 "the interface stopped",
+"the key",
 "the laser file has no frames",
 "the leader's project didn't load: {0}",
 "the leader's session has a password: type it here",
