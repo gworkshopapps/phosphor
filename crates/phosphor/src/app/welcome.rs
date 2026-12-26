@@ -86,3 +86,36 @@ impl PhosphorApp {
         }
     }
 }
+
+/// The windows a start can open by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StartWindow {
+    Welcome,
+    ProblemReports,
+    Account,
+}
+
+/// Which of them shows now: one at a time, the next once the one before is closed.
+pub(crate) fn start_window(welcome_open: bool, notice_seen: bool, account_hello: bool) -> Option<StartWindow> {
+    if welcome_open {
+        Some(StartWindow::Welcome)
+    } else if !notice_seen {
+        Some(StartWindow::ProblemReports)
+    } else {
+        account_hello.then_some(StartWindow::Account)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{StartWindow, start_window};
+
+    /// The first start opened three windows over each other (2026-12-25).
+    #[test]
+    fn a_start_shows_one_window_at_a_time() {
+        assert_eq!(start_window(true, false, true), Some(StartWindow::Welcome));
+        assert_eq!(start_window(false, false, true), Some(StartWindow::ProblemReports), "after the welcome card");
+        assert_eq!(start_window(false, true, true), Some(StartWindow::Account), "after both");
+        assert_eq!(start_window(false, true, false), None);
+    }
+}

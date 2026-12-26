@@ -128,7 +128,7 @@ impl PhosphorApp {
         crate::panels::ai_shader_window(&ctx, &mut self.state);
         // Once: what Phosphor sends by itself, with Keep sharing / Turn off.
         // (After the welcome card, not over it: one window at a time at the first start.)
-        if !self.welcome_open {
+        if super::welcome::start_window(self.welcome_open, self.state.bug.notice_seen, false) != Some(super::welcome::StartWindow::Welcome) {
             crate::support::privacy_notice(&ctx, &mut self.state, self.bench.is_some());
         }
         // Something dropped onto a slice on the mapping canvas: a file or input gets a layer of its own there, a

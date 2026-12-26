@@ -52,10 +52,9 @@ impl State {
     /// The file window for recorder `i` closed with `path` (None = canceled): the recording starts if Record asked for it.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn recorder_named(&mut self, i: usize, path: Option<String>, now: f64) {
-        let start = self.record_when_named.take() == Some(i);
-        let (Some(path), Some(r)) = (path, self.recorders.get_mut(i)) else { return };
-        r.settings.file_path = path;
-        if start && !r.running() {
+        let asked = self.record_when_named.take();
+        let Some(r) = self.recorders.get_mut(i) else { return };
+        if take_name(&mut r.settings, asked == Some(i), path) && !r.running() {
             self.recorder_toggle(i, now);
         }
     }
@@ -70,5 +69,30 @@ impl State {
     /// The recorders' settings, to remember between runs.
     pub(crate) fn recorder_settings(&self) -> Vec<StreamSettings> {
         self.recorders.iter().map(|r| r.settings.clone()).collect()
+    }
+}
+
+/// The file picked for a recorder (None = canceled, its file stays as it was). True = Record asked for it: start now.
+#[cfg(not(target_arch = "wasm32"))]
+fn take_name(settings: &mut StreamSettings, record_asked: bool, path: Option<String>) -> bool {
+    let Some(path) = path else { return false };
+    settings.file_path = path;
+    record_asked
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::{new_settings, take_name};
+
+    /// Record without a file asks for one and then records; choosing a file by itself records nothing.
+    #[test]
+    fn record_starts_once_its_file_is_named() {
+        let mut s = new_settings();
+        assert!(s.file_path.is_empty(), "a new recorder has no file: Record asks for one");
+        assert!(!take_name(&mut s, true, None) && s.file_path.is_empty(), "canceled: nothing starts");
+        assert!(take_name(&mut s, true, Some("take.mp4".into())), "named: it records");
+        assert_eq!(s.file_path, "take.mp4");
+        assert!(!take_name(&mut s, false, Some("other.mp4".into())), "only another file picked");
+        assert_eq!(s.file_path, "other.mp4");
     }
 }
