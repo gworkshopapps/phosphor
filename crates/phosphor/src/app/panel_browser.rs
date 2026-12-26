@@ -57,7 +57,7 @@ impl PhosphorApp {
                 crate::ui::heading(ui, "Open here");
                 for (t, floating, showing) in &here {
                     crate::ui::toolbar(ui, |ui| {
-                        let where_ = if *floating { "floating" } else { "docked" };
+                        let where_ = if *floating { "Floating" } else { "Docked" };
                         let text = RichText::new(format!("{}  ", name(&self.state, *t))).color(if *showing { crate::theme::accent() } else { ui.visuals().text_color() });
                         if crate::ui::pick_item(ui, *showing, text).on_hover_text("Show it (in front, on screen)").clicked() {
                             acts.push(Act::Show(*t));

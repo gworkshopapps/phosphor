@@ -194,31 +194,33 @@ pub(crate) fn transport_bar(ui: &mut egui::Ui, st: &mut State) {
             ui.colored_label(accent(), format!("{} queued", st.pending_triggers.len()));
         }
         ui.separator();
-        ui.label(RichText::new("Bank").small());
         // At least A–D; more when the columns need them (imported projects can have hundreds).
         let banks = st.comp.clip_columns.div_ceil(CLIP_PAGE_SIZE).max(4);
         st.clip_page = st.clip_page.min(banks - 1);
-        if banks <= 8 {
-            for i in 0..banks {
-                if crate::ui::pick_item(ui, st.clip_page == i, bank_name(i)).clicked() {
-                    st.clip_page = i;
-                }
-            }
-        } else {
-            if crate::ui::small_command(ui, icon::CARET_LEFT).clicked() {
-                st.clip_page = st.clip_page.saturating_sub(1);
-            }
-            crate::ui::dropdown(ui, "clip_bank", 60.0).selected_text(bank_name(st.clip_page)).height(400.0).show_ui(ui, |ui| {
+        crate::ui::together(ui, "bank", |ui| {
+            ui.label(RichText::new("Bank").small());
+            if banks <= 8 {
                 for i in 0..banks {
-                    let first = i * CLIP_PAGE_SIZE + 1;
-                    crate::ui::pick_value(ui, &mut st.clip_page, i, format!("{}  ({first}–{})", bank_name(i), first + CLIP_PAGE_SIZE - 1));
+                    if crate::ui::pick_item(ui, st.clip_page == i, bank_name(i)).clicked() {
+                        st.clip_page = i;
+                    }
                 }
-            });
-            if crate::ui::small_command(ui, icon::CARET_RIGHT).clicked() {
-                st.clip_page = (st.clip_page + 1).min(banks - 1);
+            } else {
+                if crate::ui::small_command(ui, icon::CARET_LEFT).clicked() {
+                    st.clip_page = st.clip_page.saturating_sub(1);
+                }
+                crate::ui::dropdown(ui, "clip_bank", 60.0).selected_text(bank_name(st.clip_page)).height(400.0).show_ui(ui, |ui| {
+                    for i in 0..banks {
+                        let first = i * CLIP_PAGE_SIZE + 1;
+                        crate::ui::pick_value(ui, &mut st.clip_page, i, format!("{}  ({first}–{})", bank_name(i), first + CLIP_PAGE_SIZE - 1));
+                    }
+                });
+                if crate::ui::small_command(ui, icon::CARET_RIGHT).clicked() {
+                    st.clip_page = (st.clip_page + 1).min(banks - 1);
+                }
+                hint(ui, format!("/ {banks}"));
             }
-            hint(ui, format!("of {banks}"));
-        }
+        });
         ui.separator();
         if crate::ui::command(ui, label(icon::PLUS, "Column")).clicked() {
             st.comp.clip_columns += 1;

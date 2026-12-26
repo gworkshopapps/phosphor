@@ -377,7 +377,7 @@ fn tiles_view(ui: &mut egui::Ui, st: &mut State) {
             if o.mapping.active() {
                 ui.label(RichText::new(format!("{} mapped", icon::PROJECTOR_SCREEN)).small().color(accent()));
             }
-            let goes = if open { "window open".to_string() } else if screen.is_empty() { "not shown".to_string() } else { format!("to {screen}") };
+            let goes = if open { "window open".to_string() } else if screen.is_empty() { "not shown".to_string() } else { format!("{} {screen}", icon::ARROW_RIGHT) };
             hint(ui, goes);
         });
         // The frame is the output's own shape, under its name (the whole cell painted black read as a letterboxed

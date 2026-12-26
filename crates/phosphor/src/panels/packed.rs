@@ -114,7 +114,7 @@ fn job_row(ui: &mut egui::Ui, p: &job::Progress) -> bool {
     ui.label(&p.step);
     match p.fraction() {
         Some(f) => {
-            ui.add(crate::ui::meter(f).desired_width(360.0).text(format!("{} of {}", size_text(p.bytes), size_text(p.total))));
+            ui.add(crate::ui::meter(f).desired_width(360.0).text(format!("{} / {}", size_text(p.bytes), size_text(p.total))));
         }
         None => {
             ui.spinner();
@@ -124,10 +124,11 @@ fn job_row(ui: &mut egui::Ui, p: &job::Progress) -> bool {
 }
 
 /// How a finished job ended: what it made (with a Finder button), or why it didn't. True = closed.
+/// `done`: "Saved: {}", with the file's name in it (whole, so it can be translated).
 fn job_end(ui: &mut egui::Ui, p: &job::Progress, done: &str, note: Option<&str>) -> bool {
     let canceled = p.error.as_deref() == Some(job::CANCELED);
     if let Some(out) = p.output.as_ref().filter(|_| !canceled) {
-        ui.label(egui::RichText::new(format!("{} {done}: {}", icon::CHECK_CIRCLE, out.file_name().unwrap_or_default().to_string_lossy())).strong().color(accent()));
+        ui.label(egui::RichText::new(format!("{} {}", icon::CHECK_CIRCLE, done.replace("{}", &out.file_name().unwrap_or_default().to_string_lossy()))).strong().color(accent()));
     }
     if let Some(e) = p.error.as_ref().filter(|_| !canceled) {
         ui.colored_label(WARN, e);
@@ -207,7 +208,7 @@ fn saving_window(ctx: &egui::Context, st: &mut State) {
             }
         } else {
             let note = "Copy this one file to the other computer and open it there with File › Open (or drop it on Phosphor): it unpacks into a folder and the show opens with its media.";
-            close = job_end(ui, &p, "Saved", p.output.is_some().then_some(note));
+            close = job_end(ui, &p, "Saved: {}", p.output.is_some().then_some(note));
         }
     });
     if close {
@@ -259,7 +260,7 @@ fn opening_window(ctx: &egui::Context, st: &mut State) {
                     job::cancel(j);
                 }
             }
-            Some(p) => close = job_end(ui, p, if trace { "Made" } else { "Unpacked" }, None),
+            Some(p) => close = job_end(ui, p, if trace { "Made: {}" } else { "Unpacked: {}" }, None),
         }
     });
     if change {
@@ -313,7 +314,7 @@ fn sending_window(ctx: &egui::Context, st: &mut State) {
             }
             // (The pack was a temporary file: nothing to show in the Finder.)
             let ended = job::Progress { output: None, ..p.clone() };
-            close = job_end(ui, &ended, "Sent", None);
+            close = job_end(ui, &ended, "Sent: {}", None);
         }
     });
     if close {
@@ -346,7 +347,7 @@ fn receiving_window(ctx: &egui::Context, st: &mut State) {
                 job::cancel(j);
             }
         } else {
-            close = job_end(ui, &p, "Received", None);
+            close = job_end(ui, &p, "Received: {}", None);
         }
     });
     if close {

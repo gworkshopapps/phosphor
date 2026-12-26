@@ -129,7 +129,7 @@ pub(crate) fn ai_shader_window(ctx: &egui::Context, st: &mut State) {
             None => {
                 ui.horizontal(|ui| {
                     crate::ui::password_field(ui, &mut a.new_key, "sk-ant-…", 300.0);
-                    if crate::ui::command_if(ui, !a.new_key.trim().is_empty(), "Save key").clicked() {
+                    if crate::ui::command_if(ui, !a.new_key.trim().is_empty(), "Save API key").clicked() {
                         (a.key, a.asking) = (None, Some(KeyAsk::start(Some(a.new_key.trim().to_string()))));
                     }
                     help(

@@ -933,14 +933,6 @@ impl State {
         }
     }
 
-    /// A project file's text (a compressed backup copy too: `project_files::read_project`).
-    fn read_project_text(path: &str) -> Result<String, String> {
-        #[cfg(not(target_arch = "wasm32"))]
-        return crate::project_files::read_project(std::path::Path::new(path)).map_err(|e| e.to_string());
-        #[cfg(target_arch = "wasm32")]
-        return std::fs::read_to_string(path).map_err(|e| e.to_string());
-    }
-
     /// Opens the project at `path`; false when it couldn't be (said in the notice).
     pub fn open_project_file(&mut self, path: &str) -> bool {
         // A drive that came back under another name ("_FOOTAGE 1"): the project is opened from where it is now.
@@ -948,7 +940,7 @@ impl State {
         #[cfg(not(target_arch = "wasm32"))]
         let crate::project_files::Look { moved, there, text } = crate::project_files::look(path, crate::media::drive::OPEN_WAIT);
         #[cfg(target_arch = "wasm32")]
-        let (moved, there, text): (Option<String>, bool, _) = (None, true, Self::read_project_text(path));
+        let (moved, there, text): (Option<String>, bool, _) = (None, true, std::fs::read_to_string(path).map_err(|e| e.to_string()));
         if moved.is_some() {
             self.recent.retain(|p| p != path);
         }

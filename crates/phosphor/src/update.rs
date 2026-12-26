@@ -465,7 +465,8 @@ impl Updater {
     }
 
     /// Top bar: a button only while an update is waiting.
-    pub fn top_bar_button(&mut self, ui: &mut egui::Ui) {
+    /// `small`: no room for its words, the icon alone (they're in its hover text).
+    pub fn top_bar_button(&mut self, ui: &mut egui::Ui, small: bool) {
         let text = match &self.status {
             Status::Ready(_) => Some(format!("{} Relaunch to update", icon::ARROW_CLOCKWISE)),
             Status::Downloaded(_) => Some(format!("{} Update", icon::ARROW_CIRCLE_UP)),
@@ -478,6 +479,7 @@ impl Updater {
         // (Neutral while there's only news, not the accent: green means on / playing / go. Installed and waiting
         // for a relaunch IS a go, and was hard to tell from the news; owner 2026-11-30.)
         let fill = if matches!(self.status, Status::Ready(_)) { crate::theme::accent() } else { crate::theme::ON_PICTURE };
+        let text = text.map(|t| if small { t.chars().take(1).collect() } else { t });
         if let Some(text) = text
             && ui
                 .add(crate::ui::callout(text, fill))

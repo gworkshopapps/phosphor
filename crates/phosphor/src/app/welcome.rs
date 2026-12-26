@@ -11,13 +11,14 @@ impl PhosphorApp {
         let mut open = true;
         let mut pick: Option<usize> = None;
         crate::ui::dialog(ctx, "New from a template").resizable(false).open(&mut open).show(ctx, |ui| {
-            ui.set_width(420.0);
+            ui.set_width(480.0);
             for (k, (name, about, _)) in phosphor_engine::TEMPLATES.iter().enumerate() {
                 ui.horizontal(|ui| {
                     if crate::ui::wide_button(ui, *name, 130.0).clicked() {
                         pick = Some(k);
                     }
-                    crate::ui::hint(ui, *about);
+                    // (Whole: cut with "…" it said nothing about what you get.)
+                    crate::ui::empty_note(ui, about);
                 });
             }
             crate::ui::hint(ui, "It replaces the project open now (you're asked first when that has unsaved changes).");

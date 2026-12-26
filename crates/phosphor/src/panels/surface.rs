@@ -133,8 +133,10 @@ fn surface_page(ui: &mut egui::Ui, st: &mut State, only: Option<usize>) {
             crate::ui::text_field(ui, &mut st.comp.surface.osc_host, "IP, e.g. 192.168.1.20", Some(110.0))
                 .on_hover_text("Widgets with a Send OSC address send their values here (another app on this computer: 127.0.0.1). Empty = off.");
             guarded!(ui, st.comp.surface.osc_port, egui::DragValue::new(&mut st.comp.surface.osc_port).range(1..=65535)).on_hover_text("Port the other app listens on");
-            ui.label(RichText::new("Columns").small().color(crate::theme::weak()));
-            guarded!(ui, st.comp.surface.columns, egui::DragValue::new(&mut st.comp.surface.columns).range(4..=32));
+            crate::ui::together(ui, "columns", |ui| {
+                ui.label(RichText::new("Columns").small().color(crate::theme::weak()));
+                guarded!(ui, st.comp.surface.columns, egui::DragValue::new(&mut st.comp.surface.columns).range(4..=32));
+            });
             help(ui, &format!("Drag to move · corner to resize · Shift-click or drag a band on empty space to select several (they move together) · right-click for more · Delete, arrows, {} / D / C / V / L (lock)", crate::menu::with_command("A")));
         } else if st.comp.surface.on_page().next().is_none() {
             crate::ui::empty_note(ui, "Empty. Turn on Edit and add buttons, faders and pads.");

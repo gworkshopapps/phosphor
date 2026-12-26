@@ -30,6 +30,23 @@ pub(crate) fn toolbar<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R
     .inner
 }
 
+/// Things in a `toolbar` that only make sense side by side (a word and its choices): they go to the next line as one,
+/// never the last one alone. Their width is the one they had last frame.
+pub(crate) fn together<R>(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let key = ui.id().with(("together", id));
+    let wide: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(0.0);
+    if ui.available_size_before_wrap().x < wide && wide <= ui.max_rect().width() {
+        ui.end_row();
+    }
+    let r = ui.horizontal(add);
+    let now = r.response.rect.width();
+    if (now - wide).abs() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(key, now));
+        ui.ctx().request_repaint();
+    }
+    r.inner
+}
+
 /// How wide each tile of a wrapping grid is so the tiles fill the row: as many columns as fit at `min_w`, then the
 /// leftover shared out (no ragged empty strip down the right of a panel).
 pub(crate) fn tile_width(available: f32, min_w: f32, gap: f32) -> f32 {

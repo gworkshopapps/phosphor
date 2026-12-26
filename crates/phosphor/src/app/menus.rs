@@ -386,7 +386,7 @@ impl PhosphorApp {
                         crate::support::donate_button(ui);
                     }
                     // Only while a new version is waiting: right next to Donate, filled so it stands out.
-                    self.state.updater.top_bar_button(ui);
+                    self.state.updater.top_bar_button(ui, squeezed >= 2);
                     // Help: the manual lives on the website (always the latest), in the app's language.
                     if crate::ui::command(ui, icon::QUESTION).on_hover_text("Help: the user manual on phosphorvj.com, always up to date").clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(crate::support::manual_url()));
@@ -490,12 +490,13 @@ impl PhosphorApp {
                 });
                 // Squeezed: the left part reached the right part.
                 let gap = right.inner - left_end;
-                // Level 1: the buttons go to icons; still touching: level 2, the menus fold into ☰ (in-window menus
-                // only). Each level comes back only with well more room than folding saved (~330 / ~260 points).
+                // Level 1: the buttons go to icons; still touching: level 2, the menus fold into ☰ (in-window
+                // menus) and the Update button to its icon (it covered MAP on a small Mac window). Each level comes back only
+                // with well more room than folding saved.
                 let now_squeezed = match squeezed {
                     0 if gap < 8.0 => 1,
-                    1 if gap < 8.0 && in_window => 2,
-                    2 if gap > 330.0 => 1,
+                    1 if gap < 8.0 => 2,
+                    2 if gap > if in_window { 330.0 } else { 200.0 } => 1,
                     1 if gap > 300.0 => 0,
                     s => s,
                 };

@@ -285,7 +285,7 @@ fn events_lane(ui: &mut egui::Ui, st: &mut State, names: &HashMap<ControlTarget,
                     e.target = None;
                 }
             });
-            Level::percent(&mut e.value, "to").default(1.0).width(200.0).show(ui);
+            Level::percent(&mut e.value, "Value").default(1.0).width(200.0).show(ui);
             help(ui, "A clip or column: on plays it. A pick-one setting: the value picks.");
             let mut sends = e.send.is_some();
             if crate::ui::toggle(ui, &mut sends, "Sends").on_hover_text("Also sends the value out (OSC to the Control Surface's OSC out, or MIDI)").changed() {

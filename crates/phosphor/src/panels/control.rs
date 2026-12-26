@@ -427,9 +427,11 @@ fn mappings_editor(ui: &mut egui::Ui, st: &mut State) {
     let mut remove = None;
     // Sideways too: a row wider than the panel is scrolled to, never cut off (report #308).
     egui::ScrollArea::both().id_salt("mappings_list").auto_shrink(false).show(ui, |ui| {
-        // Room for a whole row on one line (in a narrow panel its parts wrapped under each other and got cut).
-        ui.set_min_width(MAPPING_ROW_W.max(ui.available_width()));
-        if comp.control_maps.is_empty() && map_draft.is_none() {
+        // Room for a whole row on one line (in a narrow panel its parts wrapped under each other and got cut). With no
+        // rows yet the note keeps to the panel's width (it ran out of it).
+        if !comp.control_maps.is_empty() {
+            ui.set_min_width(MAPPING_ROW_W.max(ui.available_width()));
+        } else if map_draft.is_none() {
             crate::ui::empty_note(ui, &format!("None yet. Press Listen and move a control, or right-click any slider or button {} Listen, or use MAP in the top bar.", icon::ARROW_RIGHT));
         }
         let places: Vec<_> = comp.control_maps.iter().map(|m| where_is(comp, &m.target)).collect();

@@ -13,6 +13,11 @@ PLACE = re.compile(r"\{\{|\}\}|\{[^{}]*\}")
 # Calls whose string arguments are never shown (logs, ids, keys, paths, errors for developers).
 SKIP_CALL = re.compile(r"(log::\w+!|info!|warn!|error!|debug!|trace!|eprintln!|println!|panic!|assert\w*!|unreachable!|expect\(|Id::new\(|id_salt\(|\.get_temp|env::var|var_os\(|Command::new\(|\.arg\(|\.args\(|include_str!|concat!|\.join\(|with_extension|ends_with\(|starts_with\(|contains\(|strip_prefix\(|strip_suffix\(|split\(|find\(|replace\(|matches!|ui\.push_id|push_id\()")
 
+# The words before and after a number field (`.prefix("fade ")`, `.suffix(" frames")`) are drawn on their own.
+AROUND = re.compile(r'\.(?:prefix|suffix)\("([^"{}]*)"\)')
+# Single words that look like ids but are shown.
+ONE_WORD = {"to", "none", "closed"}
+
 def unescape(s):
     return s.replace('\\"', '"').replace("\\n", "\n").replace("\\t", "\t").replace("\\\\", "\\").replace("\\'", "'")
 
@@ -30,9 +35,9 @@ def shown(text):
         return False
     if re.search(r"\.(rs|wgsl|glsl|json|ron|png|mov|mp4|txt|fs|vs)$", t):
         return False
-    if any(c in t for c in ("vec4", "vec2", "uniform", "fn ", "let ", "::", "=>", "(uv", "$a(", "$0")):  # shader code
+    if any(c in t for c in ("vec4", "vec2", "uniform", "::", "=>", "(uv", "$a(", "$0")) or re.search(r"\bfn \w+\(|\blet (mut )?[\w$]+ ?[:=]", t):  # shader code
         return False
-    if t.startswith("return "):
+    if t.startswith(("return ", "fn ")):
         return False
     return True
 
@@ -59,6 +64,7 @@ def main():
             if not f.endswith(".rs") or f in ("tests.rs", "gpu_tests.rs", "mcp.rs", "bench_windows.rs") or "shaders" in dirpath and f.endswith(".wgsl"):
                 continue
             text = open(os.path.join(dirpath, f), encoding="utf-8").read()
+            keys.update(w for w in (m.group(1).strip() for m in AROUND.finditer(text) if not in_tests(text, m.start())) if re.fullmatch(r"[a-z][a-z ]{2,}", w))
             for m in LIT.finditer(text):
                 if in_tests(text, m.start()):
                     continue
@@ -72,6 +78,7 @@ def main():
                 # (A number and plain words, "{0} outputs", is shown text even though "outputs" alone looks like an id.)
                 if shown(re.sub(r"\{\d+\}", "", s)) or re.fullmatch(r"\{0\} [a-z][a-z /]*", s):
                     keys.add(s)
+    keys |= ONE_WORD
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     json.dump(sorted(keys), open(OUT, "w", encoding="utf-8"), ensure_ascii=False, indent=0)
     print(f"{len(keys)} strings -> {OUT}")

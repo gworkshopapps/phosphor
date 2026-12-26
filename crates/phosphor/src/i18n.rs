@@ -209,13 +209,23 @@ pub fn set_language(ctx: &egui::Context, lang: Lang) {
     let now = if lang.drawable() { lang.resolved() } else { Lang::English };
     let catalog = now.pack().map(|text| Arc::new(Catalog::parse(text)));
     *CATALOG.lock().unwrap() = catalog.clone();
-    eframe::egui::epaint::text::translation::set_translator(catalog.map(|c| Arc::new(move |s: &str| c.translate(s)) as Arc<eframe::egui::epaint::text::translation::Translator>));
+    eframe::egui::epaint::text::translation::set_translator(catalog.map(|c| Arc::new(move |s: &str| c.translate(s).or_else(|| note_miss(s))) as Arc<eframe::egui::epaint::text::translation::Translator>));
     let font = now.needs_system_font().then(|| system_font_file(now)).flatten();
     CJK_FONT.store(font.is_some() && now.is_cjk(), std::sync::atomic::Ordering::Relaxed);
     VIET_FONT.store(font.is_some() && now == Lang::Vietnamese, std::sync::atomic::Ordering::Relaxed);
     // (Vietnamese: the system font first, so whole words are in one face. CJK: after the UI font, for what it lacks.)
     crate::theme::set_fonts(ctx, font.map(|bytes| crate::theme::SystemFont { bytes, first: now == Lang::Vietnamese }));
     ctx.request_repaint();
+}
+
+/// `PHOSPHOR_I18N_MISSES=1`: prints each text drawn as it is, once (what a language still lacks). None, always.
+fn note_miss(text: &str) -> Option<String> {
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("PHOSPHOR_I18N_MISSES").is_some());
+    static SEEN: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Mutex::default);
+    if *ON && text.chars().filter(|c| c.is_ascii_alphabetic()).count() > 1 && SEEN.lock().unwrap().insert(text.to_string()) {
+        println!("I18N_MISS {text:?}");
+    }
+    None
 }
 
 /// `text` in the interface language, for text egui doesn't draw (the Mac menu bar).
@@ -357,6 +367,12 @@ impl Catalog {
         let start = text.len() - text.trim_start_matches(is_edge).len();
         let (before, after) = (&text[..start], &text[start + core.len()..]);
         let found = if core.len() != text.len() { self.exact.get(core).cloned() } else { None }.or_else(|| self.template(core));
+        // A title and how many there are ("Screens (2)").
+        let found = found.or_else(|| {
+            let (title, n) = core.strip_suffix(')')?.rsplit_once(" (")?;
+            let n = n.parse::<u32>().ok()?;
+            Some(format!("{} ({n})", self.exact.get(title)?))
+        });
         // A template whose first gap is the icon ("{0} Plays on: {1}"): it only fits with the icon left on.
         found.map(|f| format!("{before}{f}{after}")).or_else(|| if core.len() != text.len() { self.template(text) } else { None })
     }
@@ -469,6 +485,14 @@ mod tests {
         assert_eq!(c.translate("1 clip added").as_deref(), Some("Eklenen klip: 1"));
         // An icon that is the template's first gap, then more gaps (the Media panel's "Plays on" stayed English).
         assert_eq!(c.translate("\u{E3D0} Plays on: selected (none: a new layer)").as_deref(), Some("\u{E3D0} Suena en: seleccionada (ninguna: una capa nueva)"));
+    }
+
+    #[test]
+    fn a_title_with_a_count_is_translated() {
+        let c = Catalog::parse(r#"{"Screens": "Bildschirme"}"#);
+        assert_eq!(c.translate("\u{e32e} Screens (12)").as_deref(), Some("\u{e32e} Bildschirme (12)"));
+        assert_eq!(c.translate("Screens (old)"), None);
+        assert_eq!(c.translate("Club Night (2)"), None);
     }
 
     #[test]

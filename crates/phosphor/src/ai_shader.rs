@@ -89,7 +89,7 @@ fn a_keychain_that_asks_first_holds_nothing_up() {
     let (answer, asked) = mpsc::channel::<()>();
     let ask = KeyAsk::on_a_thread(move || {
         let _ = asked.recv();
-        (Some("the key".into()), None)
+        (Some("k".into()), None)
     });
     assert_eq!(ask.poll(), None, "nobody answered yet");
     answer.send(()).unwrap();
@@ -99,7 +99,7 @@ fn a_keychain_that_asks_first_holds_nothing_up() {
         got = ask.poll();
         std::thread::sleep(Duration::from_millis(2));
     }
-    assert_eq!(got, Some((Some("the key".into()), None)));
+    assert_eq!(got, Some((Some("k".into()), None)));
 }
 
 /// Saves the key (an empty one removes it). On the Mac it goes to the Keychain, written through the tool's stdin so

@@ -161,7 +161,7 @@ fn gpu_row(ui: &mut egui::Ui, st: &mut State) {
                 Err(e) => format!("Couldn't save the graphics card: {e}"),
             });
         }
-        hint(ui, format!("using {current}"));
+        hint(ui, format!("Using {current}"));
         if let Some(m) = crate::gpu_pick::Moved::load().filter(|m| m.to == current) {
             crate::ui::help(ui, &format!("The graphics driver failed several times through {}, so Phosphor went to this one by itself. It goes back when the driver is updated, or when you pick a card here.", m.away_from()));
         }

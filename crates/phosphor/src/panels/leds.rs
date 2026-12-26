@@ -13,7 +13,7 @@ pub(crate) fn leds(ui: &mut egui::Ui, st: &mut State) {
         let d = &mut st.comp.dmx;
         output_toggle(ui, &mut d.enabled, icon::LIGHTBULB, "Send", "Send the LED pixels over the network", AppControl::Dmx);
         choice_combo(ui, "dmx_protocol", &mut d.protocol, 110.0, false);
-        ui.label("to");
+        ui.label(icon::ARROW_RIGHT);
         let hint_text = match d.protocol {
             phosphor_engine::DmxProtocol::ArtNet => "everyone (broadcast)",
             phosphor_engine::DmxProtocol::Sacn => "multicast",

@@ -215,7 +215,7 @@ fn signal_editor(ui: &mut egui::Ui, m: &mut Option<Modulation>, signal_only: boo
                 let current = SYNC_CHOICES.iter().find(|(v, _)| (*v - mm.rate).abs() < 1e-3).map_or("custom", |(_, n)| *n);
                 // (`pick_list`, never a bare drop-down: this editor lives in a slider's Modulate menu, and a drop-down's
                 // list opened inside a menu replaced the menu, so the whole thing vanished. Bug 2026-11-28, "sync to beat".)
-                crate::ui::pick_list(ui, "sync_rate", format!("every {current}"), 100.0, |ui| {
+                crate::ui::pick_list(ui, "sync_rate", current, 100.0, |ui| {
                     for (v, name) in SYNC_CHOICES {
                         crate::ui::pick_value(ui, &mut mm.rate, *v, *name);
                     }
@@ -253,7 +253,7 @@ fn signal_editor(ui: &mut egui::Ui, m: &mut Option<Modulation>, signal_only: boo
     }
     if signal_only {
         let v = phosphor_engine::control::source_value(mm, &inputs);
-        ui.add(crate::ui::meter(v).text(format!("live {v:.2}")).fill(accent().gamma_multiply(0.6)));
+        ui.add(crate::ui::meter(v).text(format!("Live: {v:.2}")).fill(accent().gamma_multiply(0.6)));
         return scrub;
     }
     ui.horizontal(|ui| {
@@ -275,7 +275,7 @@ fn signal_editor(ui: &mut egui::Ui, m: &mut Option<Modulation>, signal_only: boo
         });
     }
     let v = phosphor_engine::control::source_value(mm, &inputs);
-    ui.add(crate::ui::meter(v).text(format!("live {v:.2}")).fill(accent().gamma_multiply(0.6)));
+    ui.add(crate::ui::meter(v).text(format!("Live: {v:.2}")).fill(accent().gamma_multiply(0.6)));
     scrub
 }
 
