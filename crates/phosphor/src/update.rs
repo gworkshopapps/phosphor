@@ -629,81 +629,16 @@ fn install_deb(deb: &std::path::Path, version: &str, progress: &Arc<Mutex<String
 /// Downloads `url` to `to` with curl (it ships with macOS and with Windows 10 and later), going on from a part
 /// downloaded before, and says how far it is ("Downloading… 12 of 40 MB"). Secure addresses only, redirects included
 /// (a test server set by PHOSPHOR_UPDATE_URL may be plain http); `--`: the address is never read as an option.
-///
-/// curl hands the bytes to Phosphor, which writes the file: when Phosphor quits halfway, curl ends with it. Before,
-/// curl wrote the file and went on alone; the next Phosphor then found it in use, and every update failed
-/// (2026-12-21). The file is locked while it's written, so two copies of Phosphor never write into one download.
+#[cfg(not(target_arch = "wasm32"))]
 fn fetch(url: &str, to: &std::path::Path, size: Option<u64>, progress: &Arc<Mutex<String>>) -> Result<(), String> {
     let protocols = if std::env::var("PHOSPHOR_UPDATE_URL").is_ok() { "=http,https" } else { "=https" };
-    fetch_over(protocols, url, to, size, progress)
-}
-
-/// Seconds without one byte before a download is given up.
-const STALLED: &str = if cfg!(test) { "2" } else { "60" };
-
-fn fetch_over(protocols: &str, url: &str, to: &std::path::Path, size: Option<u64>, progress: &Arc<Mutex<String>>) -> Result<(), String> {
-    use std::io::{Read as _, Seek as _, Write as _};
-    // (Not ".part": a curl left behind by 0.5.75 or older may still be writing that one.)
-    let part = to.with_extension("download");
-    let cannot = |e: std::io::Error| format!("Couldn't keep the download: {e}");
-    let mut file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&part).map_err(cannot)?;
-    if file.try_lock().is_err() {
-        return Err("Another open Phosphor is downloading this update".into());
-    }
-    let mut run = |from: u64| -> Result<std::process::Output, String> {
-        let mut cmd = crate::os::command("curl");
-        cmd.args(["-L", "-f", "-s", "-S", "--proto", protocols, "--proto-redir", protocols]);
-        // (Not one byte for so long: the network died without a word. It said "Downloading…" until Phosphor was closed.)
-        cmd.args(["--connect-timeout", "30", "--speed-limit", "1", "--speed-time", STALLED]);
-        if from > 0 {
-            cmd.args(["-C", &from.to_string()]);
-        }
-        file.set_len(from).and_then(|_| file.seek(std::io::SeekFrom::Start(from))).map_err(cannot)?;
-        let mut child = cmd.arg("--").arg(url).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().map_err(|e| format!("curl: {e}"))?;
-        let mut bytes = child.stdout.take().ok_or("curl: no output")?;
-        let (mut got, mut said, mut buf) = (from, None::<std::time::Instant>, vec![0u8; 256 * 1024]);
-        loop {
-            if said.is_none_or(|t| t.elapsed().as_millis() >= 300) {
-                *progress.lock().unwrap() = download_words(got, size);
-                said = Some(std::time::Instant::now());
-            }
-            let step = bytes.read(&mut buf).and_then(|n| file.write_all(&buf[..n]).map(|_| n));
-            match step {
-                Ok(0) => break,
-                Ok(n) => got += n as u64,
-                Err(e) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(cannot(e));
-                }
-            }
-        }
-        child.wait_with_output().map_err(|e| e.to_string())
-    };
-    let had = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-    let mut out = run(had)?;
-    // The size GitHub says it is (curl calls a part that's too long finished: it was unpacked, damaged).
-    let whole = || size.is_none_or(|s| std::fs::metadata(&part).is_ok_and(|m| m.len() == s));
-    // (The network went, by curl's own numbers: what came so far is kept, and the next try goes on from there.)
-    let lost = matches!(out.status.code(), Some(5 | 6 | 7 | 18 | 28 | 35 | 52 | 55 | 56));
-    // A part the server won't go on from (the release was replaced), or that didn't come out whole: start again.
-    if had > 0 && !lost && !(out.status.success() && whole()) {
-        out = run(0)?;
-    }
-    if !out.status.success() {
-        return Err(format!("Download failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
-    }
-    if !whole() {
-        return Err("Download failed: the file isn't complete".into());
-    }
-    drop(file);
-    when_free(|| std::fs::rename(&part, to)).map_err(cannot)
+    crate::download::to_file(protocols, url, to, size, &|got| *progress.lock().unwrap() = download_words(got, size))
 }
 
 /// Does something to a file, waiting up to 20 seconds for another program to let go of it. On Windows an antivirus
 /// reads every new file for a moment: a fast download was "being used by another process" when it was renamed, and
 /// the whole update gave up. (On an install thread: nothing on screen waits.)
-fn when_free<T>(mut act: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+pub(crate) fn when_free<T>(mut act: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
         match act() {
@@ -1221,84 +1156,6 @@ mod tests {
         }
         assert!(super::private_folder(&a.join("missing")).is_err());
         let _ = (std::fs::remove_dir(&a), std::fs::remove_dir(&b));
-    }
-
-    /// A download starts, goes on from a part, starts again over a part that's no use, and is never written by two at once.
-    #[test]
-    fn a_download_goes_on_and_is_written_once() {
-        use std::io::{BufRead as _, Write as _};
-        let whole: Vec<u8> = (0..700_000u32).map(|i| (i * 7 % 251) as u8).collect();
-        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/new.zip", server.local_addr().unwrap());
-        let served = whole.clone();
-        std::thread::spawn(move || {
-            for stream in server.incoming().flatten() {
-                let mut out = stream.try_clone().unwrap();
-                let from = std::io::BufReader::new(stream).lines().map_while(Result::ok).take_while(|l| !l.is_empty()).filter_map(|l| l.to_lowercase().strip_prefix("range: bytes=")?.trim_end_matches('-').parse::<usize>().ok()).last();
-                let _ = match from {
-                    Some(f) if f >= served.len() => write!(out, "HTTP/1.1 416 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
-                    Some(f) => write!(out, "HTTP/1.1 206 Part\r\nContent-Length: {}\r\nContent-Range: bytes {f}-{}/{}\r\nConnection: close\r\n\r\n", served.len() - f, served.len() - 1, served.len()).and_then(|_| out.write_all(&served[f..])),
-                    None => write!(out, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", served.len()).and_then(|_| out.write_all(&served)),
-                };
-            }
-        });
-        let dir = std::env::temp_dir().join(format!("phosphor-fetch-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let (to, part) = (dir.join("new.zip"), dir.join("new.download"));
-        let progress = Arc::new(Mutex::new(String::new()));
-        let get = || super::fetch_over("=http", &url, &to, Some(700_000), &progress);
-        // Nothing yet; a third of it; all of it already; more than there is (two programs wrote into it).
-        for start in [0, 233_333, 700_000, 700_123] {
-            let mut had = whole.clone();
-            had.resize(start, 1);
-            std::fs::write(&part, &had).unwrap();
-            get().unwrap();
-            assert!(std::fs::read(&to).unwrap() == whole, "from {start} bytes");
-            assert!(!part.exists());
-            std::fs::remove_file(&to).unwrap();
-        }
-        // Another Phosphor is at it: this one leaves the file alone.
-        let other = std::fs::File::create(&part).unwrap();
-        other.lock().unwrap();
-        assert!(get().unwrap_err().contains("Another open Phosphor"));
-        drop(other);
-        // (A program another test starts at this moment holds a copy of the lock until it runs: a second go.)
-        let mut end = get();
-        for _ in 0..50 {
-            if !end.as_ref().is_err_and(|e| e.contains("Another open")) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            end = get();
-        }
-        end.unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// The network dies in the middle: the download ends with a word, keeps what it has, and goes on from there later.
-    #[test]
-    fn a_download_that_stalls_ends_and_keeps_its_part() {
-        use std::io::{Read as _, Write as _};
-        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/new.zip", server.local_addr().unwrap());
-        std::thread::spawn(move || {
-            let mut kept = Vec::new();
-            for mut s in server.incoming().flatten() {
-                let _ = s.read(&mut [0u8; 2048]);
-                let _ = write!(s, "HTTP/1.1 206 Part\r\nContent-Length: 900\r\nContent-Range: bytes 100-999/1000\r\n\r\n").and_then(|_| s.write_all(&[7; 300]));
-                kept.push(s); // open, and never another byte
-            }
-        });
-        let dir = std::env::temp_dir().join(format!("phosphor-stall-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let (to, part) = (dir.join("new.zip"), dir.join("new.download"));
-        std::fs::write(&part, [7; 100]).unwrap();
-        let from = std::time::Instant::now();
-        let end = super::fetch_over("=http", &url, &to, Some(1000), &Arc::new(Mutex::new(String::new())));
-        assert!(end.unwrap_err().starts_with("Download failed"));
-        assert!(from.elapsed().as_secs() < 20);
-        assert_eq!(std::fs::metadata(&part).unwrap().len(), 400, "kept for the next try");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The new Phosphor is opened from a folder with a space in its name ("Program Files"), as cmd really runs it.

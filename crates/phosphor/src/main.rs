@@ -19,6 +19,8 @@ mod control;
 #[cfg(not(target_arch = "wasm32"))]
 mod dialogs;
 #[cfg(not(target_arch = "wasm32"))]
+mod download;
+#[cfg(not(target_arch = "wasm32"))]
 mod dmx;
 #[cfg(not(target_arch = "wasm32"))]
 mod dmx_in;

@@ -68,41 +68,51 @@ const MAX_FILE: u64 = 2 << 30;
 /// Search answers and thumbnails bigger than this are refused.
 const MAX_SMALL: u64 = 16 << 20;
 
+/// Quiet this long, a search is given up; a file's download is tried again.
+const QUIET: Duration = Duration::from_secs(30);
+const QUIET_FILE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
+/// Tries in a row that bring nothing new before a download is called off.
+const TRIES: u32 = 4;
+
+fn new_agent(quiet: Duration) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(quiet)
+        // Wikimedia asks every app to say who it is.
+        .user_agent(concat!("Phosphor/", env!("CARGO_PKG_VERSION"), " (https://github.com/gworkshopapps/phosphor)"))
+        .build()
+}
+
 fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    AGENT.get_or_init(|| {
-        ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(10))
-            .timeout_read(Duration::from_secs(30))
-            // Wikimedia asks every app to say who it is.
-            .user_agent(concat!("Phosphor/", env!("CARGO_PKG_VERSION"), " (https://github.com/gworkshopapps/phosphor)"))
-            .build()
-    })
+    AGENT.get_or_init(|| new_agent(QUIET))
+}
+
+fn file_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| new_agent(QUIET_FILE))
+}
+
+/// What went wrong in words, and whether it's the line (worth another try) rather than the server's answer.
+fn trouble(url: &str, e: ureq::Error) -> (bool, String) {
+    let host = url.split('/').nth(2).unwrap_or(url);
+    match e {
+        ureq::Error::Status(429, _) => (false, format!("{host} is busy (too many searches): try again in a minute")),
+        ureq::Error::Status(code, _) => (false, format!("{host} answered with an error ({code})")),
+        ureq::Error::Transport(t) => {
+            log::warn!("online: {url}: {t}");
+            (true, format!("{host} didn't answer: it may be busy, or the internet connection is down"))
+        }
+    }
 }
 
 fn request(url: &str) -> Result<ureq::Response, String> {
-    let host = url.split('/').nth(2).unwrap_or(url).to_string();
-    agent().get(url).call().map_err(|e| match e {
-        ureq::Error::Status(429, _) => format!("{host} is busy (too many searches): try again in a minute"),
-        ureq::Error::Status(code, _) => format!("{host} answered with an error ({code})"),
-        ureq::Error::Transport(t) => {
-            log::warn!("online: {url}: {t}");
-            format!("{host} didn't answer: it may be busy, or the internet connection is down")
-        }
-    })
+    agent().get(url).call().map_err(|e| trouble(url, e).1)
 }
 
 /// A search sent as a POST with a JSON body (GraphQL), answer into memory.
 pub fn post_bytes(url: &str, body: &str) -> Result<Vec<u8>, String> {
-    let host = url.split('/').nth(2).unwrap_or(url).to_string();
-    let r = agent().post(url).set("Content-Type", "application/json").send_string(body).map_err(|e| match e {
-        ureq::Error::Status(429, _) => format!("{host} is busy (too many searches): try again in a minute"),
-        ureq::Error::Status(code, _) => format!("{host} answered with an error ({code})"),
-        ureq::Error::Transport(t) => {
-            log::warn!("online: {url}: {t}");
-            format!("{host} didn't answer: it may be busy, or the internet connection is down")
-        }
-    })?;
+    let r = agent().post(url).set("Content-Type", "application/json").send_string(body).map_err(|e| trouble(url, e).1)?;
     let mut out = Vec::new();
     r.into_reader().take(MAX_SMALL).read_to_end(&mut out).map_err(|e| format!("download stopped: {e}"))?;
     Ok(out)
@@ -452,17 +462,27 @@ fn is_default_vertex(vs: &str) -> bool {
 /// How a download that's too big starts its error.
 const TOO_BIG: &str = "That file is over";
 
-/// One file streamed to `path` (through a `.part` file, so a stopped download never looks finished).
+/// One file streamed to `path` (through a `.part` file, so a stopped download never looks finished). A line that goes
+/// quiet or drops is tried again, from where it stopped when the server can.
 fn download_to(url: &str, path: &Path, size: Option<u64>, max: u64, progress: &impl Fn(u64, Option<u64>)) -> Result<(), String> {
-    let response = request(url)?;
-    let total = response.header("content-length").and_then(|l| l.parse().ok()).or(size);
-    if total.is_some_and(|t| t > max) {
-        return Err(format!("{TOO_BIG} {} MB: too big to bring in", max >> 20));
-    }
     let part = path.with_extension("part");
     let result = (|| {
         let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
-        copy_limited(response.into_reader(), &mut out, max, |done| progress(done, total)).map(|_| ())
+        let (mut have, mut idle) = (0u64, 0u32);
+        loop {
+            let had = have;
+            match piece(url, &mut out, &mut have, size, max, progress) {
+                Ok(()) => return Ok(()),
+                Err((false, e)) => return Err(e),
+                Err((true, e)) => {
+                    idle = if have > had { 0 } else { idle + 1 };
+                    if idle >= TRIES {
+                        return Err(e);
+                    }
+                    std::thread::sleep(Duration::from_millis(if cfg!(test) { 20 } else { 1000 }));
+                }
+            }
+        }
     })();
     if let Err(e) = result {
         let _ = std::fs::remove_file(&part);
@@ -471,28 +491,59 @@ fn download_to(url: &str, path: &Path, size: Option<u64>, max: u64, progress: &i
     std::fs::rename(&part, path).map_err(|e| e.to_string())
 }
 
-/// Copies `reader` into `out` (`progress` with the bytes so far), refusing more than `max` bytes: a file that says no
-/// size and runs past it is an error (it was saved cut off, and looked finished, before). Returns the bytes copied.
-fn copy_limited(reader: impl Read, out: &mut impl Write, max: u64, progress: impl Fn(u64)) -> Result<u64, String> {
-    let mut reader = reader.take(max.saturating_add(1));
+/// One try at the rest of a file: `have` = the bytes in `out`, kept up to date. An error says whether it was the line.
+fn piece(url: &str, out: &mut std::fs::File, have: &mut u64, size: Option<u64>, max: u64, progress: &impl Fn(u64, Option<u64>)) -> Result<(), (bool, String)> {
+    use std::io::Seek as _;
+    let file = |e: std::io::Error| (false, e.to_string());
+    let mut ask = file_agent().get(url);
+    if *have > 0 {
+        ask = ask.set("Range", &format!("bytes={have}-"));
+    }
+    let response = match ask.call() {
+        // (It won't go on from there: from the start next time.)
+        Err(ureq::Error::Status(416, _)) if *have > 0 => {
+            *have = 0;
+            return Err((true, "the file changed while it was coming in".into()));
+        }
+        other => other.map_err(|e| trouble(url, e))?,
+    };
+    // (A server that can't go on sends the whole file again.)
+    if response.status() != 206 {
+        *have = 0;
+    }
+    out.set_len(*have).and_then(|_| out.seek(std::io::SeekFrom::Start(*have))).map_err(file)?;
+    let from = *have;
+    let total = response.header("content-length").and_then(|l| l.parse::<u64>().ok()).map(|l| l + from).or(size);
+    if total.is_some_and(|t| t > max) {
+        return Err((false, format!("{TOO_BIG} {} MB: too big to bring in", max >> 20)));
+    }
+    copy_limited(response.into_reader(), out, from, max, |done| {
+        *have = done;
+        progress(done, total);
+    })
+}
+
+/// Copies `reader` into `out`, which has `done` bytes already (`progress` with the bytes so far), refusing more than `max`
+/// bytes: a file that says no size and runs past it is an error (it was saved cut off, and looked finished, before).
+/// An error says whether it was the line.
+fn copy_limited(mut reader: impl Read, out: &mut impl Write, mut done: u64, max: u64, mut progress: impl FnMut(u64)) -> Result<(), (bool, String)> {
     let mut buf = vec![0u8; 256 << 10];
-    let mut done = 0u64;
     loop {
-        let n = reader.read(&mut buf).map_err(|e| format!("download stopped: {e}"))?;
+        let n = reader.read(&mut buf).map_err(|e| (true, format!("download stopped: {e}")))?;
         if n == 0 {
             break;
         }
-        done += n as u64;
-        if done > max {
-            return Err(format!("{TOO_BIG} {} MB: too big to bring in", max >> 20));
+        if done + n as u64 > max {
+            return Err((false, format!("{TOO_BIG} {} MB: too big to bring in", max >> 20)));
         }
-        out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        out.write_all(&buf[..n]).map_err(|e| (false, e.to_string()))?;
+        done += n as u64;
         progress(done);
     }
     if done == 0 {
-        return Err("the file was empty".to_string());
+        return Err((false, "the file was empty".to_string()));
     }
-    Ok(done)
+    Ok(())
 }
 
 /// The show's credits: every media bin file that has one, as lines to paste into a programme or a video's notes.
@@ -535,12 +586,28 @@ mod tests {
     #[test]
     fn a_download_past_the_limit_is_refused_not_cut_off() {
         let mut out = Vec::new();
-        assert_eq!(copy_limited(&[7u8; 100][..], &mut out, 100, |_| {}), Ok(100), "exactly the limit is fine");
+        assert_eq!(copy_limited(&[7u8; 100][..], &mut out, 0, 100, |_| {}), Ok(()), "exactly the limit is fine");
         assert_eq!(out.len(), 100);
         let mut out = Vec::new();
-        let e = copy_limited(&[7u8; 101][..], &mut out, 100, |_| {}).unwrap_err();
-        assert!(e.starts_with(TOO_BIG), "{e}: a smaller copy is tried then");
-        assert!(copy_limited(&[][..], &mut Vec::new(), 100, |_| {}).is_err(), "empty");
+        let (line, e) = copy_limited(&[7u8; 101][..], &mut out, 0, 100, |_| {}).unwrap_err();
+        assert!(!line && e.starts_with(TOO_BIG), "{e}: a smaller copy is tried then");
+        assert!(copy_limited(&[][..], &mut Vec::new(), 0, 100, |_| {}).is_err(), "empty");
+    }
+
+    /// The line goes quiet halfway: the download goes on by itself. Nothing at all: it ends with a word, no part left.
+    #[test]
+    fn a_download_that_stalls_goes_on_by_itself() {
+        let dir = std::env::temp_dir().join(format!("phosphor-online-stall-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let to = dir.join("clip.mp4");
+        let last = std::cell::Cell::new((0, None));
+        download_to(&crate::download::tests::stalling(1000, 400), &to, None, MAX_FILE, &|done, total| last.set((done, total))).unwrap();
+        assert_eq!((std::fs::read(&to).unwrap(), last.get()), (vec![7; 1000], (1000, Some(1000))));
+        let dead = dir.join("dead.mp4");
+        let e = download_to(&crate::download::tests::stalling(1000, 0), &dead, None, MAX_FILE, &|_, _| ()).unwrap_err();
+        assert!(e.starts_with("download stopped"), "{e}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

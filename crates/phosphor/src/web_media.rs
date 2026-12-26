@@ -96,6 +96,11 @@ pub fn download_args(url: &str, dir: &str, browser: Option<&str>, ffmpeg: Option
     let mut a: Vec<String> = vec![
         "--newline".into(),
         "--no-mtime".into(),
+        // (A quiet line is dropped after 15 s and tried again from where it stopped, ten times.)
+        "--socket-timeout".into(),
+        "15".into(),
+        "--retries".into(),
+        "10".into(),
         "-f".into(),
         // A real GIF first (it stays a GIF), then MP4 with its sound, then anything.
         "b[ext=gif]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b".into(),
@@ -170,8 +175,18 @@ impl Job {
             if is_direct_file(&u) {
                 let dest = dir.join(direct_name(&u));
                 send(Status::Working("downloading the file…".into()));
-                let ok = crate::os::command("curl").args(["-fsSL", "--proto", "=http,https", "--max-time", "120", "-o"]).arg(&dest).arg("--").arg(&u).status().is_ok_and(|s| s.success());
-                send(if ok && dest.exists() { Status::Downloaded(vec![dest.to_string_lossy().to_string()]) } else { Status::Failed("couldn't download that file".into()) });
+                let done = crate::download::to_file("=http,https", &u, &dest, None, &|got| {
+                    if got > 0 {
+                        send(Status::Working(format!("downloading the file… {} MB", got / 1_000_000)));
+                    }
+                });
+                send(match done {
+                    Ok(()) => Status::Downloaded(vec![dest.to_string_lossy().to_string()]),
+                    Err(e) => {
+                        log::warn!("from a link: {e}");
+                        Status::Failed("couldn't download that file".into())
+                    }
+                });
                 return;
             }
             let ffmpeg = crate::stream::ffmpeg_path();
