@@ -146,7 +146,7 @@ impl PhosphorApp {
         if let Ok(json) = serde_json::to_string(&self.state.monitors) {
             storage.set_string(KEY_MONITORS, json);
         }
-        if self.state.account_hello_never {
+        if self.state.account_hello_never && !self.first_start {
             storage.set_string(KEY_ACCOUNT_HELLO, "1".into());
         }
         storage.set_string(KEY_ACCOUNT_TAB_MOVED, "1".into());

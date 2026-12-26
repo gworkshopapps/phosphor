@@ -309,7 +309,7 @@ pub(super) fn where_is(comp: &phosphor_engine::Composition, target: &ControlTarg
 /// Every controller mapping, editable: Listen for a new input, retype or re-listen an input, pick
 /// the target, set the range, switch on/off, delete. A live meter shows each input as it moves.
 /// How wide a mapping's row is laid out at the least: switch, input, meter, control, range and Delete on one line.
-const MAPPING_ROW_W: f32 = 820.0;
+const MAPPING_ROW_W: f32 = 890.0;
 
 fn mappings_editor(ui: &mut egui::Ui, st: &mut State) {
     use crate::app::ListenFor;
@@ -433,6 +433,7 @@ fn mappings_editor(ui: &mut egui::Ui, st: &mut State) {
             crate::ui::empty_note(ui, &format!("None yet. Press Listen and move a control, or right-click any slider or button {} Listen, or use MAP in the top bar.", icon::ARROW_RIGHT));
         }
         let places: Vec<_> = comp.control_maps.iter().map(|m| where_is(comp, &m.target)).collect();
+        let switches: Vec<bool> = comp.control_maps.iter().map(|m| m.source.is_momentary() && crate::control::switches_value(comp, &m.target)).collect();
         let clashes = comp.mapping_clashes();
         let says: Vec<Option<String>> = clashes.iter().map(|(input, control)| clash_text(comp, &targets, input, control)).collect();
         egui::Grid::new("mappings").num_columns(6).striped(true).spacing([6.0, 3.0]).show(ui, |ui| {
@@ -477,6 +478,9 @@ fn mappings_editor(ui: &mut egui::Ui, st: &mut State) {
                 ui.horizontal(|ui| {
                     range_editor(ui, &mut m.range);
                     value_fx_menu(ui, &mut m.fx, true);
+                    if switches.get(i) == Some(&true) {
+                        crate::ui::toggle(ui, &mut m.held, "Held").on_hover_text(crate::ui::HELD_HELP);
+                    }
                 });
                 if crate::ui::small_danger(ui, icon::TRASH).on_hover_text("Delete").clicked() {
                     remove = Some(i);

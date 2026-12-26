@@ -724,7 +724,7 @@ impl PhosphorApp {
             });
             st.account_window = open;
         }
-        if st.account_hello && st.account.checked && st.account.user.is_none() && !st.account_window {
+        if st.account_hello && st.account.checked && st.account.user.is_none() && !st.account_window && !self.welcome_open && (st.bug.notice_seen || self.bench_session) {
             let mut close = false;
             crate::ui::floating(ctx, "Welcome to Phosphor").resizable(false).with(|w| w.anchor(egui::Align2::RIGHT_TOP, [-12.0, 44.0])).show(ctx, |ui| {
                 ui.set_max_width(320.0);

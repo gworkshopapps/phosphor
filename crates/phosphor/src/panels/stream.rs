@@ -18,7 +18,10 @@ pub(crate) fn stream(ui: &mut egui::Ui, st: &mut State) {
         .chain(st.comp.comps.iter().filter(|_| st.comp.comps.len() > 1).map(|c| (c.id, format!("Comp: {}", c.name))))
         .collect();
     let waiting = st.stream_bar.is_some();
-    let State { stream, notice, .. } = st;
+    more_recorders(ui, st, &sources, now);
+    ui.add_space(8.0);
+    crate::ui::heading(ui, "Stream");
+    let State { stream, .. } = st;
     let running = stream.active();
     ui.add_enabled_ui(!running, |ui| {
         let s = &mut stream.settings;
@@ -197,9 +200,6 @@ pub(crate) fn stream(ui: &mut egui::Ui, st: &mut State) {
     for line in log {
         ui.colored_label(WARN, line);
     }
-    if let Some(msg) = notice {
-        ui.colored_label(WARN, msg.as_str());
-    }
     ui.add_space(6.0);
     #[cfg(not(target_arch = "wasm32"))]
     if choose_file {
@@ -210,20 +210,24 @@ pub(crate) fn stream(ui: &mut egui::Ui, st: &mut State) {
     if toggle_now {
         st.stream_toggle(now);
     }
-    ui.add_space(8.0);
-    more_recorders(ui, st, &sources, now);
 }
 
 fn secure_toggle(ui: &mut egui::Ui, secure: &mut bool) {
     crate::ui::toggle(ui, secure, "Secure (RTMPS)").on_hover_text("Encrypted ingest (rtmps://, port 443): what YouTube and Twitch recommend; turn off only if a network blocks it");
 }
 
-/// More recorders: each records its own source (the program, a layer, group or comp) to its own file, all at once.
+/// Recording to a file, first thing in the panel: each recorder records its own source (the program, a layer, group or comp) to its own file, all at once.
 fn more_recorders(ui: &mut egui::Ui, st: &mut State, sources: &[(u64, String)], now: f64) {
     use crate::app::recorders::MAX;
     crate::ui::toolbar(ui, |ui| {
-        crate::ui::heading(ui, "More recorders");
-        if st.recorders.len() < MAX && crate::ui::command(ui, label(icon::PLUS, "Recorder")).on_hover_text("Record another picture to its own file at the same time (a layer on its own, a comp, the program)").clicked() {
+        crate::ui::heading(ui, "Record to a file");
+        // (None yet: one button that makes the recorder, asks where, and records.)
+        if st.recorders.is_empty() {
+            if action_button(ui, Act::Record, label(icon::RECORD, "Record")).on_hover_text("Record what the output shows to a movie file: pick a name and it starts").clicked() {
+                st.recorder_add();
+                st.recorder_toggle(0, now);
+            }
+        } else if st.recorders.len() < MAX && crate::ui::command(ui, label(icon::PLUS, "Recorder")).on_hover_text("Record another picture to its own file at the same time (a layer on its own, a comp, the program)").clicked() {
             st.recorder_add();
         }
     });
@@ -281,6 +285,7 @@ fn more_recorders(ui: &mut egui::Ui, st: &mut State, sources: &[(u64, String)], 
     }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(i) = choose {
+        st.record_when_named = None;
         st.dialogs.save_file(crate::dialogs::Purpose::RecorderFile(i), ("Video", &["mp4", "mov"]), "Phosphor take.mp4");
     }
     #[cfg(target_arch = "wasm32")]

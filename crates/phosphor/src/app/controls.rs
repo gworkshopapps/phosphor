@@ -24,6 +24,19 @@ impl PhosphorApp {
         }
         let only: std::sync::Arc<Vec<phosphor_engine::ControlTarget>> = std::sync::Arc::new(st.comp.control_maps.iter().filter(|m| m.only_shown).map(|m| m.target.clone()).collect());
         ctx.data_mut(|d| d.insert_temp(egui::Id::new(crate::ui::ONLY_SHOWN), only));
+        // The same for keys and pads on a value: a switch, or only while held.
+        if let Some((target, on)) = ctx.data_mut(|d| {
+            let id = egui::Id::new(crate::ui::HELD_REQUEST);
+            let t = d.get_temp::<(phosphor_engine::ControlTarget, bool)>(id);
+            d.remove::<(phosphor_engine::ControlTarget, bool)>(id);
+            t
+        }) {
+            for m in st.comp.control_maps.iter_mut().filter(|m| m.target == target) {
+                m.held = on;
+            }
+        }
+        let held: std::sync::Arc<Vec<(phosphor_engine::ControlTarget, bool)>> = std::sync::Arc::new(st.comp.control_maps.iter().filter(|m| m.source.is_momentary() && crate::control::switches_value(&st.comp, &m.target)).map(|m| (m.target.clone(), m.held)).collect());
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(crate::ui::HELD), held));
         // Locks and snap points: changes asked for last frame, then this frame's copy for the widgets.
         let changes = ctx.data_mut(|d| d.remove_temp::<Vec<crate::ui::PrefChange>>(egui::Id::new(crate::ui::PREFS_REQUEST)));
         for c in changes.unwrap_or_default() {

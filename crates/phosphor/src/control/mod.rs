@@ -51,6 +51,28 @@ fn is_toggle(comp: &Composition, target: &ControlTarget) -> bool {
     }
 }
 
+/// Does a key on `target` work as a switch between two values (a fader, a level, a setting), unless its link says
+/// "only while held"? Not on/off controls (they flip), presses (clips, columns, looks) or a surface button (it follows
+/// the finger).
+pub(crate) fn switches_value(comp: &Composition, target: &ControlTarget) -> bool {
+    match target {
+        ControlTarget::Slider { .. } => true,
+        ControlTarget::LaserLook { .. } | ControlTarget::Layout(_) => false,
+        ControlTarget::Surface(id) if comp.surface.widget(*id).is_some_and(|w| w.kind == phosphor_engine::WidgetKind::Button) => false,
+        t => !is_toggle(comp, t) && get_target(comp, t).is_some(),
+    }
+}
+
+/// Controls that only know "pressed" (a clip, a column, an on/off switch): any hit of a pad is a press, however soft.
+fn takes_a_press(comp: &Composition, target: &ControlTarget) -> bool {
+    is_toggle(comp, target)
+        || match target {
+            ControlTarget::LayerScrub(_) | ControlTarget::Slider { .. } => false,
+            ControlTarget::LaserLook { .. } | ControlTarget::Layout(_) => true,
+            t => get_target(comp, t).is_none(),
+        }
+}
+
 /// The app-wide controls whose values the app keeps outside the project, filled once a frame (`State::share_app_values`)
 /// so they can be read like any other: keyed on the timeline, followed, sent out, shown on controllers.
 static APP_VALUES: std::sync::Mutex<Vec<(phosphor_engine::AppControl, f32)>> = std::sync::Mutex::new(Vec::new());
@@ -280,6 +302,9 @@ pub struct ControlHub {
     pickups: HashMap<String, Pickup>,
     /// Dead band: the last value each mapping let through.
     passed: HashMap<String, f32>,
+    /// Keys and pads that work as a switch on a value (`ControlMap::held` off), while they're down: where the value
+    /// was, and where the press put it.
+    switched: HashMap<String, (f32, f32)>,
     /// Smoothed mappings on their way to a new value.
     glides: HashMap<String, Glide>,
     /// Moves waiting for their Delay: (when, target, value, smoothing seconds).
@@ -628,6 +653,7 @@ impl ControlHub {
             monitor_paused: false,
             pickups: HashMap::new(),
             passed: HashMap::new(),
+            switched: HashMap::new(),
             glides: HashMap::new(),
             delayed: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -896,6 +922,7 @@ impl ControlHub {
         if !msg.value.is_finite() {
             return;
         }
+        let mut only_links = false;
         if self.listen_source {
             self.listen_source = false;
             self.heard = Some(msg.source.clone());
@@ -906,6 +933,8 @@ impl ControlHub {
                 _ => None,
             };
             self.learn_clash = also_moves(comp, &msg.source, &target);
+            // (The press that links a key to a fader only links it: the show stays as it is.)
+            only_links = momentary(&msg.source) && switches_value(comp, &target);
             comp.control_maps.retain(|m| m.target != target);
             comp.control_maps.push(ControlMap::new(msg.source.clone(), target));
             if let Some((address, [g, b])) = siblings {
@@ -922,7 +951,9 @@ impl ControlHub {
             }
         }
         let each = momentary(&msg.source) || comp.control_maps.iter().any(|m| m.source == msg.source && m.endless().is_some());
-        self.keep_fresh(msg.source.clone(), msg.value, each);
+        if !only_links {
+            self.keep_fresh(msg.source.clone(), msg.value, each);
+        }
         // (A sender that puts a counter in its address makes a new one each time: they never pile up.)
         if self.sent.len() >= SENT_LEN && !self.sent.contains_key(&msg.source) {
             self.sent.clear();
@@ -1219,11 +1250,19 @@ impl ControlHub {
                 }
                 self.passed.insert(key, v);
             }
+            // (A pad hit softly is still a press: clips and switches used to ignore the lower half of its strength.)
+            let v = if v > 0.0 && matches!(map.source, ControlSource::MidiNote { .. }) && map.fx.is_empty() && takes_a_press(comp, &map.target) { 1.0 } else { v };
             let v = if momentary(&map.source) && is_toggle(comp, &map.target) {
                 if v <= 0.5 {
                     continue;
                 }
                 FLIP
+            } else if !map.held && momentary(&map.source) && switches_value(comp, &map.target) {
+                // (Letting go does nothing.)
+                if v <= 0.0 {
+                    continue;
+                }
+                self.switch(comp, &map)
             } else {
                 // A slider with limits: the controller's whole travel is spread over them.
                 comp.control_prefs.within_limits(&map.target, map.range.apply(map.shape(v)))
@@ -1299,6 +1338,25 @@ impl ControlHub {
 }
 
 impl ControlHub {
+    /// A press of a key that works as a switch: the value goes to the end of its range that's further away, and the next
+    /// press puts it back where it was (unless something else moved it meanwhile: then it's a first press again).
+    fn switch(&mut self, comp: &Composition, map: &ControlMap) -> f32 {
+        let key = format!("{:?}|{:?}", map.source, map.target);
+        let end = |v: f32| comp.control_prefs.within_limits(&map.target, map.range.apply(map.shape(v)));
+        let (low, high) = (end(0.0), end(1.0));
+        let now = get_target(comp, &map.target);
+        if let Some((was, put)) = self.switched.remove(&key)
+            && (now.is_none_or(|n| (n - put).abs() < 0.01) || self.glide_target(&map.target).is_some_and(|to| (to - put).abs() < 0.01))
+        {
+            return was;
+        }
+        // (A slider that can't be read counts as standing at its low end.)
+        let was = now.unwrap_or(low);
+        let put = if (was - low).abs() > (high - was).abs() { low } else { high };
+        self.switched.insert(key, (was, put));
+        put
+    }
+
     /// Delayed moves whose time has come land now (gliding when their mapping is smoothed).
     fn land_delayed(&mut self, comp: &mut Composition, now: f32) {
         if self.delayed.is_empty() {

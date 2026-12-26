@@ -535,6 +535,8 @@ pub struct State {
     pub timeline_set: Vec<(phosphor_engine::ControlTarget, f32)>,
     /// More file recorders at once, each with its own source (`recorders`).
     pub recorders: Vec<crate::stream::Streamer>,
+    /// Record was pressed on this recorder before it had a file: it starts once the file window gives one.
+    pub(crate) record_when_named: Option<usize>,
     /// Rendering the show to a movie offline (the show's clock steps frame by frame), and its settings.
     pub offline: Option<offline::Offline>,
     pub offline_setup: offline::OfflineSetup,
@@ -1702,6 +1704,8 @@ pub struct PhosphorApp {
     ui_frames: u64,
     /// The first-launch card is showing.
     welcome_open: bool,
+    /// Started with nothing saved yet: the account card is kept for the next start.
+    first_start: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) heartbeat: crate::recovery::Heartbeat,
     /// The graphics chip finishes nothing right now: no frames are drawn until it goes on (`watch_gpu`).

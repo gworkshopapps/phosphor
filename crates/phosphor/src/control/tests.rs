@@ -1632,3 +1632,49 @@ fn addresses_that_never_repeat_dont_pile_up() {
     }
     assert!(hub.sent.len() <= 4096, "{}", hub.sent.len());
 }
+
+/// A key linked to a fader is a switch: a press moves it to its other end, the next press brings it back, and letting go
+/// does nothing (0.5.89: linking a key to MASTER left the show dark as soon as the key was let go).
+#[test]
+fn a_key_on_a_fader_never_leaves_it_down_when_let_go() {
+    let key = ControlSource::Key { key: "Y".into() };
+    let mut hub = ControlHub::new();
+    let mut comp = Composition { master_fade: 0.8, ..Default::default() };
+    // Linking it (the press that's learned, and its release).
+    hub.learning = Some(ControlTarget::MasterFade);
+    let mut hit = |comp: &mut Composition, v: f32| {
+        hub.inject(comp, Incoming { source: key.clone(), value: v });
+        hub.apply(comp, 0.0);
+        comp.master_fade
+    };
+    assert_eq!((hit(&mut comp, 1.0), hit(&mut comp, 0.0)), (0.8, 0.8), "linking a key doesn't move the show");
+    assert_eq!((hit(&mut comp, 1.0), hit(&mut comp, 0.0)), (0.0, 0.0), "pressed: down, and it stays there");
+    assert_eq!((hit(&mut comp, 1.0), hit(&mut comp, 0.0)), (0.8, 0.8), "pressed again: back where it was");
+    // Moved by hand in between: a first press again, never a jump to an old place.
+    hit(&mut comp, 1.0);
+    comp.master_fade = 0.3;
+    assert_eq!(hit(&mut comp, 1.0), 1.0);
+    // Only while held.
+    comp.control_maps[0].held = true;
+    assert_eq!((hit(&mut comp, 1.0), hit(&mut comp, 0.0)), (1.0, 0.0));
+    // A link saved before 0.5.90 keeps what it did.
+    let old: ControlMap = serde_json::from_str(r#"{"source":{"Key":{"key":"Y"}},"target":"MasterFade"}"#).unwrap();
+    assert!(old.held && !ControlMap::new(key.clone(), ControlTarget::MasterFade).held);
+}
+
+/// A pad hit softly still plays its clip and flips its switch (the lower half of its strength did nothing).
+#[test]
+fn a_soft_hit_is_still_a_press() {
+    let pad = |note| ControlSource::MidiNote { channel: 0, note };
+    let mut hub = ControlHub::new();
+    let mut comp = Composition::default();
+    comp.add_layer();
+    let layer = comp.layers[0].id;
+    comp.control_maps = vec![ControlMap::new(pad(1), ControlTarget::TriggerClip { layer, slot: 0 }), ControlMap::new(pad(2), ControlTarget::LayerEnabled(layer))];
+    for n in [1, 2] {
+        hub.inject(&mut comp, Incoming { source: pad(n), value: 20.0 / 127.0 });
+    }
+    hub.apply(&mut comp, 0.0);
+    assert!(hub.triggers.contains(&Deferred::Clip(layer, 0)), "{:?}", hub.triggers);
+    assert!(!comp.layers[0].enabled);
+}

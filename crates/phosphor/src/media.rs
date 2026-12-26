@@ -225,7 +225,7 @@ pub struct MediaManager {
     /// Cameras, streams and live pages: which are being opened, and when each may try again.
     #[cfg(not(target_arch = "wasm32"))]
     links: HashMap<u64, LinkState>,
-    /// Layers whose movie couldn't open because its drive isn't plugged in (`video::drive_away`): when to open it
+    /// Layers whose movie couldn't open because its file isn't there (`video::file_away`): when to open it
     /// again (it starts by itself when the drive is back).
     #[cfg(not(target_arch = "wasm32"))]
     drive_retry: HashMap<u64, f64>,
@@ -454,7 +454,7 @@ impl MediaManager {
                         let tx = tx.clone();
                         let (id, spec, path) = (layer.id, layer.source.clone(), path.clone());
                         std::thread::spawn(move || {
-                            let result = decode_still(&path).map(|i| still_size::fit(i, max_side).to_rgba8()).map_err(|e| format!("Couldn't open {}: {e}", file_name(&path)));
+                            let result = decode_still(&path).map(|i| still_size::fit(i, max_side).to_rgba8()).map_err(|e| if sequence::exists(&path) { format!("Couldn't open {}: {e}", file_name(&path)) } else { video::away_note(file_name(&path)) });
                             let _ = tx.send((id, spec, result));
                         });
                     }
@@ -620,14 +620,18 @@ impl MediaManager {
         self.preload.open_with(layer, source.clone(), move || if format == live::PAGE { live::open_page(&name, &url) } else { live::open(&name, &format, &url) });
     }
 
-    /// Movies that couldn't open because their drive isn't plugged in are opened again every `DRIVE_RETRY_SECS`
-    /// (on the opening thread), so they start by themselves when the drive is back.
+    /// Movies that couldn't open because their file isn't there (or its drive) are opened again every `DRIVE_RETRY_SECS`
+    /// (on the opening thread), so they start by themselves when it's back.
     #[cfg(not(target_arch = "wasm32"))]
     fn retry_drives(&mut self, comp: &Composition, now: f64) {
         let due: Vec<u64> = self.drive_retry.iter().filter(|(_, at)| now >= **at).map(|(id, _)| *id).collect();
         for id in due {
             self.drive_retry.remove(&id);
             let Some(layer) = comp.layers.iter().find(|l| l.id == id) else { continue };
+            // (A picture: `sync` reads it again, as if it was new.)
+            if matches!(layer.source, SourceSpec::Image { .. }) {
+                self.loaded.remove(&id);
+            }
             if let SourceSpec::Movie { path: Some(path), .. } = &layer.source
                 && !self.players.contains_key(&id)
             {
@@ -705,7 +709,7 @@ impl MediaManager {
                     self.add_player(id, player);
                 }
                 Err(e) => {
-                    if video::drive_away(&e) {
+                    if video::file_away(&e) {
                         self.drive_retry.insert(id, now + DRIVE_RETRY_SECS);
                     }
                     self.errors.insert(id, e);
@@ -728,6 +732,9 @@ impl MediaManager {
                 match result {
                     Ok(img) => engine.upload_rgba(id, img.width(), img.height(), img.as_raw()),
                     Err(e) => {
+                        if video::file_away(&e) {
+                            self.drive_retry.insert(id, now + DRIVE_RETRY_SECS);
+                        }
                         self.errors.insert(id, e);
                     }
                 }

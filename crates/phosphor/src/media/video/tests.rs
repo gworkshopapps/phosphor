@@ -480,11 +480,24 @@ fn a_missing_drive_is_told_from_a_damaged_file() {
     let (drive, clip) = on_a_drive("missing", src);
     std::fs::remove_file(&clip).unwrap();
     let away = VideoPlayer::open(&clip).err().expect("nothing to open");
-    assert!(super::drive_away(&away), "{away}");
+    assert!(super::file_away(&away), "{away}");
     std::fs::write(&clip, b"not a movie at all").unwrap();
     let damaged = VideoPlayer::open(&clip).err().expect("not a movie");
-    assert!(!super::drive_away(&damaged), "{damaged}");
+    assert!(!super::file_away(&damaged), "{damaged}");
     let _ = std::fs::remove_dir_all(&drive);
+}
+
+/// A movie whose file isn't there in an ordinary folder is tried again too (0.5.89: only files on other drives were, and
+/// a clip that was playing stayed black after its file was back, even when it was pressed).
+#[test]
+fn a_missing_file_is_waited_for() {
+    let missing = std::env::temp_dir().join(format!("phosphor-not-there-{}.mp4", std::process::id())).to_string_lossy().into_owned();
+    let said = VideoPlayer::open(&missing).err().expect("nothing to open");
+    assert!(super::file_away(&said), "{said}");
+    std::fs::write(&missing, b"not a movie at all").unwrap();
+    let damaged = VideoPlayer::open(&missing).err().expect("not a movie");
+    let _ = std::fs::remove_file(&missing);
+    assert!(!super::file_away(&damaged), "{damaged}");
 }
 
 /// One damaged frame in a Hap movie is left out: the movie plays on instead of starting over from its first frame.

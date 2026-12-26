@@ -338,6 +338,7 @@ impl PhosphorApp {
                 timeline_sound: None,
                 timeline_set: Vec::new(),
                 offline: None,
+                record_when_named: None,
                 recorders: recorder_settings.into_iter().take(recorders::MAX).map(Streamer::new).collect(),
                 offline_setup: Default::default(),
                 // Opening a project changes nothing: the timeline sets values once it plays or the playhead moves.
@@ -518,6 +519,7 @@ impl PhosphorApp {
             seen_frames: 0,
             ui_frames: 0,
             welcome_open: false,
+            first_start: false,
             #[cfg(not(target_arch = "wasm32"))]
             heartbeat: Default::default(),
             gpu_behind: false,
@@ -600,6 +602,9 @@ impl PhosphorApp {
         }
         // A fresh install (nothing saved yet): say hello once.
         app.welcome_open = fresh_install;
+        // (The account card waits for the second start: the first one has enough to read.)
+        app.state.account_hello &= !fresh_install;
+        app.first_start = fresh_install;
         // The Projects window at start (not on the very first launch, in tests or in an exported show).
         // (Not over a show just brought back after a crash, either.)
         #[cfg(not(target_arch = "wasm32"))]

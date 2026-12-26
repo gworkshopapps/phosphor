@@ -780,6 +780,9 @@ impl Streamer {
         if s.destination == Destination::Whip && !s.whip_url.trim().starts_with("http") {
             return Err("Enter the WHIP address (https://…) from your WebRTC service".into());
         }
+        if s.destination == Destination::File && target.trim().is_empty() {
+            return Err("Choose the file to record to first".into());
+        }
         if target.trim().is_empty() || (matches!(s.destination, Destination::YouTube | Destination::Twitch) && s.stream_key.is_empty()) {
             return Err("Enter the stream key / destination first".into());
         }

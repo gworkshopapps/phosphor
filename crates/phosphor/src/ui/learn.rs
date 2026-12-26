@@ -31,6 +31,12 @@ pub const SHOWN_TARGETS: &str = "phosphor_shown_targets";
 /// Controls whose mappings work only while they're on screen (published by the app), and the request to change it.
 pub const ONLY_SHOWN: &str = "phosphor_only_shown";
 pub const ONLY_SHOWN_REQUEST: &str = "phosphor_only_shown_request";
+/// Controls with a key, pad or button on them that could work as a switch, and whether each is "only while held"
+/// (published by the app), and the request to change it.
+pub const HELD: &str = "phosphor_held";
+pub const HELD_REQUEST: &str = "phosphor_held_request";
+/// Said wherever that choice is.
+pub const HELD_HELP: &str = "On: the value is up while you hold the key or pad, and drops when you let go. Off: a press moves it to its other end, the next press puts it back where it was";
 /// Key a control's value now on the timeline (`State::key_now`).
 pub const KEY_REQUEST: &str = "phosphor_key_request";
 
@@ -73,6 +79,12 @@ pub(crate) fn learn_items(ui: &mut egui::Ui, target: &ControlTarget) {
         let mut want = on;
         if crate::ui::toggle(ui, &mut want, "Only while it's on screen").on_hover_text("Its controller only moves it while this control is showing: one knob for different things on different tabs or pages").changed() {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(ONLY_SHOWN_REQUEST), (target.clone(), want)));
+        }
+        let held = ui.ctx().data(|d| d.get_temp::<std::sync::Arc<Vec<(ControlTarget, bool)>>>(egui::Id::new(HELD))).and_then(|v| v.iter().find(|(t, _)| t == target).map(|(_, on)| *on));
+        if let Some(mut held) = held
+            && crate::ui::toggle(ui, &mut held, "Only while held").on_hover_text(HELD_HELP).changed()
+        {
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(HELD_REQUEST), (target.clone(), held)));
         }
     }
     // (A slider without a control of its own has no value the timeline could set: it isn't offered there.)

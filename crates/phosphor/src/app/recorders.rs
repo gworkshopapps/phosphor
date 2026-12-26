@@ -32,6 +32,13 @@ impl State {
         }
         if !r.running() {
             r.settings.destination = Destination::File;
+            // No file yet: asked for now, and the recording starts once it's picked.
+            #[cfg(not(target_arch = "wasm32"))]
+            if r.settings.file_path.trim().is_empty() {
+                self.record_when_named = Some(i);
+                self.dialogs.save_file(crate::dialogs::Purpose::RecorderFile(i), ("Video", &["mp4", "mov"]), "Phosphor take.mp4");
+                return;
+            }
             r.mute_audio = true;
             r.settings.next_take();
             self.notice = r.start(w, h, now).err().map(crate::ui::notice::problem);
@@ -40,6 +47,17 @@ impl State {
         r.stop();
         let path = r.settings.recorded_path();
         self.recording_saved(&path);
+    }
+
+    /// The file window for recorder `i` closed with `path` (None = canceled): the recording starts if Record asked for it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn recorder_named(&mut self, i: usize, path: Option<String>, now: f64) {
+        let start = self.record_when_named.take() == Some(i);
+        let (Some(path), Some(r)) = (path, self.recorders.get_mut(i)) else { return };
+        r.settings.file_path = path;
+        if start && !r.running() {
+            self.recorder_toggle(i, now);
+        }
     }
 
     /// A recording that just finished: into the media bin, and say where it is.

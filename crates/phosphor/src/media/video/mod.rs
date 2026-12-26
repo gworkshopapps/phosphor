@@ -349,12 +349,21 @@ pub(crate) fn open_file(path: &str) -> Result<ff::format::context::Input, ff::Er
 }
 
 /// The end of the message for a movie that couldn't open because its drive isn't plugged in and this Mac has no
-/// copy (`drive_away`): `MediaManager` opens it again when the drive is back.
+/// copy (`file_away`): `MediaManager` opens it again when the drive is back.
 const DRIVE_AWAY: &str = "its drive isn't plugged in (it opens when the drive is back)";
 
-/// Did a movie fail to open only because its drive is away (it opens when the drive comes back)?
-pub fn drive_away(error: &str) -> bool {
-    error.ends_with(DRIVE_AWAY)
+/// The same for a file that isn't where it was (moved, not copied over yet, a cloud folder still syncing).
+const FILE_AWAY: &str = "the file isn't there (it opens when it's back)";
+
+/// What a layer says while the file called `name` isn't there.
+pub fn away_note(name: &str) -> String {
+    format!("{name}: {FILE_AWAY}")
+}
+
+/// Did a movie fail to open only because its file isn't there now (its drive is away, or the file itself)? It opens by
+/// itself when it's back.
+pub fn file_away(error: &str) -> bool {
+    error.ends_with(DRIVE_AWAY) || error.ends_with(FILE_AWAY)
 }
 
 /// Hap R's codec tag.
@@ -396,6 +405,10 @@ impl VideoPlayer {
             Err(_) if crate::media::drive::on_other_drive(path) && crate::media::drive::readable(path).is_none() => {
                 timing.quiet = true;
                 return Err(format!("{name}: {DRIVE_AWAY}"));
+            }
+            Err(_) if !crate::media::sequence::exists(path) && crate::media::drive::readable(path).is_none() => {
+                timing.quiet = true;
+                return Err(away_note(&name));
             }
             Err(e) => return Err(format!("{name}: {e}")),
         };
