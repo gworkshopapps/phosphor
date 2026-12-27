@@ -45,36 +45,42 @@ fn mounted_from(path: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsStr::from_bytes(name.as_bytes())))
 }
 
-/// What crash.log says when the drive went.
-const WENT: &str = "ended: the drive or disk image Phosphor was running from went away";
+use crate::crash_signals::drive::WENT;
 
 /// Looks once a second whether the bundle's drive is still there. (Gone = the app isn't there AND its folder is on another
-/// disk than before, or is gone too: an update moves the app aside for a moment in the same folder.) The leading new
-/// line: a crash may have begun a line it couldn't finish.
+/// disk than before, or is gone too: an update moves the app aside for a moment in the same folder.) Also once after
+/// Phosphor ended: a missing piece of its program may have ended it first, and its crash handler (`crash_signals::drive`)
+/// may have said so already; without the marker of a running Phosphor it was quit. The leading new line: a crash may
+/// have begun a line it couldn't finish.
 const GUARD: &str = r#"
-while kill -0 "$1" 2>/dev/null; do
+while :; do
+  kill -0 "$1" 2>/dev/null; ended=$?
   if [ ! -e "$3" ] && [ "$(/usr/bin/stat -f %d "$4" 2>/dev/null)" != "$5" ]; then
-    printf '\n[%s] %s\n' "$(/bin/date +%s)" "$7" >> "$6"
     kill -9 "$2" "$1" 2>/dev/null
+    if [ -e "$8" ] && ! /usr/bin/tail -n 1 "$6" | /usr/bin/grep -qF "$7"; then
+      printf '\n[%s] %s\n' "$(/bin/date +%s)" "$7" >> "$6"
+    fi
     exit
   fi
+  [ $ended = 0 ] || exit
   sleep 1
 done
 "#;
 
 /// Ends this Phosphor and its watchdog when the drive it runs from goes away (nothing on the computer's own disk).
 pub fn guard(watchdog: Option<u32>) {
-    let (Some(bundle), Some(log)) = (other_drive(), crate::recovery::crash_log_path()) else { return };
+    let (Some(bundle), Some(log), Some(marker)) = (other_drive(), crate::recovery::crash_log_path(), crate::recovery::lock_path(std::process::id())) else { return };
+    crate::crash_signals::drive::watch(bundle);
     log::info!("Phosphor runs from another drive or a disk image");
-    let _ = guard_command(std::process::id(), watchdog, bundle, &log).map(|mut c| c.spawn());
+    let _ = guard_command(std::process::id(), watchdog, bundle, &log, &marker).map(|mut c| c.spawn());
 }
 
-fn guard_command(pid: u32, watchdog: Option<u32>, bundle: &Path, log: &Path) -> Option<std::process::Command> {
+fn guard_command(pid: u32, watchdog: Option<u32>, bundle: &Path, log: &Path, marker: &Path) -> Option<std::process::Command> {
     let folder = bundle.parent()?;
     let mut c = crate::os::command("/bin/sh");
     // (Without a watchdog: the app's own number twice, never 0, which would mean "everything beside me".)
     c.args(["-c", GUARD, "phosphor-drive"]).arg(pid.to_string()).arg(watchdog.unwrap_or(pid).to_string());
-    c.arg(bundle).arg(folder).arg(device(folder)?.to_string()).arg(log).arg(WENT);
+    c.arg(bundle).arg(folder).arg(device(folder)?.to_string()).arg(log).arg(WENT).arg(marker);
     c.current_dir("/").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     Some(c)
 }
@@ -101,27 +107,69 @@ mod tests {
         assert!(mounted_from(Path::new("/private/var")).is_some_and(|p| p.starts_with("/dev")));
     }
 
+    /// A pretend drive with an app on it, and a crash.log a crash began to write.
+    struct Pretend {
+        dir: PathBuf,
+        folder: PathBuf,
+        bundle: PathBuf,
+        log: PathBuf,
+        marker: PathBuf,
+    }
+
+    fn pretend(name: &str) -> Pretend {
+        let dir = std::env::temp_dir().join(format!("phosphor-runs-from-{name}-{}", std::process::id()));
+        let folder = dir.join("drive");
+        let p = Pretend { bundle: folder.join("Phosphor.app"), log: dir.join("crash.log"), marker: dir.join("running-1.lock"), dir, folder };
+        std::fs::create_dir_all(&p.bundle).unwrap();
+        std::fs::write(&p.log, "[5] crashed: SIGBUS\n  main thread at: ").unwrap();
+        std::fs::write(&p.marker, "").unwrap();
+        p
+    }
+
+    fn sleeper() -> std::process::Child {
+        std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap()
+    }
+
     /// Really run: an update moving the app aside is left alone, a drive that went ends both and says why.
     #[test]
     fn a_drive_that_went_ends_both_and_says_why() {
-        let dir = std::env::temp_dir().join(format!("phosphor-drive-{}", std::process::id()));
-        let folder = dir.join("drive");
-        let (bundle, log) = (folder.join("Phosphor.app"), dir.join("crash.log"));
-        std::fs::create_dir_all(&bundle).unwrap();
-        std::fs::write(&log, "[5] crashed: SIGBUS\n  main thread at: ").unwrap();
-        let sleeper = || std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let p = pretend("went");
         let (mut app, mut dog) = (sleeper(), sleeper());
-        let mut guard = guard_command(app.id(), Some(dog.id()), &bundle, &log).unwrap().spawn().unwrap();
-        std::fs::rename(&bundle, folder.join("Phosphor.old.app")).unwrap();
+        let mut guard = guard_command(app.id(), Some(dog.id()), &p.bundle, &p.log, &p.marker).unwrap().spawn().unwrap();
+        std::fs::rename(&p.bundle, p.folder.join("Phosphor.old.app")).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(1600));
         assert!(app.try_wait().unwrap().is_none(), "an update in the same folder isn't a drive that went");
-        std::fs::remove_dir_all(&folder).unwrap();
+        std::fs::remove_dir_all(&p.folder).unwrap();
         guard.wait().unwrap();
         app.wait().unwrap();
         dog.wait().unwrap();
-        let said = std::fs::read_to_string(&log).unwrap();
+        let said = std::fs::read_to_string(&p.log).unwrap();
         let last = said.lines().last().unwrap();
         assert!(last.starts_with('[') && last.ends_with(WENT), "{said}");
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(p.dir);
+    }
+
+    /// The missing program ended Phosphor before the helper looked (the Intel version, 2026-12-26): said all the same,
+    /// once, and not after an ordinary quit.
+    #[test]
+    fn an_end_before_the_helper_looked_is_said_once() {
+        for (name, quit, said_already, times) in [("first", false, false, 1), ("said", false, true, 1), ("quit", true, false, 0)] {
+            let p = pretend(name);
+            if quit {
+                std::fs::remove_file(&p.marker).unwrap();
+            }
+            if said_already {
+                std::fs::write(&p.log, format!("[9] {WENT}\n")).unwrap();
+            }
+            let (mut app, mut dog) = (sleeper(), sleeper());
+            let mut guard = guard_command(app.id(), Some(dog.id()), &p.bundle, &p.log, &p.marker).unwrap();
+            app.kill().unwrap();
+            app.wait().unwrap();
+            std::fs::remove_dir_all(&p.folder).unwrap();
+            guard.status().unwrap();
+            dog.wait().unwrap();
+            assert_eq!(std::fs::read_to_string(&p.log).unwrap().matches(WENT).count(), times, "{name}");
+            let _ = std::fs::remove_dir_all(p.dir);
+        }
     }
 }

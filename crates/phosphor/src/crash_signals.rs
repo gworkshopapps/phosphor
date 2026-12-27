@@ -108,12 +108,77 @@ fn roomy_spare_stack() {
     unsafe { libc::sigaltstack(&stack, std::ptr::null_mut()) };
 }
 
+/// Mac: the drive Phosphor runs from went away (`runs_from`). The rest of the program can't be loaded any more, so the
+/// stack can't be read and every step more can crash again: one line, and the end, without macOS' "quit unexpectedly".
+#[cfg(target_os = "macos")]
+pub mod drive {
+    use super::{Ordering, first_line, write};
+    use std::sync::atomic::AtomicPtr;
+
+    /// What crash.log says then.
+    pub const WENT: &str = "ended: the drive or disk image Phosphor was running from went away";
+
+    /// The app bundle on that drive (null: it runs from this computer's own disk).
+    static BUNDLE: AtomicPtr<libc::c_char> = AtomicPtr::new(std::ptr::null_mut());
+
+    /// Crashes look at `bundle` first from now on.
+    pub fn watch(bundle: &std::path::Path) {
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(path) = std::ffi::CString::new(bundle.as_os_str().as_bytes()) else { return };
+        BUNDLE.store(path.into_raw(), Ordering::SeqCst);
+        // (Run once now, so this piece of the program is loaded when it's needed.)
+        went();
+    }
+
+    /// The watchdog, a second Phosphor from the same drive: it ends at once and quietly.
+    pub fn watchdog_ends_quietly() {
+        extern "C" fn quiet(_: libc::c_int) {
+            end(None);
+        }
+        for signal in [libc::SIGBUS, libc::SIGSEGV] {
+            // SAFETY: a handler that only ends this process.
+            unsafe { libc::signal(signal, quiet as extern "C" fn(libc::c_int) as usize) };
+        }
+    }
+
+    pub(super) fn went() -> bool {
+        let bundle = BUNDLE.load(Ordering::SeqCst);
+        // SAFETY: a path that is never freed; access() is safe in a handler.
+        !bundle.is_null() && unsafe { libc::access(bundle, libc::F_OK) } != 0
+    }
+
+    pub(super) fn end(log: Option<i32>) -> ! {
+        if let Some(fd) = log.filter(|fd| *fd >= 0) {
+            let mut line = [0u8; 160];
+            // SAFETY: time(NULL) only reads the clock.
+            let n = first_line(&mut line, unsafe { libc::time(std::ptr::null_mut()) } as u64, WENT);
+            write(fd, &line[..n]);
+        }
+        // SAFETY: ends this process.
+        unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };
+        loop {
+            // SAFETY: waits for that signal.
+            unsafe { libc::pause() };
+        }
+    }
+}
+
 #[cfg(unix)]
 /// One line with no memory asked for (the crash may have been inside the allocator), then the stack as a second try,
 /// then the signal again with its usual ending.
 extern "C" fn on_signal(signal: libc::c_int) {
     let fd = LOG.load(Ordering::SeqCst);
     let first = !HANDLING.swap(true, Ordering::SeqCst);
+    // (Any thread: several miss their program at the same moment, and the first to go the usual way ends them all.)
+    #[cfg(target_os = "macos")]
+    if drive::went() {
+        if !first {
+            // (A moment for the first one's line.)
+            // SAFETY: only waits.
+            unsafe { libc::usleep(200_000) };
+        }
+        drive::end(first.then_some(fd));
+    }
     if first && fd >= 0 {
         let (what, crash) = SIGNALS.iter().find(|(s, _, _)| *s == signal).map_or(("crashed", true), |(_, what, crash)| (*what, *crash));
         let mut line = [0u8; 160];
@@ -333,6 +398,38 @@ mod tests {
         unsafe { libc::raise(signal) };
         std::thread::sleep(std::time::Duration::from_secs(5));
         unreachable!("the signal should have ended this process");
+    }
+
+    /// The other half of the test below: crashes for real, its "drive" gone.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn drive_child() {
+        let Some(log) = std::env::var_os("PHOSPHOR_TEST_DRIVE_LOG") else { return };
+        let log = std::path::Path::new(&log);
+        install(log);
+        let bundle = log.with_extension("app");
+        std::fs::create_dir_all(&bundle).unwrap();
+        super::drive::watch(&bundle);
+        std::fs::remove_dir(&bundle).unwrap();
+        // SAFETY: sending this test process a signal: it is meant to end here.
+        unsafe { libc::raise(libc::SIGBUS) };
+        unreachable!("the signal should have ended this process");
+    }
+
+    /// With the drive it runs from gone, a crash says so in one line and ends without macOS' crash window (SIGKILL).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_crash_after_the_drive_went_says_so_and_ends_quietly() {
+        use std::os::unix::process::ExitStatusExt;
+        let log = std::env::temp_dir().join(format!("phosphor-drive-crash-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&log);
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child.args(["crash_signals::tests::drive_child", "--exact", "--test-threads=1"]).env("PHOSPHOR_TEST_DRIVE_LOG", &log);
+        let status = child.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap();
+        assert_eq!(status.signal(), Some(libc::SIGKILL));
+        let said = std::fs::read_to_string(&log).unwrap();
+        assert!(said.lines().count() == 1 && said.trim_end().ends_with(super::drive::WENT), "{said}");
+        let _ = std::fs::remove_file(log);
     }
 
     /// A real process ended by a real signal: the line is in the log, and the process still ended by that signal.

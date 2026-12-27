@@ -72,7 +72,7 @@ fn snapshot_path() -> Option<PathBuf> {
 // Each running copy has its own marker and heartbeat, named by its process id: two copies open at once (say an old one
 // from a disk image next to the updated one) shared one heartbeat, so one copy's watchdog judged the other and restarted
 // the old version over and over (reports 2026-11-22). Up to 0.5.17 these were "running.lock" and "heartbeat".
-fn lock_path(pid: u32) -> Option<PathBuf> {
+pub(crate) fn lock_path(pid: u32) -> Option<PathBuf> {
     dir().map(|d| d.join(format!("running-{pid}.lock")))
 }
 

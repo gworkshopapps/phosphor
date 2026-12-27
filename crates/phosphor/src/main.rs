@@ -278,6 +278,10 @@ fn main() -> eframe::Result {
     }
     if args.get(1).map(String::as_str) == Some("--watchdog") {
         if let Some(pid) = args.get(2).and_then(|p| p.parse().ok()) {
+            #[cfg(target_os = "macos")]
+            if runs_from::other_drive().is_some() {
+                crash_signals::drive::watchdog_ends_quietly();
+            }
             recovery::run_watchdog(pid);
         }
         return Ok(());
