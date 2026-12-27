@@ -76,7 +76,7 @@ fn live_inputs(ui: &mut egui::Ui, st: &mut State) {
         crate::ui::section(ui, "inputs_stream", format!("{} Network stream", icon::GLOBE), true, |ui| {
             let id = egui::Id::new("inputs_stream_url");
             let mut url: String = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
-            crate::ui::text_field(ui, &mut url, "rtsp://… srt://… https://….m3u8 · a YouTube / Twitch live page", None);
+            crate::ui::text_field(ui, &mut url, "rtsp://… srt://… https://….m3u8 · a live web page", None);
             if url.contains("://") {
                 // A live page on a video site: kept as the page, its stream looked up each time (yt-dlp).
                 let page = ["youtube.com/", "youtu.be/", "twitch.tv/"].iter().any(|h| url.contains(h));

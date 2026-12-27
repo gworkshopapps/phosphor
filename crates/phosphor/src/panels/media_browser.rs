@@ -219,7 +219,7 @@ fn tools(ui: &mut egui::Ui, st: &mut State) {
                     ui.close();
                 }
                 if crate::ui::command(ui, label(icon::LINK, "From a link…"))
-                    .on_hover_text("The video or GIF in a post on X, Instagram, TikTok, YouTube…")
+                    .on_hover_text("The video or GIF in a post on X, Instagram, TikTok…")
                     .clicked()
                 {
                     st.link_import.open = true;

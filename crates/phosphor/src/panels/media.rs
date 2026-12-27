@@ -310,7 +310,7 @@ fn media_classic(ui: &mut egui::Ui, st: &mut State) {
                 let exts = crate::media::dialog_extensions();
                 st.dialogs.pick_files(crate::dialogs::Purpose::ImportFiles, Some(("Media", &exts)));
             }
-            if crate::ui::command(ui, label(icon::LINK, "From a link…")).on_hover_text("The video or GIF in a post on X, Instagram, TikTok, YouTube…").clicked() {
+            if crate::ui::command(ui, label(icon::LINK, "From a link…")).on_hover_text("The video or GIF in a post on X, Instagram, TikTok…").clicked() {
                 st.link_import.open = true;
             }
             if crate::ui::command(ui, label(icon::EYE, "Watch folder…")).on_hover_text("A collection of every clip in a folder (and its subfolders); new files join as they arrive").clicked() {

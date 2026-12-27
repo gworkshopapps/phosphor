@@ -9,7 +9,8 @@ Messages from menus show again, and buttons with nothing to do say why.
 
 - Messages from menus and some panels didn't show. They do again.
 - Buttons with nothing to do say why instead of doing nothing: GO and Back in cues and the set list, an empty column, a random clip, Shuffle and React.
-- Windows and Linux: yt-dlp, which clips from a link and live web pages need, was hard to add. Phosphor now has a button to get it and one that opens the folder it goes in, and also finds it beside Phosphor itself.
+- Windows and Linux: yt-dlp, which clips from a link and live web pages need, was hard to add. Phosphor now has a button that opens its makers' page and one that opens the folder it goes in, and also finds it beside Phosphor itself.
+- Live from the internet: only NASA's view of the Earth is still in the list. The other three belong to channels that don't clearly allow showing their pictures. Projects that use them keep them.
 - Menus stay open while you pick a kind of input or output in them.
 - The Audio panel fits a narrow column.
 - Mac: moving Phosphor to Applications while an output is showing now says that it reopens and the output comes back. If you cancel, it tells you to keep the disk image or drive connected until you quit.

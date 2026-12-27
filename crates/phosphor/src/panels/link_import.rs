@@ -1,4 +1,4 @@
-//! "From a link…" (Media panel): the video or GIF in a post on X, Instagram, TikTok, YouTube… into Phosphor
+//! "From a link…" (Media panel): the video or GIF in a post on X, Instagram, TikTok… into Phosphor
 //! (`crate::web_media`): downloaded into the media bin, or played live from the link.
 
 use crate::web_media::{BROWSERS, Job, Status};
@@ -85,7 +85,7 @@ pub(crate) fn link_window(ctx: &egui::Context, st: &mut State) {
     }
     let mut open = true;
     let have_tool = !crate::web_media::YTDLP.missing(ctx);
-    crate::ui::dialog(ctx, label(icon::LINK, "From a link")).open(&mut open).default_width(460.0).help("Paste the link to a post on X, Instagram, TikTok, YouTube, Vimeo… Its video or GIF comes into Phosphor. Only use clips you have the right to show.").show(ctx, |ui| {
+    crate::ui::dialog(ctx, label(icon::LINK, "From a link")).open(&mut open).default_width(460.0).help("Paste the link to a post on X, Instagram, TikTok, Vimeo… Its video or GIF comes into Phosphor. Only use clips you have the right to show.").show(ctx, |ui| {
         crate::ui::text_field(ui, &mut li.url, "https://x.com/…/status/…", None);
         crate::ui::toolbar(ui, |ui| {
             let current = li.browser.map_or("No sign-in".to_string(), |i| format!("Sign-in from {}", BROWSERS[i]));
@@ -140,14 +140,14 @@ pub(crate) fn link_window(ctx: &egui::Context, st: &mut State) {
 
 /// yt-dlp isn't there: what it takes, the download, and the folder it goes in (made when it isn't there yet).
 pub(crate) fn ytdlp_help(ui: &mut egui::Ui) {
-    use crate::web_media::{GET_YTDLP, YTDLP_FILE, tools_dir};
-    ui.colored_label(WARN, GET_YTDLP);
+    use crate::web_media::{YTDLP_FILE, YTDLP_PAGE, get_ytdlp, tools_dir};
+    ui.colored_label(WARN, get_ytdlp());
     if YTDLP_FILE.is_empty() {
         return;
     }
     crate::ui::toolbar(ui, |ui| {
-        if crate::ui::small_command(ui, label(icon::DOWNLOAD_SIMPLE, "Get yt-dlp")).on_hover_text(YTDLP_FILE).clicked() {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(YTDLP_FILE));
+        if crate::ui::small_command(ui, label(icon::DOWNLOAD_SIMPLE, "Get yt-dlp")).on_hover_text(YTDLP_PAGE).clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(YTDLP_PAGE));
         }
         if let Some(d) = tools_dir()
             && crate::ui::small_command(ui, label(icon::FOLDER_OPEN, "Open its folder")).on_hover_text(d.display().to_string()).clicked()

@@ -1,4 +1,4 @@
-//! Media from a link: the video or GIF in a post on X, Instagram, TikTok, YouTube, Vimeo… pulled out with yt-dlp
+//! Media from a link: the video or GIF in a post on X, Instagram, TikTok, Vimeo… pulled out with yt-dlp
 //! (open source, Unlicense; Homebrew or its own download). Download = the file lands in Phosphor's `downloads`
 //! folder and the media bin (a normal clip: loops, works offline); Play from the link = the site's direct video
 //! link as a live layer (nothing saved; those links expire after a while). Instagram often needs a sign-in: yt-dlp
@@ -20,24 +20,27 @@ pub const BROWSERS: [&str; 5] = ["safari", "chrome", "brave", "firefox", "edge"]
 /// Said on a clip or layer that needs yt-dlp. (It named "Phosphor's bin folder", which nobody could find: ticket #521.)
 pub const NEEDS_YTDLP: &str = "Needs yt-dlp (free): Media › Add › From a link… shows how to get it.";
 
-/// The same where the buttons for it are (`panels::link_import::ytdlp_help`).
-pub const GET_YTDLP: &str = if cfg!(target_os = "macos") {
-    "Needs yt-dlp (free): in Terminal, brew install yt-dlp. Phosphor finds it by itself after a few seconds."
-} else {
-    "Needs yt-dlp (free): get it, then move the file into its folder. Phosphor finds it by itself after a few seconds."
-};
+/// Its makers' own page of downloads. "Get yt-dlp" opens it in the browser: Phosphor fetches nothing itself.
+pub const YTDLP_PAGE: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest";
 
-/// The file to get, straight from its makers' newest release. ("" on the Mac: macOS doesn't let a program downloaded like
-/// that start; Homebrew's does.)
+/// The file to take there. ("" on the Mac: macOS doesn't let a program downloaded like that start; Homebrew's does.)
 pub const YTDLP_FILE: &str = if cfg!(windows) {
-    "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+    "yt-dlp.exe"
 } else if cfg!(target_os = "macos") {
     ""
 } else if cfg!(target_arch = "aarch64") {
-    "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64"
+    "yt-dlp_linux_aarch64"
 } else {
-    "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux"
+    "yt-dlp_linux"
 };
+
+/// The same where the buttons for it are (`panels::link_import::ytdlp_help`).
+pub fn get_ytdlp() -> String {
+    if YTDLP_FILE.is_empty() {
+        return "Needs yt-dlp (free): in Terminal, brew install yt-dlp. Phosphor finds it by itself after a few seconds.".into();
+    }
+    format!("Needs yt-dlp (free): get {YTDLP_FILE} from its makers' page, then move it into its folder. Phosphor finds it by itself after a few seconds.")
+}
 
 /// What yt-dlp's file may be called: as it comes from its makers, or renamed.
 const YTDLP_NAMES: &[&str] = if cfg!(windows) {
@@ -371,7 +374,7 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(dir);
         assert!(tools_dir().is_some_and(|d| tool_folders().first() == Some(&d)));
-        assert!(YTDLP_FILE.is_empty() || YTDLP_NAMES.iter().any(|n| YTDLP_FILE.ends_with(&format!("/{n}"))), "what the button gets is found");
+        assert!(YTDLP_FILE.is_empty() || YTDLP_NAMES.contains(&YTDLP_FILE), "the file people are told to get is found");
     }
 
     #[test]

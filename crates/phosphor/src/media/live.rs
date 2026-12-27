@@ -231,12 +231,10 @@ pub fn stream_source(url: &str) -> SourceSpec {
 /// page is kept, and its current stream address is asked for each time it starts (`open_page`).
 pub const PAGE: &str = "page";
 
-/// Live pictures from the internet that are on all the time: (name, page, what it is).
-pub const FEEDS: [(&str, &str, &str); 4] = [
+/// Live pictures from the internet that are on all the time: (name, page, what it is). Only from owners who let anyone
+/// show them (NASA does). Saved projects with one that used to be here keep it: a clip holds its own page.
+pub const FEEDS: [(&str, &str, &str); 1] = [
     ("Earth from the ISS (NASA)", "https://www.youtube.com/@NASA/live", "NASA's live view from the International Space Station (dark half the time: the station's night)"),
-    ("Earth in 4K from the ISS (Sen)", "https://www.youtube.com/@Sen/live", "Sen's 4K cameras on the International Space Station, around the clock"),
-    ("Rocket pads, Florida (NASASpaceflight)", "https://www.youtube.com/@NASASpaceflight/live", "Cape Canaveral and Starbase pads, launches when they happen"),
-    ("Volcano watch (afarTV)", "https://www.youtube.com/@afarTV/live", "Live cameras on an active volcano"),
 ];
 
 pub fn page_source(name: &str, page: &str) -> SourceSpec {
