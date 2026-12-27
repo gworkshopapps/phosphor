@@ -93,6 +93,21 @@ fn question(g: &Guarded, showing: usize, edited: bool, sending: bool) -> (String
     }
 }
 
+/// The same for quitting so the Phosphor in Applications opens (`app/runs_from.rs`): "Quit while the outputs are
+/// showing?" right after "Move and reopen" read as a slip, and was answered with Cancel (report #520).
+#[cfg(target_os = "macos")]
+fn reopen_question(showing: usize, sending: bool) -> (String, String, &'static str) {
+    let mut body = String::new();
+    if showing > 0 {
+        body = crate::ui::plural(showing, "Phosphor is in Applications now. 1 output is on screen: it goes dark for a few seconds, then comes back.", "Phosphor is in Applications now. {0} outputs are on screen: they go dark for a few seconds, then come back.");
+    }
+    if sending {
+        body.push_str(if body.is_empty() { "" } else { "\n" });
+        body.push_str(ENDS);
+    }
+    ("Reopen Phosphor from Applications?".into(), body, "Reopen")
+}
+
 /// Does `g` need asking? (Outputs open, edits not saved, a stream or a recording running.)
 fn needs_asking(g: &Guarded, showing: usize, edited: bool, sending: bool) -> bool {
     match g {
@@ -134,7 +149,13 @@ impl PhosphorApp {
             ctx.data_mut(|d| d.insert_temp(egui::Id::new(SAVE_ASK), showing));
             return;
         }
-        let (title, body, yes) = question(&g, showing, edited, self.state.sending());
+        #[allow(unused_mut)]
+        let mut words = question(&g, showing, edited, self.state.sending());
+        #[cfg(target_os = "macos")]
+        if matches!(g, Guarded::Quit) && self.runs_from.reopening {
+            words = reopen_question(showing, self.state.sending());
+        }
+        let (title, body, yes) = words;
         log::info!(target: "phosphor::action", "asking first: {title}");
         if self.bench.is_some() {
             println!("ASK {title} | {body}");
@@ -386,5 +407,11 @@ mod tests {
         assert_eq!(yes, "Open");
         let (title, body, _) = question(&Guarded::Quit, 1, false, false);
         assert!(title.starts_with("Quit") && body.contains("1 output"), "{body}");
+        #[cfg(target_os = "macos")]
+        {
+            let (title, body, yes) = reopen_question(2, true);
+            assert!(title.contains("Applications") && body.contains("2 outputs") && body.ends_with(ENDS) && yes == "Reopen", "{body}");
+            assert_eq!(reopen_question(0, true).1, ENDS);
+        }
     }
 }

@@ -56,7 +56,7 @@ pub(super) fn look(last: Last) {
 
 /// Does crash.log already say something about an end around then?
 fn said(log: Option<&Path>, at: u64) -> bool {
-    log.and_then(|p| std::fs::read_to_string(p).ok()).is_some_and(|log| logged_since(&log, at.saturating_sub(5)))
+    log.and_then(|p| std::fs::read_to_string(p).ok()).is_some_and(|log| logged_since(&log, at.saturating_sub(5)) || super::drive_went_around(&log, at))
 }
 
 /// Something the system wrote down: when, and what it means in words.

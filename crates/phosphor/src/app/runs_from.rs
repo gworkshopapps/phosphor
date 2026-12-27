@@ -30,7 +30,13 @@ pub(crate) struct RunsFrom {
     told: Vec<String>,
     /// Copying to Applications.
     moving: Option<Receiver<Result<PathBuf, String>>>,
+    /// Copied: this one is quitting so the one in Applications opens (which may ask first).
+    pub(crate) reopening: bool,
 }
+
+/// Said when that question is answered with no. (Report #520: the disk image was ejected two minutes later, with the
+/// show still running from it.)
+const STILL_HERE: &str = "Phosphor is in Applications now, but this one still runs from the disk image or the other drive. Keep that connected until you quit, then open Phosphor from Applications.";
 
 impl RunsFrom {
     pub(crate) fn new(stored: Option<String>, asks: bool) -> Self {
@@ -39,7 +45,7 @@ impl RunsFrom {
         if let Some(ask) = &ask {
             log::info!("asking at the start: {}", if *ask == Ask::Intel { "the Intel version on an Apple chip" } else { "move to Applications" });
         }
-        Self { ask, told, moving: None }
+        Self { ask, told, ..Default::default() }
     }
 
     pub(crate) fn stored(&self) -> String {
@@ -62,6 +68,8 @@ impl PhosphorApp {
             match rx.try_recv() {
                 Ok(Ok(app)) => {
                     self.runs_from.moving = None;
+                    self.runs_from.reopening = true;
+                    log::info!("Phosphor is in Applications: reopening from there");
                     crate::update::relaunch(ctx, &app);
                 }
                 Ok(Err(e)) => {
@@ -72,6 +80,11 @@ impl PhosphorApp {
                 Err(_) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
             }
             return;
+        }
+        if self.runs_from.reopening && !crate::update::reopens() {
+            self.runs_from.reopening = false;
+            log::info!("not reopened: still running from the other drive");
+            self.state.notice = Some(crate::ui::notice::problem(STILL_HERE));
         }
         let Some(ask) = self.runs_from.ask.clone() else { return };
         // (One question at a time.)

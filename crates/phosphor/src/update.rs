@@ -931,6 +931,12 @@ pub fn stay_open() {
     *OPEN_AFTER.lock().unwrap() = None;
 }
 
+/// Is another Phosphor to be opened once this one has quit?
+#[cfg(target_os = "macos")]
+pub(crate) fn reopens() -> bool {
+    OPEN_AFTER.lock().unwrap().is_some()
+}
+
 /// The last thing a quitting Phosphor does.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn open_after_quit() {

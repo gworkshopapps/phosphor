@@ -314,15 +314,31 @@ const SESSION_END: &str = "] ended by Windows shutting down";
 /// Ctrl+C in the terminal Phosphor was started from, or that window closed (`crash_signals::windows::exit_words`).
 const CONSOLE_END: &str = "(0xC000013A)";
 
+/// The drive or disk image Phosphor ran from was ejected (Mac: `crash_signals::drive::WENT`).
+const DRIVE_WENT: &str = "] ended: the drive or disk image Phosphor was running from went away";
+
+/// Seconds around that within which an end nobody explained is the same one, seen from the next start (report #520).
+const SAME_END: u64 = 120;
+
+/// When a line of crash.log was written (None: not the first line of an entry).
+fn stamp(line: &str) -> Option<u64> {
+    line.strip_prefix('[')?.split_once(']')?.0.parse().ok()
+}
+
+/// Did the drive Phosphor ran from go away around `at`?
+fn drive_went_around(log: &str, at: u64) -> bool {
+    log.lines().filter(|l| l.contains(DRIVE_WENT)).filter_map(stamp).any(|t| t.abs_diff(at) <= SAME_END)
+}
+
 /// The computer being switched off or restarted on a Mac or Linux: told to end while still drawing, and started again
 /// since (`booted`, when it is known). It may take a while to go: then the next start has added what it found.
 fn went_with_the_computer(line: &str, ago: Option<u64>, booted: Option<u64>) -> bool {
-    let at = line.strip_prefix('[').and_then(|l| l.split_once(']')).and_then(|(t, _)| t.parse::<u64>().ok());
+    let at = stamp(line);
     line.contains("] ended by SIGTERM") && ago.is_some_and(|s| s <= LIVE_SECS) && at.zip(booted).is_some_and(|(at, b)| b > at)
 }
 
-/// Is everything in this part of crash.log somebody ending Phosphor on purpose: Windows ending the session, or Ctrl+C
-/// while it was still drawing (reports #459 to #464)? That isn't a crash and is never reported (the show still comes
+/// Is everything in this part of crash.log somebody ending Phosphor from outside, knowingly or not: Windows ending the
+/// session, the drive it ran from ejected (report #520), or Ctrl+C while it was still drawing (reports #459 to #464)? That isn't a crash and is never reported (the show still comes
 /// back at the next start). Ctrl+C after the frames had stopped is a stuck window given up on: reported.
 pub fn only_session_ends(part: &str) -> bool {
     only_session_ends_since(part, last_end::booted_at())
@@ -340,8 +356,11 @@ fn only_session_ends_since(part: &str, booted: Option<u64>) -> bool {
         if off && line.contains("] ended together with the computer: it was started again since") {
             continue; // the same end, seen from the next start (report #508)
         }
+        if line.contains("] ended without a word") && stamp(line).is_some_and(|at| drive_went_around(part, at)) {
+            continue;
+        }
         off = went_with_the_computer(line, ago, booted);
-        if !off && !line.contains(SESSION_END) && !(line.contains(CONSOLE_END) && ago.is_some_and(|s| s <= LIVE_SECS)) {
+        if !off && !line.contains(SESSION_END) && !line.contains(DRIVE_WENT) && !(line.contains(CONSOLE_END) && ago.is_some_and(|s| s <= LIVE_SECS)) {
             return false;
         }
         ends += 1;
@@ -1222,6 +1241,21 @@ mod tests {
         let ctrl_c = |ago: u64| format!("[100] ended without quitting: ended by Ctrl+C or its console closing (0xC000013A)\n  last frame: {ago} s before the end; window minimized=no\n");
         assert!(only_session_ends(&ctrl_c(1)) && only_session_ends(&format!("{end}{}", ctrl_c(0))));
         assert!(!only_session_ends(&ctrl_c(20)));
+    }
+
+    /// The disk image was ejected with Phosphor running from it, and the next start sent a crash report (report #520).
+    #[test]
+    fn a_drive_that_went_is_not_a_crash() {
+        use super::only_session_ends as ends;
+        #[cfg(target_os = "macos")]
+        assert!(super::DRIVE_WENT.ends_with(crate::crash_signals::drive::WENT));
+        let went = format!("\n[1000{}\n", super::DRIVE_WENT);
+        let silent = |at: u64| format!("[{at}] ended without a word, its watchdog too, while the computer kept running\n  last frame: window minimized=no, 1 outputs open\n");
+        assert!(ends(&went) && ends(&format!("{went}{}", silent(1020))));
+        // Another end, much later or with nothing about a drive, or a crash beside it: reported as before.
+        assert!(!ends(&format!("{went}{}", silent(5000))) && !ends(&silent(1020)));
+        assert!(!ends(&format!("{went}[1010] crashed: SIGSEGV (touched memory it doesn't have)\n")));
+        assert!(super::drive_went_around(&went, 1020) && !super::drive_went_around(&went, 5000));
     }
 
     /// Linux: the computer was switched off with Phosphor open, and the next start called it a crash (report #508).
