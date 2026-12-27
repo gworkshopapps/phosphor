@@ -268,12 +268,21 @@ mod tests {
                 data[4] = v;
                 if port == ARTNET_PORT { artnet_packet(universe, 1, &data) } else { sacn_packet(&[9; 16], universe, 1, &data) }
             };
-            send(&packet(10), port);
-            wait("the universe is heard", || listener.status().join(" ").contains(&format!("hearing universe {universe}")));
-            send(&packet(255), port);
+            // (Sent again and again, as a desk does: UDP may lose a packet, and this test sent each only once. It
+            // failed once on GitHub's Linux, 2026-12-27, the way it fails when that packet is lost.)
+            wait("the universe is heard", || {
+                send(&packet(10), port);
+                listener.status().join(" ").contains(&format!("hearing universe {universe}"))
+            });
             // (A lighting network on this computer's other adapters may be heard too.)
             let want = phosphor_engine::ControlSource::Dmx { universe, channel: 5 };
-            let got = std::iter::from_fn(|| rx.recv_timeout(Duration::from_secs(2)).ok()).find(|m| m.source == want).expect("the fader arrives");
+            let mut got = None;
+            wait("the fader arrives", || {
+                send(&packet(255), port);
+                got = rx.try_iter().find(|m| m.source == want);
+                got.is_some()
+            });
+            let got = got.unwrap();
             assert_eq!(got.value, 1.0, "the first packet only says where the faders are");
         }
         assert!(listener.packets() >= 4 && listener.silent_port().is_none());
