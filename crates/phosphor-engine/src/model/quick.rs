@@ -161,6 +161,12 @@ fn shuffled_generator(dice: &mut Dice, amount: f32) -> Option<(&'static ShaderDe
 }
 
 impl LayerState {
+    /// Has a generator or an effect with settings: something for Shuffle and Make It React to work on.
+    pub fn has_settings(&self) -> bool {
+        let generator = matches!(&self.source, SourceSpec::Generator(id) if shaders::generator(id).is_some_and(|d| !d.params.is_empty()));
+        generator || self.clip_effects.iter().chain(&self.effects).any(|fx| shaders::effect(&fx.effect).is_some_and(|d| !d.params.is_empty()))
+    }
+
     /// New values for the generator and every effect.
     pub fn shuffle(&mut self, amount: f32, dice: &mut Dice) {
         if let SourceSpec::Generator(id) = &self.source
@@ -354,6 +360,19 @@ impl Composition {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A plain movie has nothing to shuffle; with an effect, or a generator, it does.
+    #[test]
+    fn only_layers_with_settings_can_be_shuffled() {
+        let mut c = Composition::default();
+        let mut l = LayerState { source: SourceSpec::Movie { name: "a".into(), path: None }, ..Default::default() };
+        assert!(!l.has_settings());
+        l.effects.push(c.new_effect("blur").unwrap());
+        assert!(l.has_settings());
+        l.effects.clear();
+        l.source = SourceSpec::Generator("plasma".into());
+        assert!(l.has_settings());
+    }
 
     #[test]
     fn dice_stay_in_range() {

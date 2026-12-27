@@ -66,13 +66,39 @@ pub(crate) fn take_told(ctx: &egui::Context) -> Option<String> {
     ctx.data_mut(|d| d.remove_temp::<String>(egui::Id::new("told_notice")))
 }
 
+impl State {
+    /// A new notice: its time starts now, and it's written to the session log once. The message bar asks this itself
+    /// before it looks how old a notice is: one set by a menu or a panel earlier in the same frame was taken for as
+    /// old as the last one and thrown away before anybody saw it (found by the pressing sweep, 2026-12-27).
+    pub(crate) fn stamp_notice(&mut self, now: f64) {
+        if stamp(&self.notice, &mut self.notice_seen, &mut self.notice_since, now)
+            && let Some(n) = &self.notice
+        {
+            log::info!("notice: {n}");
+        }
+    }
+}
+
+/// Is `notice` another one than last seen? Then its time starts now.
+fn stamp(notice: &Option<String>, seen: &mut Option<String>, since: &mut f64, now: f64) -> bool {
+    let new = notice != seen;
+    if new {
+        (*seen, *since) = (notice.clone(), now);
+    }
+    new
+}
+
+/// News that has been up long enough. Short news goes sooner (Undone, Saved); a sentence gets time to be read.
+fn been_read(text: &str, since: f64, now: f64) -> bool {
+    kind_of(text) == Kind::News && now - since > (2.5 + text.chars().count() as f64 / 14.0).min(NEWS_SECS)
+}
+
 pub(crate) fn notice_bar(ctx: &egui::Context, st: &mut State, now: f64) {
+    st.stamp_notice(now);
     let Some(text) = st.notice.clone() else { return };
     let kind = kind_of(&text);
     let problem = kind != Kind::News;
-    // Short news goes sooner (Undone, Saved); a sentence gets time to be read.
-    let stays = (2.5 + text.chars().count() as f64 / 14.0).min(NEWS_SECS);
-    if !problem && now - st.notice_since > stays {
+    if been_read(&text, st.notice_since, now) {
         st.notice = None;
         return;
     }
@@ -124,6 +150,17 @@ pub(crate) fn notice_bar(ctx: &egui::Context, st: &mut State, now: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// News from a menu, minutes after the last one, is shown its whole time (it was gone before it was drawn).
+    #[test]
+    fn news_starts_when_it_comes() {
+        let (mut seen, mut since) = (Some("Saved".to_string()), 10.0);
+        let news = Some("Autosave off".to_string());
+        assert!(stamp(&news, &mut seen, &mut since, 300.0));
+        assert!(!been_read("Autosave off", since, 300.0) && !been_read("Autosave off", since, 302.0));
+        assert!(!stamp(&news, &mut seen, &mut since, 301.0), "its time isn't started again");
+        assert!(been_read("Autosave off", since, 310.0));
+    }
 
     /// A notice is what it was made as, whatever its words say.
     #[test]

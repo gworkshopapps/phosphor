@@ -435,6 +435,8 @@ pub struct State {
     pub notice: Option<String>,
     /// When the notice last changed (the message bar lets news go after a while).
     pub notice_since: f64,
+    /// The last notice written to the session log (each new one is logged once, and its time starts then).
+    pub(crate) notice_seen: Option<String>,
     /// Next time movies' settings are saved into the media bin (`Composition::remember_media_settings`).
     pub media_memory_at: f64,
     /// The Convert window (right-click a media file > Convert…).
@@ -1616,8 +1618,6 @@ pub struct PhosphorApp {
 
     /// Interface brightness, 0 = darkest … 1 = light (`theme::set_brightness`).
     pub(crate) ui_brightness: f32,
-    /// The last notice written to the session log (each new one is logged once).
-    pub(crate) logged_notice: Option<String>,
     pub(crate) workspace_docks: HashMap<usize, (DockState<Tab>, Vec<Tab>)>,
     state: State,
     #[cfg(target_os = "macos")]

@@ -131,6 +131,11 @@ impl State {
                         }
                     }
                     _ => {
+                        // (Both work on settings: a plain movie has none, and the button seemed dead.)
+                        if self.comp.layer(id).is_some_and(|l| !l.has_settings()) {
+                            self.notice = Some("This layer has no settings to change yet: add an effect to it first".into());
+                            return;
+                        }
                         if let Some(l) = self.comp.layer_mut(id) {
                             if q == Quick::Shuffle {
                                 l.shuffle(0.5, &mut d);

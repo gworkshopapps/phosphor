@@ -4504,6 +4504,7 @@
 "This is Phosphor for Intel Macs",
 "This key can't be changed",
 "This layer",
+"This layer has no settings to change yet: add an effect to it first",
 "This layer's picture now, at the canvas size, as a PNG",
 "This mask cuts every slice. To cut one slice alone, pick that slice here.",
 "This model is too big for this graphics card: {0} million triangles, and {1} million fit. Make it simpler in a 3D program.",

@@ -275,6 +275,7 @@ impl PhosphorApp {
                 preset_name: String::new(),
                 notice: None,
                 notice_since: 0.0,
+                notice_seen: None,
                 audio_declined: false,
                 clip_cells: Vec::new(),
                 audio: AudioInput::new(),
@@ -494,7 +495,6 @@ impl PhosphorApp {
             dock,
             workspace: Some(area),
             ui_brightness: bench.as_ref().and_then(|b| b.brightness).or_else(|| stored(KEY_BRIGHTNESS).and_then(|s| s.parse().ok())).unwrap_or(theme::DEFAULT_BRIGHTNESS),
-            logged_notice: None,
             workspace_docks: area_docks,
             #[cfg(target_os = "macos")]
             native_menu: None,

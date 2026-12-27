@@ -384,13 +384,7 @@ impl PhosphorApp {
         if let Some(told) = crate::ui::notice::take_told(ui.ctx()) {
             self.state.notice = Some(told);
         }
-        if self.state.notice != self.logged_notice {
-            if let Some(n) = &self.state.notice {
-                log::info!("notice: {n}");
-            }
-            self.logged_notice = self.state.notice.clone();
-            self.state.notice_since = now;
-        }
+        self.state.stamp_notice(now);
         self.state.begin_multi_edit();
         if self.lock.active {
             self.locked_top_bar(ui);
