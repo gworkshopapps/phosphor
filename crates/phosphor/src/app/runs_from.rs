@@ -36,6 +36,9 @@ impl RunsFrom {
     pub(crate) fn new(stored: Option<String>, asks: bool) -> Self {
         let told: Vec<String> = stored.unwrap_or_default().lines().map(str::to_string).collect();
         let ask = asks.then(|| next(crate::runs_from::other_drive().map(Into::into), crate::runs_from::translated(), &told)).flatten();
+        if let Some(ask) = &ask {
+            log::info!("asking at the start: {}", if *ask == Ask::Intel { "the Intel version on an Apple chip" } else { "move to Applications" });
+        }
         Self { ask, told, moving: None }
     }
 

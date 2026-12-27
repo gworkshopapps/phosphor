@@ -13,6 +13,10 @@
 <script>if (location.pathname.startsWith('/play')) document.getElementById('manifest').href = '/manifest.webmanifest?play';</script>
 <title>Phosphor Remote</title>
 <style>
+  /* Controls, not a text: dragging or holding never selects words or picks up a picture (only what's typed can be). */
+  html { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+  input, textarea { -webkit-user-select:text; user-select:text; }
+  img { -webkit-user-drag:none; }
   :root { --bg:#141618; --card:#1d2023; --line:#2c3034; --ink:#e6e6e6; --dim:#8a9096; --acc:#78ffaa; --warn:#ff8c5a; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin:0; background:var(--bg); color:var(--ink); font:14px -apple-system, system-ui, sans-serif; }
@@ -169,6 +173,7 @@
   <button id="pv">Preview</button>
 </nav>
 <script>
+document.addEventListener('dragstart', e => e.preventDefault()); // (Firefox: pictures too)
 let ws = null, state = null, touching = new Set(), pending = new Map(), raf = 0;
 // Audience play: /play is the same page in guest mode. `me` is this phone's seat; the Mac says whose turn it is.
 const guest = location.pathname.startsWith('/play');

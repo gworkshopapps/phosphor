@@ -4,6 +4,16 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.92 (2026-12-27)
+Mac: Phosphor offers to move itself to Applications when it runs from the download or a USB drive.
+
+- Mac: opened inside the downloaded disk image or from a USB drive, Phosphor crashed or hung when that was ejected or unplugged. It now offers to move itself to Applications as it opens. If the drive goes first, it ends at once and its report says why.
+- Mac: the Intel version on a Mac with an Apple chip says once that there's a faster version for it, with a button to the download page.
+- Linux: the sound of clips no longer drops out for moments on computers without PipeWire or PulseAudio.
+- Phone remote: dragging a slider no longer marks the words on the page, and the buttons at the top fit a phone held upright.
+- Windows: an ordinary restart of the computer is no longer taken for a crash when it was asked for a while before. A report about Phosphor ending says whether Windows went to sleep, was signed out or ran out of memory.
+- Media: the layer's name in "Plays on" is shown in your language.
+
 ## 0.5.91 (2026-12-26)
 The show goes on when Phosphor's window is minimized.
 

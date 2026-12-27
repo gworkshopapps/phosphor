@@ -5339,6 +5339,7 @@
 "modulator set",
 "motion size",
 "move a knob, send OSC, or press a key",
+"move to Applications",
 "ndi in: {0}",
 "ndi sound: {0}",
 "ndi.video/tools — installs the NDI runtime; then restart Phosphor",
