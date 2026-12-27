@@ -273,7 +273,8 @@ pub(crate) fn answers(ui: &mut egui::Ui, a: &Answers) -> Option<Answer> {
     let note_w = if icon_note.is_some() { 32.0 } else { 0.0 };
     let need = safe_w + note_w + danger.map_or(0.0, |d| d.2 + DANGER_GAP);
     let room = ui.available_width();
-    let on = |k: Answer| k != Answer::Main || !a.main_off;
+    // (Nothing chosen or typed yet: the other way of doing the same thing is off too.)
+    let on = |k: Answer| !matches!(k, Answer::Main | Answer::Other) || !a.main_off;
     let tipped = |k: Answer, r: egui::Response| match a.tip {
         Some(tip) if k == Answer::Main => r.on_hover_text(tip).on_disabled_hover_text(tip),
         _ => match a.other_tip {

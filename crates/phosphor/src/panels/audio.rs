@@ -133,7 +133,9 @@ fn sound_device(ui: &mut egui::Ui) {
     use crate::media::video::sound;
     crate::ui::field(ui, "Plays on", |ui| {
         let current = sound::output_device();
-        let r = crate::ui::dropdown(ui, "sound_out_device", 220.0).selected_text(current.clone().unwrap_or_else(|| "This computer's default output".into())).show_ui(ui, |ui| {
+        // (No wider than the panel: every row under it was cut off at the right in a narrow one.)
+        let room = ui.available_width() - ui.spacing().icon_width - ui.spacing().button_padding.x * 2.0;
+        let r = crate::ui::dropdown_here(ui, "sound_out_device", room.clamp(80.0, 220.0)).selected_text(current.clone().unwrap_or_else(|| "This computer's default output".into())).show_ui(ui, |ui| {
             let devices = sound::OUTPUTS.in_menu(ui.ctx());
             if crate::ui::pick_item(ui, current.is_none(), "This computer's default output").clicked() {
                 sound::set_output_device(None);

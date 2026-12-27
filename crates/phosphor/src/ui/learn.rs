@@ -188,7 +188,8 @@ fn send_items(ui: &mut egui::Ui, target: &ControlTarget) {
     let all: std::sync::Arc<Vec<phosphor_engine::ControlSend>> = ui.ctx().data(|d| d.get_temp(egui::Id::new(SENDS))).unwrap_or_default();
     let mine: Vec<SendTo> = all.iter().filter(|s| s.target == *target).map(|s| s.to.clone()).collect();
     let title = if mine.is_empty() { "Send out…".to_string() } else { format!("Send out ({})", mine.len()) };
-    ui.menu_button(label(icon::BROADCAST, &title), |ui| {
+    // (Field menus here too: the kind of output, then its address or number.)
+    crate::ui::field_menu(ui, label(icon::BROADCAST, &title), |ui| {
         ui.set_min_width(280.0);
         help(ui, "Whenever this changes, its value goes out too. OSC goes to the host and port set in the Control Surface (OSC out).");
         for to in &mine {
@@ -394,7 +395,7 @@ pub(crate) fn control_menu_with(resp: &egui::Response, target: Option<&ControlTa
         if let Some(m) = m {
             let what = m.as_ref().map(|m| m.source.name().to_string());
             let text = if what.is_some() { "Modulated" } else { "Modulate…" };
-            ui.menu_button(crate::ui::menu_label(icon::WAVE_SINE, text, what), |ui| modulation_editor(ui, &mut *m));
+            crate::ui::field_menu(ui, crate::ui::menu_label(icon::WAVE_SINE, text, what), |ui| modulation_editor(ui, &mut *m));
             if moving && crate::ui::command(ui, label(icon::PAUSE, "Stop the motion")).on_hover_text("Keeps the value where it is set, without the modulation").clicked() {
                 *m = None;
                 ui.close();
@@ -429,4 +430,59 @@ pub(crate) fn control_menu_with(resp: &egui::Response, target: Option<&ControlTa
 pub(crate) fn map_menu(ui: &egui::Ui, resp: &egui::Response, target: ControlTarget) {
     mapped_badge(ui, resp, &target);
     resp.right_menu(|ui| learn_items(ui, &target));
+}
+
+#[cfg(test)]
+mod menu_tests {
+    use super::*;
+
+    /// Right-clicks a button with the control menu, then clicks the things named in `path` one after the other (each
+    /// the one called that, else the first whose words contain it). What's on the menus after the last click.
+    fn walk(path: &[&str]) -> Vec<String> {
+        let ctx = egui::Context::default();
+        egui::probe::set(true, false);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0));
+        let mut motion: Option<Modulation> = None;
+        let mut frame = |events: Vec<egui::Event>, time: f64| {
+            let input = egui::RawInput { screen_rect: Some(screen), time: Some(time), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                let r = ui.button("the control");
+                control_menu_with(&r, Some(&ControlTarget::App(phosphor_engine::AppControl::MasterVolume)), Some(&mut motion), None);
+            });
+            out.textures_delta.clear();
+            ctx.probe_targets(&|p| p).into_iter().filter_map(|t| t.point.map(|at| (t.label, at))).collect::<Vec<_>>()
+        };
+        let mut time = 0.0;
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            time += 0.1;
+            seen = frame(Vec::new(), time);
+        }
+        for (i, want) in std::iter::once(&"the control").chain(path).enumerate() {
+            let at = seen.iter().find(|(l, _)| *l == format!("{want}: button")).or_else(|| seen.iter().find(|(l, _)| l.contains(want))).unwrap_or_else(|| panic!("\"{want}\" isn't there: {seen:?}")).1;
+            let button = if i == 0 { egui::PointerButton::Secondary } else { egui::PointerButton::Primary };
+            let press = |pressed| vec![egui::Event::PointerButton { pos: at, button, pressed, modifiers: Default::default() }];
+            for events in [vec![egui::Event::PointerMoved(at)], Vec::new(), press(true), press(false), Vec::new(), Vec::new(), Vec::new(), Vec::new()] {
+                time += 0.1;
+                seen = frame(events, time);
+            }
+        }
+        seen.into_iter().map(|(l, _)| l).collect()
+    }
+
+    fn has(seen: &[String], what: &str) -> bool {
+        seen.iter().any(|l| l.contains(what))
+    }
+
+    /// Picking a kind keeps the menu open, so its number or address can be set (found by the pressing sweep,
+    /// 2026-12-27: the whole menu closed).
+    #[test]
+    fn a_kind_picked_in_a_menu_leaves_the_menu_open() {
+        let map = walk(&["Map to…", "MIDI CC", "MIDI Note"]);
+        assert!(has(&map, "Send out…") && has(&map, "MIDI Note") && !has(&map, "Gamepad"), "the list goes, the menu stays: {map:?}");
+        let map = walk(&["Map to…", "MIDI CC", "OSC"]);
+        assert!(has(&map, "Send out…") && has(&map, "Map"), "{map:?}");
+        let send = walk(&["Send out…", "MIDI CC"]);
+        assert!(has(&send, "Add") && has(&send, "Arduino"), "{send:?}");
+    }
 }

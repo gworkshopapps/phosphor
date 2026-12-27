@@ -1576,7 +1576,8 @@ impl Context {
     pub fn register_widget_info(&self, id: Id, make_info: impl Fn() -> crate::WidgetInfo) {
         #[cfg(debug_assertions)]
         self.write(|ctx| {
-            if ctx.memory.options.style().debug.show_interactive_widgets {
+            // PHOSPHOR PATCH: or while the click probe is on (tests that click through menus by their words).
+            if ctx.memory.options.style().debug.show_interactive_widgets || crate::probe::on() {
                 ctx.viewport().this_pass.widgets.set_info(id, make_info());
             }
         });

@@ -160,7 +160,7 @@ pub(crate) fn lock_badge(ui: &egui::Ui, resp: &egui::Response, target: &ControlT
 pub(crate) fn snap_items(ui: &mut egui::Ui, target: &ControlTarget, unit: f32, show: &dyn Fn(f32) -> String) {
     let points = snap_points(ui, target);
     let yours = points.len();
-    ui.menu_button(crate::ui::menu_label(icon::MAGNET, if yours > 0 { "Snap points" } else { "Snap points…" }, (yours > 0).then(|| yours.to_string())), |ui| {
+    crate::ui::field_menu(ui, crate::ui::menu_label(icon::MAGNET, if yours > 0 { "Snap points" } else { "Snap points…" }, (yours > 0).then(|| yours.to_string())), |ui| {
         ui.set_min_width(220.0);
         help(ui, "Hold Shift while dragging to land on a snap point (the ends, the default and 100% always count)");
         if crate::ui::command(ui, label(icon::PLUS, &format!("Add one here ({})", show(unit)))).clicked() {

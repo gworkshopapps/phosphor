@@ -192,7 +192,8 @@ pub(crate) fn layers_quick_menu(ui: &mut egui::Ui, st: &mut State) {
         }
         ui.close();
     }
-    ui.menu_button(format!("{} Surprise which layers", icon::DICE_FIVE), |ui| {
+    // (Several layers to tick: it stays open.)
+    crate::ui::field_menu(ui, format!("{} Surprise which layers", icon::DICE_FIVE), |ui| {
         let key = egui::Id::new("surprise_picks");
         let mut picks: Vec<u64> = ui.ctx().data(|d| d.get_temp(key)).unwrap_or_default();
         for l in st.comp.layers.iter().rev() {

@@ -72,6 +72,12 @@ impl Dropdown {
         if self.fields {
             button = button.config(MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside));
         }
+        // (Closed a pass after the choice: closed in the same one, the menu around it took the click for one outside
+        // itself and closed as well, so a kind picked in "Map to…" couldn't be given its number: found 2026-12-27.)
+        let chosen = ui.id().with("list_chosen");
+        if ui.data_mut(|d| d.remove_temp::<bool>(chosen)).is_some() {
+            egui::containers::menu::MenuState::from_ui(ui, |state, _| state.open_item = None);
+        }
         let (response, inner) = button.ui(ui, |ui| {
             ui.set_min_width(self.width);
             egui::ScrollArea::vertical().max_height(max).show(ui, items).inner
@@ -79,7 +85,8 @@ impl Dropdown {
         // A choice picked: the list goes, like a drop-down's (in a menu that stays open on clicks it stayed up).
         let picked = inner.as_ref().is_some_and(|i| i.response.contains_pointer()) && ui.input(|i| i.pointer.primary_released()) && !ui.ctx().clicked_a_field();
         if picked && !self.fields {
-            egui::containers::menu::MenuState::from_ui(ui, |state, _| state.open_item = None);
+            ui.data_mut(|d| d.insert_temp(chosen, true));
+            ui.ctx().request_repaint();
         }
         egui::InnerResponse::new(inner.map(|i| i.inner), response)
     }
