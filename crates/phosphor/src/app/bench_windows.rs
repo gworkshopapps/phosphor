@@ -146,6 +146,7 @@ impl PhosphorApp {
                     mappings: 2,
                 });
             }
+            #[cfg(not(target_arch = "wasm32"))]
             "follow" => crate::panels::media_sources::bench_follow_problem(ctx),
             _ if name.starts_with("pack_") => crate::panels::bench_pack(&mut self.state, name),
             _ => println!("WINDOW_ERROR no window called {name}"),

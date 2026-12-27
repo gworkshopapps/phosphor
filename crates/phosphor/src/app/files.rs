@@ -617,7 +617,11 @@ impl PhosphorApp {
         }
         let now = ctx.input(|i| i.time);
         let Some(files) = dropped_media(&dropped) else {
-            self.state.notice = Some(crate::ui::notice::problem(crate::media::drive::SILENT));
+            // (A browser has no drives: its drop is always read.)
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.state.notice = Some(crate::ui::notice::problem(crate::media::drive::SILENT));
+            }
             return;
         };
         if files.is_empty() {

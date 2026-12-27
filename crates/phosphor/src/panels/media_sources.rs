@@ -340,6 +340,7 @@ pub(crate) fn follow_problem_window(ctx: &egui::Context) {
 }
 
 /// Bench picture: that window (with the Media panel open).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn bench_follow_problem(ctx: &egui::Context) {
     let text = crate::online::following::NEEDS_DISK_ACCESS;
     ctx.data_mut(|d| d.insert_temp(problem_key(), ("Following stopped".to_string(), text.to_string(), true)));
