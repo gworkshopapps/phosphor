@@ -41,17 +41,17 @@ pub(crate) fn cues(ui: &mut egui::Ui, st: &mut State) {
             .on_hover_text("Next cue · right-click to map a pad, key or OSC");
         map_menu(ui, &go, ControlTarget::App(AppControl::CueGo));
         if go.clicked() {
-            st.cue_next(now);
+            st.step_pressed(now, State::cue_next, "No cues yet: Record cue keeps how it looks now as the first one", "That was the last cue");
         }
         let back = crate::ui::command(ui, label(icon::SKIP_BACK, "Back")).on_hover_text("Previous cue");
         map_menu(ui, &back, ControlTarget::App(AppControl::CueBack));
         if back.clicked() {
-            st.cue_back(now);
+            st.step_pressed(now, State::cue_back, "No cues yet: Record cue keeps how it looks now as the first one", "There's no cue before this one");
         }
         let random = crate::ui::command(ui, label(icon::SHUFFLE, "Random")).on_hover_text("A random cue (not the one on now)");
         map_menu(ui, &random, ControlTarget::App(AppControl::CueRandom));
         if random.clicked() {
-            st.cue_random(now);
+            st.step_pressed(now, State::cue_random, "No cues yet: Record cue keeps how it looks now as the first one", "There's only one cue");
         }
         if crate::ui::command(ui, label(icon::RECORD, "Record cue")).on_hover_text("Save how every layer looks now (sources, on/off, opacity, blend, values, effects) as the next cue. Position, size, speed, groups and the MASTER effects aren't part of a cue").clicked() {
             let n = st.comp.cues.cues.len() + 1;

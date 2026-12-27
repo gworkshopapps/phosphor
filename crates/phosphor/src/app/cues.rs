@@ -87,6 +87,17 @@ impl State {
         }
     }
 
+    /// A step through the cues or songs pressed on screen: when there's nowhere to go, it says why (GO on an empty list
+    /// or after the last cue seemed dead, 2026-12-27). Controllers step without a word: no messages over a show.
+    pub(crate) fn step_pressed(&mut self, now: f64, step: fn(&mut Self, f64), empty: &str, end: &str) {
+        let before = self.cue_run.current;
+        step(self, now);
+        if self.cue_run.current == before {
+            let said = if self.comp.cues.cues.is_empty() { empty } else { end };
+            self.notice = Some(said.into());
+        }
+    }
+
     /// GO: the next cue (the first one if none has run).
     pub fn cue_next(&mut self, now: f64) {
         let next = self.cue_run.current.map_or(0, |c| c + 1);

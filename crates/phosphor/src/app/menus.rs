@@ -155,7 +155,12 @@ impl PhosphorApp {
             A::AddMonitor => {
                 let _ = self.add_monitor();
             }
-            A::Gather => self.gather_windows = true,
+            A::Gather => {
+                self.gather_windows = true;
+                if !self.dock.iter_surfaces().any(|s| matches!(s, egui_dock::Surface::Window(..))) {
+                    self.state.notice = Some("No floating windows: every panel is in the main window".into());
+                }
+            }
             A::NewPanel => {
                 let page = self.state.comp.surface.add_page();
                 if let Some(name) = self.state.comp.surface.pages.get_mut(page) {

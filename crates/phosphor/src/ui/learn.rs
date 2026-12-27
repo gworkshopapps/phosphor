@@ -47,6 +47,11 @@ pub(crate) fn request(ui: &egui::Ui, key: &str, target: ControlTarget) {
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(key), target));
 }
 
+/// Waits for the knob, key or message that is to move `target` (the menu's "Listen").
+pub(crate) fn listen(ui: &egui::Ui, target: ControlTarget) {
+    request(ui, LEARN_REQUEST, target);
+}
+
 /// Mappings for the UI: (target, source description).
 pub type MappedList = std::sync::Arc<Vec<(ControlTarget, String)>>;
 

@@ -610,7 +610,12 @@ pub(crate) fn apply_row_out(ui: &egui::Ui, st: &mut State, out: RowOut, now: f64
             st.comp.map_clip_row(id, ch, note);
             st.notice = Some(format!("Clip row on MIDI channel {} from note {note}", ch + 1));
         }
-        Some((id, RowAct::Random)) => st.set_control(&phosphor_engine::ControlTarget::LayerRandomClip(id), 1.0, now),
+        Some((id, RowAct::Random)) => {
+            if st.comp.layer(id).is_some_and(|l| !l.clips.iter().any(|c| !c.is_empty() && l.active_clip != Some(c.id))) {
+                st.notice = Some("This row has no other clip to play yet".into());
+            }
+            st.set_control(&phosphor_engine::ControlTarget::LayerRandomClip(id), 1.0, now);
+        }
         Some((id, RowAct::Shift(by))) => st.comp.shift_clip_row(id, by),
         #[cfg(not(target_arch = "wasm32"))]
         Some((id, RowAct::ExportBank)) => {
@@ -635,6 +640,11 @@ pub(crate) fn apply_row_out(ui: &egui::Ui, st: &mut State, out: RowOut, now: f64
         apply_clip_act(st, id, c, ClipAct::Clear, now);
     }
     for t in out.triggers {
+        if let Trigger::Column(c) = &t
+            && !st.comp.layers.iter().any(|l| l.clips.get(*c).is_some_and(|k| !k.is_empty()))
+        {
+            st.notice = Some(format!("Column {} is empty: drop clips into it first", c + 1).into());
+        }
         st.trigger(t, now);
     }
     for (layer, slot) in out.releases {

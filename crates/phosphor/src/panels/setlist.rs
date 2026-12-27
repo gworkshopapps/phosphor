@@ -28,17 +28,17 @@ pub(crate) fn set_list(ui: &mut egui::Ui, st: &mut State) {
         let go = big_action_button(ui, Act::Go, title).on_hover_text("The next song in the list · right-click to map a footswitch, pad, key or OSC");
         map_menu(ui, &go, ControlTarget::App(AppControl::SongNext));
         if go.clicked() {
-            st.song_next(now);
+            st.step_pressed(now, State::song_next, "No songs yet: + Song keeps what's showing now as the first one", "That was the last song");
         }
         let back = crate::ui::command(ui, label(icon::SKIP_BACK, "Back")).on_hover_text("The start of this song, then the song before · right-click to map");
         map_menu(ui, &back, ControlTarget::App(AppControl::SongBack));
         if back.clicked() {
-            st.song_back(now);
+            st.step_pressed(now, State::song_back, "No songs yet: + Song keeps what's showing now as the first one", "There's no song before this one");
         }
         let part = crate::ui::command(ui, label(icon::PLAY, "Next part")).on_hover_text("The next look inside the song (the cue list's GO) · right-click to map");
         map_menu(ui, &part, ControlTarget::App(AppControl::CueGo));
         if part.clicked() {
-            st.cue_next(now);
+            st.step_pressed(now, State::cue_next, "No songs yet: + Song keeps what's showing now as the first one", "That was the last part");
         }
         ui.separator();
         crate::ui::field_menu(ui, label(icon::PLUS, "Song"), |ui| {

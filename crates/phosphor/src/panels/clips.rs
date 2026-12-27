@@ -395,6 +395,11 @@ pub(crate) fn row_menu(ui: &mut egui::Ui, layer: &mut phosphor_engine::LayerStat
         });
         let pick = crate::ui::command(ui, label(icon::SLIDERS_HORIZONTAL, "Pick a clip by value…")).on_hover_text("One knob or fader picks among this row's clips (map it: right-click › Listen)");
         map_menu(ui, &pick, ControlTarget::LayerClipPick(layer.id));
+        // (Only a knob can do this one: a click waits for it.)
+        if pick.clicked() {
+            crate::ui::listen(ui, ControlTarget::LayerClipPick(layer.id));
+            ui.close();
+        }
         let random = crate::ui::command(ui, label(icon::DICE_FIVE, "Random clip"))
             .on_hover_text("Play another of this row's clips, at random · right-click: map it to a pad, a key or OSC · on a timer: Autopilot › Random, below");
         map_menu(ui, &random, ControlTarget::LayerRandomClip(layer.id));
