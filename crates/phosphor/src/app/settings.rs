@@ -149,6 +149,8 @@ impl PhosphorApp {
         if self.state.account_hello_never && !self.first_start {
             storage.set_string(KEY_ACCOUNT_HELLO, "1".into());
         }
+        #[cfg(target_os = "macos")]
+        storage.set_string(KEY_RUNS_FROM, self.runs_from.stored());
         storage.set_string(KEY_ACCOUNT_TAB_MOVED, "1".into());
         storage.set_string(KEY_AREAS, "1".into());
         let saved: Vec<(usize, DockState<Tab>, Vec<Tab>)> = self.workspace_docks.iter().map(|(i, (d, t))| (*i, d.clone(), t.clone())).collect();

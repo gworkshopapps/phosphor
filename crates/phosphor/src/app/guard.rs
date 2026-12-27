@@ -157,6 +157,8 @@ impl PhosphorApp {
         self.unsaved_from_last_time(ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.ask_safe_start(ctx);
+        #[cfg(target_os = "macos")]
+        self.ask_runs_from(ctx);
         if self.guarded.is_none() {
             return;
         }

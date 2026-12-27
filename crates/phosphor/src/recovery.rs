@@ -597,15 +597,16 @@ impl Saver {
     }
 }
 
-/// Starts the watchdog for this process (a second copy of the binary with `--watchdog <pid>`).
-pub fn spawn_watchdog() {
-    let Ok(exe) = std::env::current_exe() else { return };
-    let _ = crate::os::command(exe)
+/// Starts the watchdog for this process (a second copy of the binary with `--watchdog <pid>`): its process number.
+pub fn spawn_watchdog() -> Option<u32> {
+    let exe = std::env::current_exe().ok()?;
+    let started = crate::os::command(exe)
         .args(["--watchdog", &std::process::id().to_string()])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn();
+    started.ok().map(|c| c.id())
 }
 
 /// The watchdog: waits for `pid` to exit, or to freeze (no heartbeat for `FROZEN_AFTER`
@@ -1087,8 +1088,15 @@ fn ended_line(now: u64, last_frame_ago: Option<u64>, state: &str, how: Option<&s
 /// Appends a line to crash.log.
 fn log_line(line: &str) {
     if let Some(log) = crash_log_path() {
-        let _ = std::fs::OpenOptions::new().create(true).append(true).open(log).and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
+        append_line(&log, line);
     }
+}
+
+/// On a line of its own: a crash that couldn't finish its own line leaves one open ("main thread at: ", report #517).
+fn append_line(log: &std::path::Path, line: &str) {
+    let open = std::fs::read(log).is_ok_and(|b| b.last().is_some_and(|c| *c != b'\n'));
+    let line = format!("{}{line}", if open { "\n" } else { "" });
+    let _ = std::fs::OpenOptions::new().create(true).append(true).open(log).and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
 }
 
 /// Ends the frozen process we watch.
@@ -1132,6 +1140,16 @@ fn relaunch() {
 mod tests {
     use super::stale_locks;
     use super::{ended_line, logged_since};
+
+    #[test]
+    fn an_end_gets_a_line_of_its_own() {
+        let log = std::env::temp_dir().join(format!("phosphor-own-line-{}.log", std::process::id()));
+        std::fs::write(&log, "[5] crashed: SIGBUS\n  main thread at: ").unwrap();
+        super::append_line(&log, "[9] ended\n");
+        super::append_line(&log, "[12] ended\n");
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "[5] crashed: SIGBUS\n  main thread at: \n[9] ended\n[12] ended\n");
+        let _ = std::fs::remove_file(log);
+    }
 
     /// The project brought back after a crash knows its own file, account copy and that it wasn't saved.
     #[test]

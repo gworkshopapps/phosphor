@@ -497,7 +497,7 @@ fn installed_by_setup() -> bool {
     cfg!(windows) && std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("unins000.exe").exists())).unwrap_or(false)
 }
 
-fn current_bundle() -> Option<PathBuf> {
+pub(crate) fn current_bundle() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let bundle = exe.parent()?.parent()?.parent()?;
     (bundle.extension().is_some_and(|e| e == "app") && bundle.join("Contents/Info.plist").exists()).then(|| bundle.to_path_buf())
@@ -711,11 +711,45 @@ fn writable_folder(dir: Option<&std::path::Path>) -> bool {
 
 /// Where an app goes when it can't stay where it ran: Applications, else the user's own Applications.
 fn applications_folders() -> Vec<PathBuf> {
+    // (Tests: a folder of their own.)
+    if let Some(dir) = std::env::var_os("PHOSPHOR_TEST_APPLICATIONS") {
+        return vec![PathBuf::from(dir).join("Phosphor.app")];
+    }
     let mut out = vec![PathBuf::from("/Applications/Phosphor.app")];
     if let Some(home) = std::env::var_os("HOME") {
         out.push(PathBuf::from(home).join("Applications/Phosphor.app"));
     }
     out
+}
+
+/// Copies the Phosphor that runs (from its disk image or another drive) to Applications: where it is now. One there that
+/// is as new or newer stays and is the answer.
+#[cfg(target_os = "macos")]
+pub(crate) fn move_to_applications() -> Result<PathBuf, String> {
+    let running = current_bundle().ok_or("not an app bundle")?;
+    let mut tried = None;
+    for dest in applications_folders() {
+        if dest.exists() {
+            if let Err(e) = same_signer(&running, &dest) {
+                tried = Some(e);
+                continue;
+            }
+            if !bundle_version(&dest).is_some_and(|there| is_newer(env!("CARGO_PKG_VERSION"), &there)) {
+                return Ok(dest);
+            }
+        }
+        match replace_app(&dest, &running) {
+            Ok(()) => return Ok(dest),
+            Err(e) => tried = Some(e),
+        }
+    }
+    Err(tried.unwrap_or_default())
+}
+
+#[cfg(target_os = "macos")]
+fn bundle_version(app: &std::path::Path) -> Option<String> {
+    let out = crate::os::command("/usr/bin/plutil").args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"]).arg(app.join("Contents/Info.plist")).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 /// Put `new_app` at `dest` (an existing app there moves aside first and comes back if the copy fails).

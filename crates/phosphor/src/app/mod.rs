@@ -76,6 +76,8 @@ mod timeline;
 #[cfg(not(target_arch = "wasm32"))]
 mod timecode_out;
 mod recovery;
+#[cfg(target_os = "macos")]
+mod runs_from;
 mod readbacks;
 pub(crate) mod whole_picture;
 pub(crate) use readbacks::ReadFor;
@@ -184,6 +186,9 @@ const KEY_WATCHED: &str = "watched_folders";
 const KEY_LIBRARY_DEFAULT: &str = "library_default_v1";
 const KEY_CONTROL: &str = "control";
 const KEY_ACCOUNT_HELLO: &str = "account_hello_never";
+/// Mac: the questions about where Phosphor runs from that were answered (`runs_from`).
+#[cfg(target_os = "macos")]
+const KEY_RUNS_FROM: &str = "runs_from_told";
 const KEY_ACCOUNT_TAB_MOVED: &str = "account_tab_moved";
 /// Set once the app has opened with the three areas (2026-10-19): the first time, it starts in Show.
 const KEY_AREAS: &str = "areas_v2";
@@ -1661,6 +1666,8 @@ pub struct PhosphorApp {
     /// The last show, left out because it ended Phosphor again and again, until it's answered what to do with it.
     #[cfg(not(target_arch = "wasm32"))]
     safe_start: Option<crate::recovery::safe_start::SafeStart>,
+    #[cfg(target_os = "macos")]
+    runs_from: runs_from::RunsFrom,
     /// The interface's context: `save_settings` saves its memory (without the areas it forgets: `forget_areas`).
     egui_ctx: egui::Context,
     /// When hidden tooltips, menus and pop-ups are next forgotten (`forget_areas`).

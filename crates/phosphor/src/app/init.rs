@@ -192,6 +192,8 @@ impl PhosphorApp {
             let _ = dock.remove_tab(path);
         }
 
+        #[cfg(target_os = "macos")]
+        let runs_from = super::runs_from::RunsFrom::new(stored(KEY_RUNS_FROM), bench.is_none() && crate::show::bundled().is_none());
         let comp_bpm = comp.bpm;
         let render_state = cc.wgpu_render_state.clone();
         // The guard first: the engine builds its shaders as it's made, and a shader one driver refuses (Windows'
@@ -548,6 +550,8 @@ impl PhosphorApp {
             recovered: None,
             #[cfg(not(target_arch = "wasm32"))]
             safe_start,
+            #[cfg(target_os = "macos")]
+            runs_from,
             panics: Vec::new(),
             detached,
         };

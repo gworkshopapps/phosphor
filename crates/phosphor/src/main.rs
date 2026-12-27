@@ -96,6 +96,8 @@ mod stats;
 mod support;
 #[cfg(any(target_os = "macos", windows))]
 mod login_item;
+#[cfg(target_os = "macos")]
+mod runs_from;
 mod stream;
 #[cfg(not(target_arch = "wasm32"))]
 mod sound_link;
@@ -327,7 +329,9 @@ fn main() -> eframe::Result {
             let _ = std::fs::create_dir_all(log.parent().unwrap_or(&log));
             crash_signals::install(&log);
         }
-        recovery::spawn_watchdog();
+        let _watchdog = recovery::spawn_watchdog();
+        #[cfg(target_os = "macos")]
+        runs_from::guard(_watchdog);
     }
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
