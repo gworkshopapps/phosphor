@@ -262,6 +262,24 @@ fn lost_numbers(v: &mut serde_json::Value) {
     }
 }
 
+/// Whole numbers another program wrote as decimals, whole again. A project that went through a tool that keeps every
+/// number as a decimal (JavaScript, a JSON formatter) comes back with the fixed id of the whole mix, `u64::MAX`,
+/// rounded up to 2^64, which no id can hold, and the project didn't open (report #522).
+fn whole_numbers(v: &mut serde_json::Value) {
+    use serde_json::Value;
+    match v {
+        Value::Number(n) if n.is_f64() => {
+            if let Some(f) = n.as_f64().filter(|f| f.fract() == 0.0) {
+                // (`as` stops at the ends of the range: 2^64 is `u64::MAX` again.)
+                *v = if f >= 0.0 { (f as u64).into() } else { (f as i64).into() };
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(whole_numbers),
+        Value::Object(o) => o.values_mut().for_each(whole_numbers),
+        _ => {}
+    }
+}
+
 impl Composition {
     /// A small starter project so a fresh launch shows something moving.
     pub fn starter() -> Self {
@@ -982,10 +1000,12 @@ impl Composition {
         let mut comp: Self = match serde_json::from_str(json) {
             Ok(comp) => comp,
             // A number that wasn't one (a slice pulled into a triangle did that) is saved as `null`, and one of those
-            // made the whole project unreadable. It's read as 0 instead; what's still wrong then is the first error.
+            // made the whole project unreadable. It's read as 0 instead, and a whole number written as a decimal is
+            // whole again (`whole_numbers`); what's still wrong then is the first error.
             Err(e) => {
                 let mut tree: serde_json::Value = serde_json::from_str(json)?;
                 lost_numbers(&mut tree);
+                whole_numbers(&mut tree);
                 serde_json::from_value(tree).map_err(|_| e)?
             }
         };
@@ -1000,7 +1020,8 @@ impl Composition {
         }
         // A file whose id counter is behind its ids (hand-edited, made by another tool, an old bug): new things
         // would get ids that are already taken. The counter moves past every id in the file.
-        if let Ok(tree) = serde_json::from_str::<serde_json::Value>(json) {
+        if let Ok(mut tree) = serde_json::from_str::<serde_json::Value>(json) {
+            whole_numbers(&mut tree);
             let top = largest_id(&tree);
             if top >= comp.next_id {
                 comp.next_id = top + 1;
@@ -1065,6 +1086,31 @@ fn a_project_with_lost_numbers_opens() {
     assert_eq!((s.corners[0], s.corners[2]), ([0.0, 0.25], [0.0, 1.0]));
     assert!(s.opacity.is_finite());
     assert!(Composition::from_json("{ not a project").is_err());
+}
+
+/// Report #522: a project another program had saved again ("floating point `1.8446744073709552e+19`, expected u64").
+#[cfg(test)]
+#[test]
+fn a_project_saved_again_by_another_program_opens() {
+    let mut comp = Composition { width: 3440, height: 800, ..Default::default() };
+    comp.layers.push(LayerState { id: 7, name: "kept".into(), opacity: 0.5, ..Default::default() });
+    comp.tracking.source = crate::MASTER_ID;
+    comp.next_id = 8;
+    let json = comp.to_json_compact();
+    let max = u64::MAX.to_string();
+    assert!(json.contains(&max), "Phosphor itself writes it whole");
+    assert_eq!(Composition::from_json(&json).unwrap().tracking.source, crate::MASTER_ID);
+    // As JavaScript writes it, as Python does, and as a plain 2^64.
+    for rounded in ["18446744073709552000", "1.8446744073709552e+19", "18446744073709551616"] {
+        let back = Composition::from_json(&json.replace(&max, rounded)).unwrap_or_else(|e| panic!("{rounded}: {e}"));
+        assert_eq!(back, Composition::from_json(&json).unwrap(), "{rounded}: nothing lost");
+        assert!(!back.to_json().contains(rounded), "saved whole again");
+    }
+    // Every whole number as a decimal, ids too: the id counter still goes past them.
+    let ids = json.replace("\"id\":7", "\"id\":70.0").replace("\"next_id\":8", "\"next_id\":8.0");
+    assert_ne!(ids, json);
+    let back = Composition::from_json(&ids).expect("opens");
+    assert_eq!((back.layers[0].id, back.layers[0].opacity, back.next_id), (70, 0.5, 71));
 }
 
 #[cfg(test)]

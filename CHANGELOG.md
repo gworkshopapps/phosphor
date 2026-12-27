@@ -4,6 +4,11 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.94 (2026-12-27)
+Projects that another program has saved again open now.
+
+- A project file that had been through another program (a script, a text tool or a website) could refuse to open with "invalid type: floating point". It opens now, with everything in it.
+
 ## 0.5.93 (2026-12-27)
 Messages from menus show again, and buttons with nothing to do say why.
 
