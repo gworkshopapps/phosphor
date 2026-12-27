@@ -4425,7 +4425,7 @@
 "Thickness": "Épaisseur",
 "Things happening in the world move your visuals: each reading is a modulator (0 to 1) any control can follow. Needs the internet; free, no sign-up.": "Ce qui se passe dans le monde bouge vos visuels : chaque mesure est un modulateur (0 à 1) que tout contrôle peut suivre. Nécessite internet ; gratuit, sans inscription.",
 "Thirds and center guides": "Repères des tiers et du centre",
-"This Mac has an Apple chip, and the Apple silicon version runs faster on it. Your projects and settings stay. Keep this version if you use FFGL plugins made only for Intel.": "Ce Mac a une puce Apple, et la version Apple silicon y est plus rapide. Vos projets et réglages restent. Gardez cette version si vous utilisez des plugins FFGL faits uniquement pour Intel.",
+"This Mac has an Apple chip. The Apple silicon version runs faster on it, and it can also capture the screen, windows and the Mac's own sound, which this one can't. Your projects and settings stay. Keep this version if you use FFGL plugins made only for Intel.": "Ce Mac a une puce Apple. La version Apple silicon y tourne plus vite, et elle peut aussi capturer l’écran, les fenêtres et le son du Mac, ce que celle-ci ne peut pas faire. Vos projets et réglages restent. Gardez cette version si vous utilisez des plugins FFGL conçus uniquement pour Intel.",
 "This Mac's sound (all apps)": "Le son de ce Mac (toutes les applis)",
 "This PC's sound (all apps)": "Son de ce PC (toutes les apps)",
 "This clip": "Ce clip",

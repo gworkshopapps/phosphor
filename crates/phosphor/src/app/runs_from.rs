@@ -95,7 +95,7 @@ impl PhosphorApp {
             Ask::Move(_) => ("Move Phosphor to Applications?", "Phosphor is running from a disk image or another drive. If that is ejected or unplugged, the show ends. In Applications it's safe.", "Move and reopen"),
             Ask::Intel => (
                 "This is Phosphor for Intel Macs",
-                "This Mac has an Apple chip, and the Apple silicon version runs faster on it. Your projects and settings stay. Keep this version if you use FFGL plugins made only for Intel.",
+                "This Mac has an Apple chip. The Apple silicon version runs faster on it, and it can also capture the screen, windows and the Mac's own sound, which this one can't. Your projects and settings stay. Keep this version if you use FFGL plugins made only for Intel.",
                 "Get the faster version",
             ),
         };

@@ -4425,7 +4425,7 @@
 "Thickness": "Kalınlık",
 "Things happening in the world move your visuals: each reading is a modulator (0 to 1) any control can follow. Needs the internet; free, no sign-up.": "Dünyada olup bitenler görsellerinizi hareket ettirir: her ölçüm, herhangi bir kontrolün izleyebileceği bir modülatördür (0 ile 1 arası). İnternet gerekir; ücretsiz, kayıt yok.",
 "Thirds and center guides": "Üçte bir ve merkez kılavuzları",
-"This Mac has an Apple chip, and the Apple silicon version runs faster on it. Your projects and settings stay. Keep this version if you use FFGL plugins made only for Intel.": "Bu Mac'te Apple çipi var ve Apple silicon sürümü daha hızlı çalışır. Projeleriniz ve ayarlarınız kalır. Yalnızca Intel için yapılmış FFGL eklentileri kullanıyorsanız bu sürümde kalın.",
+"This Mac has an Apple chip. The Apple silicon version runs faster on it, and it can also capture the screen, windows and the Mac's own sound, which this one can't. Your projects and settings stay. Keep this version if you use FFGL plugins made only for Intel.": "Bu Mac'te Apple çipi var. Apple silicon sürümü onda daha hızlı çalışır; ayrıca bu sürümün yapamadığı ekran, pencere ve Mac'in kendi sesini yakalama özelliği de vardır. Projeleriniz ve ayarlarınız kalır. Yalnızca Intel için yapılmış FFGL eklentileri kullanıyorsanız bu sürümde kalın.",
 "This Mac's sound (all apps)": "Bu Mac'in sesi (tüm uygulamalar)",
 "This PC's sound (all apps)": "Bu bilgisayarın sesi (tüm uygulamalar)",
 "This clip": "Bu klip",

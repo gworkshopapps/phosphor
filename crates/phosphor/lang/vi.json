@@ -4425,7 +4425,7 @@
 "Thickness": "Độ dày",
 "Things happening in the world move your visuals: each reading is a modulator (0 to 1) any control can follow. Needs the internet; free, no sign-up.": "Những chuyện xảy ra trên thế giới làm hình ảnh của bạn chuyển động: mỗi số đọc là một bộ điều biến (0 đến 1) mà điều khiển nào cũng có thể theo. Cần internet; miễn phí, không cần đăng ký.",
 "Thirds and center guides": "Đường chia ba và đường giữa",
-"This Mac has an Apple chip, and the Apple silicon version runs faster on it. Your projects and settings stay. Keep this version if you use FFGL plugins made only for Intel.": "Máy Mac này có chip Apple và phiên bản Apple silicon chạy nhanh hơn. Dự án và cài đặt của bạn vẫn được giữ. Hãy giữ phiên bản này nếu bạn dùng plugin FFGL chỉ dành cho Intel.",
+"This Mac has an Apple chip. The Apple silicon version runs faster on it, and it can also capture the screen, windows and the Mac's own sound, which this one can't. Your projects and settings stay. Keep this version if you use FFGL plugins made only for Intel.": "Máy Mac này có chip Apple. Bản dành cho Apple silicon chạy nhanh hơn, và còn có thể thu màn hình, cửa sổ và âm thanh của chính máy Mac, điều mà bản này không làm được. Dự án và cài đặt của bạn vẫn được giữ. Hãy giữ bản này nếu bạn dùng plugin FFGL chỉ dành cho Intel.",
 "This Mac's sound (all apps)": "Âm thanh của máy Mac này (mọi ứng dụng)",
 "This PC's sound (all apps)": "Âm thanh của máy tính này (mọi ứng dụng)",
 "This clip": "Clip này",

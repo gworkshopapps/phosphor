@@ -13,6 +13,7 @@ Messages from menus show again, and buttons with nothing to do say why.
 - The Audio panel fits a narrow column.
 - Mac: moving Phosphor to Applications while an output is showing now says that it reopens and the output comes back. If you cancel, it tells you to keep the disk image or drive connected until you quit.
 - Mac: ejecting the disk image or drive Phosphor runs from no longer sends a crash report.
+- Mac: on a Mac with an Apple chip, the Intel version also says that the other one can capture the screen and the Mac's own sound.
 
 ## 0.5.92 (2026-12-27)
 Mac: Phosphor offers to move itself to Applications when it runs from the download or a USB drive.

@@ -4425,7 +4425,7 @@
 "Thickness": "粗细",
 "Things happening in the world move your visuals: each reading is a modulator (0 to 1) any control can follow. Needs the internet; free, no sign-up.": "世界上发生的事会带动你的视觉:每个读数都是一个调制器(0 到 1),任何控件都可跟随。需要联网;免费,无需注册。",
 "Thirds and center guides": "三分线和中心参考线",
-"This Mac has an Apple chip, and the Apple silicon version runs faster on it. Your projects and settings stay. Keep this version if you use FFGL plugins made only for Intel.": "这台 Mac 使用 Apple 芯片，Apple 芯片版本运行更快。你的项目和设置都会保留。如果你使用仅支持 Intel 的 FFGL 插件，请保留此版本。",
+"This Mac has an Apple chip. The Apple silicon version runs faster on it, and it can also capture the screen, windows and the Mac's own sound, which this one can't. Your projects and settings stay. Keep this version if you use FFGL plugins made only for Intel.": "这台 Mac 使用 Apple 芯片。Apple 芯片版本在其上运行更快，还能捕获屏幕、窗口和 Mac 自身的声音，而当前版本不能。您的项目和设置会保留。如果您使用仅适用于 Intel 的 FFGL 插件，请保留此版本。",
 "This Mac's sound (all apps)": "这台 Mac 的声音(所有应用)",
 "This PC's sound (all apps)": "这台电脑的声音(所有应用)",
 "This clip": "此片段",

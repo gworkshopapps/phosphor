@@ -4425,7 +4425,7 @@
 "Thickness": "太さ",
 "Things happening in the world move your visuals: each reading is a modulator (0 to 1) any control can follow. Needs the internet; free, no sign-up.": "世の中の出来事がビジュアルを動かします: 各値がモジュレーター(0~1)となり、どのコントロールも追従できます。インターネットが必要、無料、登録不要。",
 "Thirds and center guides": "三分割と中央のガイド",
-"This Mac has an Apple chip, and the Apple silicon version runs faster on it. Your projects and settings stay. Keep this version if you use FFGL plugins made only for Intel.": "このMacはAppleチップ搭載で、Appleシリコン版の方が高速に動きます。プロジェクトと設定はそのまま残ります。Intel専用のFFGLプラグインを使う場合は、このバージョンのままにしてください。",
+"This Mac has an Apple chip. The Apple silicon version runs faster on it, and it can also capture the screen, windows and the Mac's own sound, which this one can't. Your projects and settings stay. Keep this version if you use FFGL plugins made only for Intel.": "このMacはAppleチップを搭載しています。Appleシリコン版のほうが高速で、このバージョンではできない画面、ウインドウ、Mac自体の音の取り込みもできます。プロジェクトと設定はそのまま残ります。Intel専用のFFGLプラグインを使う場合は、このバージョンをお使いください。",
 "This Mac's sound (all apps)": "このMacのサウンド(すべてのアプリ)",
 "This PC's sound (all apps)": "このPCのサウンド(すべてのアプリ)",
 "This clip": "このクリップ",
