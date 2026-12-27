@@ -4,6 +4,16 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.93 (2026-12-27)
+Messages from menus show again, and buttons with nothing to do say why.
+
+- Messages from menus and some panels didn't show. They do again.
+- Buttons with nothing to do say why instead of doing nothing: GO and Back in cues and the set list, an empty column, a random clip, Shuffle and React.
+- Menus stay open while you pick a kind of input or output in them.
+- The Audio panel fits a narrow column.
+- Mac: moving Phosphor to Applications while an output is showing now says that it reopens and the output comes back. If you cancel, it tells you to keep the disk image or drive connected until you quit.
+- Mac: ejecting the disk image or drive Phosphor runs from no longer sends a crash report.
+
 ## 0.5.92 (2026-12-27)
 Mac: Phosphor offers to move itself to Applications when it runs from the download or a USB drive.
 
