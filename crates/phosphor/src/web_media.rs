@@ -17,12 +17,60 @@ use std::sync::mpsc;
 /// Browsers yt-dlp can take a sign-in from (`--cookies-from-browser`).
 pub const BROWSERS: [&str; 5] = ["safari", "chrome", "brave", "firefox", "edge"];
 
-/// Said wherever yt-dlp is missing.
-pub const NEEDS_YTDLP: &str = if cfg!(target_os = "macos") {
-    "Needs yt-dlp (free): in Terminal, brew install yt-dlp, or get it from github.com/yt-dlp/yt-dlp (put it in Phosphor's bin folder)."
+/// Said on a clip or layer that needs yt-dlp. (It named "Phosphor's bin folder", which nobody could find: ticket #521.)
+pub const NEEDS_YTDLP: &str = "Needs yt-dlp (free): Media › Add › From a link… shows how to get it.";
+
+/// The same where the buttons for it are (`panels::link_import::ytdlp_help`).
+pub const GET_YTDLP: &str = if cfg!(target_os = "macos") {
+    "Needs yt-dlp (free): in Terminal, brew install yt-dlp. Phosphor finds it by itself after a few seconds."
 } else {
-    "Needs yt-dlp (free): get it from github.com/yt-dlp/yt-dlp and put it in Phosphor's bin folder."
+    "Needs yt-dlp (free): get it, then move the file into its folder. Phosphor finds it by itself after a few seconds."
 };
+
+/// The file to get, straight from its makers' newest release. ("" on the Mac: macOS doesn't let a program downloaded like
+/// that start; Homebrew's does.)
+pub const YTDLP_FILE: &str = if cfg!(windows) {
+    "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+} else if cfg!(target_os = "macos") {
+    ""
+} else if cfg!(target_arch = "aarch64") {
+    "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64"
+} else {
+    "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux"
+};
+
+/// What yt-dlp's file may be called: as it comes from its makers, or renamed.
+const YTDLP_NAMES: &[&str] = if cfg!(windows) {
+    &["yt-dlp.exe", "yt-dlp_x86.exe", "yt-dlp_arm64.exe"]
+} else {
+    &["yt-dlp", "yt-dlp_macos", "yt-dlp_linux", "yt-dlp_linux_aarch64"]
+};
+
+/// The folder for tools people add themselves: beside the settings, so no update and no uninstall touches it.
+pub fn tools_dir() -> Option<PathBuf> {
+    crate::show::storage_dir().map(|d| d.join("bin"))
+}
+
+/// That folder, then Phosphor's own and a "bin" made in it (where people look first; an app bundle isn't one to look in).
+fn tool_folders() -> Vec<PathBuf> {
+    let beside = if cfg!(target_os = "macos") { None } else { std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from)) };
+    tools_dir().into_iter().chain(beside.iter().cloned()).chain(beside.iter().map(|d| d.join("bin"))).collect()
+}
+
+fn ytdlp_in(folders: &[PathBuf]) -> Option<PathBuf> {
+    let found = folders.iter().flat_map(|d| YTDLP_NAMES.iter().map(move |n| d.join(n))).find(|p| p.is_file())?;
+    // (A browser saves it as a file that can't be started.)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if let Ok(m) = found.metadata()
+            && m.permissions().mode() & 0o100 == 0
+        {
+            let _ = std::fs::set_permissions(&found, std::fs::Permissions::from_mode(m.permissions().mode() | 0o100));
+        }
+    }
+    Some(found)
+}
 
 /// The tools as panels ask for them (`missing`): looked for on another thread. Asking a program on the PATH for its
 /// version takes up to a second.
@@ -31,10 +79,8 @@ pub static GALLERY_DL: crate::sound_system::Devices<PathBuf> = crate::sound_syst
 
 /// yt-dlp: Phosphor's own copy, Homebrew's, or one on the PATH. (Takes a moment: panels ask `YTDLP`.)
 pub fn find_ytdlp() -> Option<PathBuf> {
-    // (On Windows the program is called yt-dlp.exe.)
-    let own = crate::show::storage_dir().map(|d| d.join("bin").join(format!("yt-dlp{}", std::env::consts::EXE_SUFFIX)));
     let fixed = ["/opt/homebrew/bin/yt-dlp", "/usr/local/bin/yt-dlp", "/opt/local/bin/yt-dlp"].map(PathBuf::from);
-    own.into_iter().chain(fixed).find(|p| p.exists()).or_else(|| {
+    ytdlp_in(&tool_folders()).or_else(|| fixed.into_iter().find(|p| p.exists())).or_else(|| {
         crate::os::command("yt-dlp").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().ok().filter(|s| s.success()).map(|_| PathBuf::from("yt-dlp"))
     })
 }
@@ -305,6 +351,28 @@ pub fn live_url(page: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Under the name it's downloaded with, in the tools folder or in a "bin" made beside Phosphor (ticket #521).
+    #[test]
+    fn ytdlp_is_found_where_people_put_it() {
+        let dir = std::env::temp_dir().join(format!("phosphor-ytdlp-{}", std::process::id()));
+        let folders = [dir.join("tools"), dir.join("app"), dir.join("app").join("bin")];
+        assert_eq!(ytdlp_in(&folders), None, "no folder there yet");
+        std::fs::create_dir_all(folders[2].join(YTDLP_NAMES[0])).unwrap();
+        assert_eq!(ytdlp_in(&folders), None, "a folder with that name isn't it");
+        std::fs::remove_dir(folders[2].join(YTDLP_NAMES[0])).unwrap();
+        for (folder, name) in folders.iter().rev().zip(YTDLP_NAMES) {
+            std::fs::create_dir_all(folder).unwrap();
+            let file = folder.join(name);
+            std::fs::write(&file, "x").unwrap();
+            assert_eq!(ytdlp_in(&folders).as_ref(), Some(&file));
+            #[cfg(unix)]
+            assert!(std::os::unix::fs::PermissionsExt::mode(&file.metadata().unwrap().permissions()) & 0o100 != 0, "it can be started");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+        assert!(tools_dir().is_some_and(|d| tool_folders().first() == Some(&d)));
+        assert!(YTDLP_FILE.is_empty() || YTDLP_NAMES.iter().any(|n| YTDLP_FILE.ends_with(&format!("/{n}"))), "what the button gets is found");
+    }
 
     #[test]
     fn a_download_asks_for_mp4_with_sound_and_prints_each_file() {

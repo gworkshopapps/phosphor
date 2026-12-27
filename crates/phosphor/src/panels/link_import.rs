@@ -112,7 +112,7 @@ pub(crate) fn link_window(ctx: &egui::Context, st: &mut State) {
             None => ui.label(""),
         };
         if !have_tool {
-            ui.colored_label(WARN, crate::web_media::NEEDS_YTDLP);
+            ytdlp_help(ui);
         }
         if let Some(d) = crate::web_media::downloads_dir()
             && crate::ui::small_command(ui, label(icon::FOLDER_OPEN, "Downloads folder")).clicked()
@@ -136,6 +136,26 @@ pub(crate) fn link_window(ctx: &egui::Context, st: &mut State) {
     if !open {
         li.open = false;
     }
+}
+
+/// yt-dlp isn't there: what it takes, the download, and the folder it goes in (made when it isn't there yet).
+pub(crate) fn ytdlp_help(ui: &mut egui::Ui) {
+    use crate::web_media::{GET_YTDLP, YTDLP_FILE, tools_dir};
+    ui.colored_label(WARN, GET_YTDLP);
+    if YTDLP_FILE.is_empty() {
+        return;
+    }
+    crate::ui::toolbar(ui, |ui| {
+        if crate::ui::small_command(ui, label(icon::DOWNLOAD_SIMPLE, "Get yt-dlp")).on_hover_text(YTDLP_FILE).clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(YTDLP_FILE));
+        }
+        if let Some(d) = tools_dir()
+            && crate::ui::small_command(ui, label(icon::FOLDER_OPEN, "Open its folder")).on_hover_text(d.display().to_string()).clicked()
+        {
+            let _ = std::fs::create_dir_all(&d);
+            crate::os::open(&d);
+        }
+    });
 }
 
 #[cfg(test)]
