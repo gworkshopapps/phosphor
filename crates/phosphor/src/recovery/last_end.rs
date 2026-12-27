@@ -77,6 +77,12 @@ enum Kind {
     /// Windows' stop code (" (0x116)": the graphics driver), when it was noted.
     BlueScreen(String),
     DriverReset,
+    /// The person signed out of Windows (which ends every program of theirs).
+    SignedOut,
+    /// The computer went to sleep (menu, lid, on its own).
+    Slept,
+    /// Windows ran out of memory and said so.
+    LowMemory,
     /// Windows' own note about Phosphor crashing (the module it happened in, the code) or not answering.
     Crashed(String),
     Hung,
@@ -90,6 +96,9 @@ impl Kind {
             Kind::WentDown(how) => format!("the computer had gone down without shutting down ({how})"),
             Kind::BlueScreen(code) => format!("Windows itself crashed (blue screen){code}"),
             Kind::DriverReset => "the graphics driver stopped answering and was restarted".into(),
+            Kind::SignedOut => "signed out of Windows".into(),
+            Kind::Slept => "the computer went to sleep".into(),
+            Kind::LowMemory => "Windows was running out of memory".into(),
             Kind::Crashed(what) => format!("Windows noted a crash of Phosphor{what}"),
             Kind::Hung => "Windows noted Phosphor not answering".into(),
         }
@@ -116,7 +125,7 @@ fn line(last: &Last, booted: Option<u64>, events: Option<&[Event]>) -> String {
     // last sign of life counts too, when the computer really was started again: report #510 said nothing of its restart.)
     let asked = events.iter().filter(|e| e.at <= at + SHUTDOWN_TAKES).any(|e| match e.kind {
         Kind::ShutdownAsked => e.at + 5 >= at || (restarted && e.at + SHUTDOWN_TAKES >= at),
-        Kind::ShutDown => e.at + 5 >= at,
+        Kind::ShutDown | Kind::SignedOut => e.at + 5 >= at,
         _ => false,
     });
     let what = if asked && !crashed {
@@ -140,6 +149,11 @@ fn line(last: &Last, booted: Option<u64>, events: Option<&[Event]>) -> String {
     }
     if let Some(b) = booted.filter(|_| restarted) {
         out.push_str(&format!("  computer started: {}\n", crate::backups::readable(b)));
+    }
+    // (Said out loud: a program ended from outside, by Task Manager or an antivirus, leaves no note at all. Reports #505
+    // and #514 looked the same whether Windows had been asked or not.)
+    if cfg!(any(windows, test)) && !unread && events.is_empty() && !restarted {
+        out.push_str("  Windows noted nothing about it (no crash, driver reset, sleep or sign-out): ended from outside?\n");
     }
     for e in events.iter().take(8) {
         out.push_str(&format!("  {}: {}\n", crate::backups::readable(e.at), e.kind.words()));
@@ -186,7 +200,7 @@ fn events_since(at: u64) -> Option<Vec<Event>> {
         let ask = || asked(log, &format!("*[System[({which}) and TimeCreated[timediff(@SystemTime) <= {}]]]", unix_now().saturating_sub(from) * 1000));
         ask().or_else(ask).map(|out| parse(&out))
     };
-    let mut events = query("System", "EventID=41 or EventID=1001 or EventID=13 or EventID=1074 or EventID=4101 or EventID=6006 or EventID=6008")?;
+    let mut events = query("System", "EventID=41 or EventID=42 or EventID=506 or EventID=1001 or EventID=13 or EventID=1074 or EventID=2004 or EventID=4101 or EventID=6006 or EventID=6008 or EventID=7002")?;
     events.extend(query("Application", "EventID=1000 or EventID=1002")?);
     events.sort_by_key(|e| e.at);
     Some(around(events, at))
@@ -250,6 +264,9 @@ fn parse(xml: &str) -> Vec<Event> {
             (1074, _) => Kind::ShutdownAsked,
             (13, "Microsoft-Windows-Kernel-General") | (6006, "EventLog") => Kind::ShutDown,
             (4101, _) => Kind::DriverReset,
+            (7002, "Microsoft-Windows-Winlogon") => Kind::SignedOut,
+            (42 | 506, "Microsoft-Windows-Kernel-Power") => Kind::Slept,
+            (2004, "Microsoft-Windows-Resource-Exhaustion-Detector") => Kind::LowMemory,
             (1000, "Application Error") if ours => {
                 // The module's file name and the exception's code (application, version, stamp, module, version, stamp, code).
                 let module = data.get(3).map(|m| m.rsplit(['\\', '/']).next().unwrap_or(m)).filter(|m| !m.is_empty());
@@ -299,6 +316,28 @@ mod tests {
         assert!(text.starts_with(&format!("[{AT}] ended together with the computer: Windows crashed\n")), "{text}");
         assert!(text.contains("ig9icd64.dll") && !text.contains("Jane") && !text.contains("JANE") && !text.contains(r"C:\"), "{text}");
         assert!(!super::super::only_session_ends(&text));
+    }
+
+    /// Report #514: ended while the computer kept running. Each thing Windows can do to a program is told apart, and so
+    /// is Windows knowing nothing.
+    #[test]
+    fn an_end_while_the_computer_kept_running_says_what_windows_knew() {
+        let told = |xml: &str| line(&last(), Some(AT - 9000), Some(&around(parse(xml), AT)));
+        let noted = |source: &str, id: u32| told(&event(source, id, "2026-12-24T19:12:43.0Z", &[]));
+        assert!(told("").contains("Windows noted nothing about it"), "{}", told(""));
+        for (source, id, words) in [
+            ("Microsoft-Windows-Kernel-Power", 42, "went to sleep"),
+            ("Microsoft-Windows-Kernel-Power", 506, "went to sleep"),
+            ("Microsoft-Windows-Resource-Exhaustion-Detector", 2004, "out of memory"),
+            ("Display", 4101, "graphics driver stopped answering"),
+        ] {
+            let text = noted(source, id);
+            assert!(text.contains(words) && text.contains("ended without a word") && !text.contains("noted nothing"), "{text}");
+            assert!(!super::super::only_session_ends(&text), "still reported: {text}");
+        }
+        assert!(super::super::only_session_ends(&noted("Microsoft-Windows-Winlogon", 7002)), "signing out is no crash");
+        // Not read at all is not the same as nothing noted.
+        assert!(!line(&last(), Some(AT - 9000), None).contains("noted nothing"));
     }
 
     /// An ordinary restart as our own PC noted it: asked for 14 s before the end, Phosphor drawing for most of them.
