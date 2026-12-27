@@ -6,7 +6,7 @@ use crate::ui::{Answer, Answers};
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
-const DOWNLOAD: &str = "https://phosphorfx.com/download/";
+const DOWNLOAD: &str = "https://phosphorvj.com/download/";
 
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) enum Ask {
