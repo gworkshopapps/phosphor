@@ -85,9 +85,8 @@ mod enumerate;
 // By not constraining period configuration, PipeWire-ALSA can use its optimized defaults
 // (small periods with many-period buffer), while native ALSA hardware uses its own defaults.
 //
-// **Startup latency**: Regardless of buffer size, cpal uses double-buffering for startup
-// (start_threshold = 2 periods), ensuring low latency even with large multi-period ring
-// buffers.
+// **Startup latency** (GAMP PATCH): playback starts once about 90 ms are in hand, in whole periods
+// and at least two (see `frames_ahead`).
 
 const DEFAULT_DEVICE: &str = "default";
 const DEFAULT_PERIODS: alsa::pcm::Frames = 2;
@@ -392,7 +391,7 @@ impl Device {
         let handle = open_pcm(&self.pcm_id, stream_type)?;
 
         let hw_params = set_hw_params_from_format(&handle, conf, sample_format)?;
-        let (buffer_size, period_size) = set_sw_params_from_format(&handle, stream_type)?;
+        let (buffer_size, period_size) = set_sw_params_from_format(&handle, stream_type, conf.sample_rate)?;
         if buffer_size == 0 || period_size == 0 {
             return Err(ErrorKind::DeviceNotAvailable.into());
         }
@@ -415,6 +414,7 @@ impl Device {
         };
         drop(hw_params);
 
+        let ahead = frames_ahead(buffer_size, period_size, conf.sample_rate);
         let period_size = period_size as usize;
         let frame_size = sample_format.sample_size() * conf.channels as usize;
 
@@ -426,6 +426,8 @@ impl Device {
             sample_rate: conf.sample_rate,
             frame_size,
             period_size,
+            buffer_size,
+            ahead,
             period_samples: period_size * conf.channels as usize,
             equilibrium: EquilibriumFill::new(sample_format, period_size * frame_size),
             timestamp_mode,
@@ -728,6 +730,9 @@ struct StreamInner {
     // Cached values for performance in audio callback hot path.
     frame_size: usize,
     period_size: usize,
+    // GAMP PATCH: the whole buffer, and how much of it is kept filled (see `frames_ahead`).
+    buffer_size: alsa::pcm::Frames,
+    ahead: alsa::pcm::Frames,
     period_samples: usize,
     equilibrium: EquilibriumFill,
 
@@ -998,7 +1003,8 @@ fn output_stream_worker(
                 status,
                 delay_frames,
                 data_callback,
-            ),
+            )
+            .and_then(|()| top_up(stream, &mut ctxt.transfer_buffer, data_callback)),
             Err(err) => Err(err),
         };
         if let Err(err) = result {
@@ -1020,6 +1026,46 @@ fn output_stream_worker(
             }
         }
     }
+}
+
+/// GAMP PATCH: how many frames an output stream keeps in hand: about 90 ms, in whole
+/// periods and at least two. dmix (ALSA's own mixer) has periods of 1024 frames,
+/// whatever is asked for: with two of them, given one each time it wakes us, there
+/// was at best 21 ms and at worst nothing left when we came.
+fn frames_wanted(period_size: alsa::pcm::Frames, rate: SampleRate) -> alsa::pcm::Frames {
+    let period = period_size.max(1);
+    let wanted = (rate as alsa::pcm::Frames * 9 / 100).max(DEFAULT_PERIODS * period);
+    (wanted + period - 1) / period * period
+}
+
+/// The same, as far as the buffer the device gave us holds it.
+fn frames_ahead(buffer_size: alsa::pcm::Frames, period_size: alsa::pcm::Frames, rate: SampleRate) -> alsa::pcm::Frames {
+    let period = period_size.max(1);
+    frames_wanted(period, rate).min(buffer_size / period * period).max(period)
+}
+
+/// GAMP PATCH: more periods after the one asked for, until `ahead` frames are in hand.
+fn top_up(
+    stream: &StreamInner,
+    buffer: &mut [u8],
+    data_callback: &mut (dyn FnMut(&mut Data, &OutputCallbackInfo) + Send + 'static),
+) -> Result<(), Error> {
+    let period = stream.period_size as alsa::pcm::Frames;
+    // (Counted, so that a device which takes nothing can't hold us here.)
+    for _ in 0..stream.ahead / period.max(1) {
+        let (avail, delay) = match stream.handle.avail_delay() {
+            Ok(r) => r,
+            Err(err) if err.errno() == libc::EPIPE => return Err(ErrorKind::Xrun.into()),
+            // Suspended or gone: the next poll sees to it.
+            Err(_) => return Ok(()),
+        };
+        if avail < period || stream.buffer_size - avail + period > stream.ahead || stream.dropping.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let status = alsa::pcm::StatusBuilder::new().build(&stream.handle)?;
+        process_output(stream, buffer, status, delay.max(0) as usize, data_callback)?;
+    }
+    Ok(())
 }
 
 /// Attempt hardware resume from a suspend event (`ESTRPIPE`).
@@ -1632,8 +1678,11 @@ fn set_hw_params_from_format(
             }
         }
 
-        hw_params.set_buffer_size_near(buffer_size)?;
+        // GAMP PATCH: the period first (a plugin may have one of its own), then room for
+        // what is kept in hand of those. The other way round, dmix gave two small periods.
         hw_params.set_period_size_near(period_size, alsa::ValueOr::Nearest)?;
+        let period_size = hw_params.get_period_size().unwrap_or(period_size);
+        hw_params.set_buffer_size_near(buffer_size.max(frames_wanted(period_size, config.sample_rate)))?;
     }
 
     // Apply hardware parameters
@@ -1647,9 +1696,10 @@ fn set_hw_params_from_format(
             // Re-initialize hw_params to clear previous constraints
             let hw_params = init_hw_params(pcm_handle, config, sample_format)?;
 
-            // Set both period (to device's chosen value) and buffer (to 2 periods)
+            // Set both period (to device's chosen value) and buffer
             hw_params.set_period_size_near(period_size, alsa::ValueOr::Nearest)?;
-            hw_params.set_buffer_size_near(DEFAULT_PERIODS * period_size)?;
+            // GAMP PATCH: (was: 2 periods).
+            hw_params.set_buffer_size_near(frames_wanted(period_size, config.sample_rate))?;
 
             // Re-apply with new constraints
             pcm_handle.hw_params(&hw_params)?;
@@ -1662,6 +1712,7 @@ fn set_hw_params_from_format(
 fn set_sw_params_from_format(
     pcm_handle: &alsa::pcm::PCM,
     stream_type: alsa::Direction,
+    rate: SampleRate,
 ) -> Result<(alsa::pcm::Frames, alsa::pcm::Frames), Error> {
     let sw_params = pcm_handle.sw_params_current()?;
     let (buffer_size, period_size) = pcm_handle
@@ -1670,9 +1721,8 @@ fn set_sw_params_from_format(
 
     let start_threshold = match stream_type {
         alsa::Direction::Playback => {
-            // Start playback when 2 periods are filled. This ensures consistent low-latency
-            // startup regardless of total buffer size (whether 2 or more periods).
-            DEFAULT_PERIODS * period_size
+            // GAMP PATCH: start when all that is kept in hand is there (was: 2 periods).
+            frames_ahead(buffer_size, period_size, rate)
         }
         alsa::Direction::Capture => 1,
     };

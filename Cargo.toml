@@ -28,7 +28,9 @@ egui_dock = { path = "vendor/egui_dock" }
 # platform_impl/windows/event_loop.rs: an installer asking the program to close is told apart. Re-apply on upgrade.
 winit = { path = "vendor/winit" }
 # cpal with one patch ("PHOSPHOR PATCH", src/host/wasapi/{device,stream}.rs): a sound device going away no longer changes
-# the COM mode of Windows' own threads, after which no device could be opened any more. Re-apply when upgrading cpal.
+# the COM mode of Windows' own threads, after which no device could be opened any more. And one from Gamp ("GAMP PATCH",
+# src/host/alsa/mod.rs): Linux keeps about 90 ms of sound in hand, not two small blocks that ran dry through ALSA's mixer.
+# Re-apply both when upgrading cpal.
 cpal = { path = "vendor/cpal" }
 # egui-wgpu with patches ("PHOSPHOR PATCH", src/winit.rs): a window surface the driver refuses to set up (OpenGL on
 # old Intel graphics, Windows) skips its frames and is tried again every 2 s instead of ending the app; and each
