@@ -1001,20 +1001,32 @@ fn midi_clock_goes_out_at_the_tempo() {
     let g = got.clone();
     let Ok(_sink) = input.create_virtual("Phosphor Clock Sink", move |_, msg, _| g.lock().unwrap().extend_from_slice(msg), ()) else { return };
     std::thread::sleep(std::time::Duration::from_millis(200));
-    let clock = super::clock_out::ClockOut::start("Phosphor Clock Sink", 0.0, 120.0).expect("a thread");
-    wait_for(|| !got.lock().unwrap().is_empty());
+    // One time line from the start on (a beat set back would make the clock wait for it, rightly).
     let started = std::time::Instant::now();
-    got.lock().unwrap().truncate(1);
-    while started.elapsed().as_millis() < 500 {
-        clock.follow(started.elapsed().as_secs_f64() * 2.0, 120.0);
-        std::thread::sleep(std::time::Duration::from_millis(16));
-    }
+    let clock = super::clock_out::ClockOut::start("Phosphor Clock Sink", 0.0, 120.0).expect("a thread");
+    let pulses = || got.lock().unwrap().iter().filter(|b| **b == 0xF8).count();
+    wait_for(|| pulses() > 0);
+    // How far the pulses are behind the beat, at best, over a while: a busy computer sends some
+    // late, all at once, and a clock at the right tempo is always as close again afterwards.
+    let behind = |ms: u128| {
+        let (from, mut best) = (std::time::Instant::now(), f64::MAX);
+        for i in 0.. {
+            if i >= 15 && from.elapsed().as_millis() >= ms {
+                break;
+            }
+            let beats = started.elapsed().as_secs_f64() * 2.0;
+            clock.follow(beats, 120.0);
+            best = best.min(beats * 24.0 - pulses() as f64);
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
+        best
+    };
+    let (first, _, last) = (behind(250), behind(1500), behind(250));
+    assert!((last - first).abs() <= 3.0, "24 pulses a beat at 120 BPM: {first:.1} pulses behind at first, {last:.1} later");
     drop(clock);
-    std::thread::sleep(std::time::Duration::from_millis(50));
+    wait_for(|| got.lock().unwrap().last() == Some(&0xFC));
     let msgs = got.lock().unwrap().clone();
-    let pulses = msgs.iter().filter(|b| **b == 0xF8).count();
     assert_eq!(msgs.first(), Some(&0xFA), "Start first");
-    assert!((20..=28).contains(&pulses), "{pulses} pulses in half a second at 120 BPM (24 expected)");
     assert_eq!(msgs.last(), Some(&0xFC), "Stop when it ends");
 }
 
