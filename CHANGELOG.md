@@ -4,6 +4,18 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.96 (2026-12-28)
+Particles draws three times faster, and every window has Phosphor's icon.
+
+- The Particles source took so long at 4K that a show could drop to 15 frames a second. It draws the same picture about three times faster.
+- The effects Random Shape and Bordered Box came out black or see-through. They draw again.
+- Shader Editor: "Copy a built-in…" gave some shaders that didn't compile. Every built-in can be copied now.
+- Windows and Linux: output windows, panels in their own window and tool windows now have Phosphor's icon too, and the icon is as big as other apps' icons.
+- Windows and Linux: the title of a window such as "Report a Bug" no longer starts with a stray sign.
+- Settings no longer run past the edge of a narrow panel.
+- Reading controls from another app (OSC Query) says in plain words when nobody answers.
+- Account: pressing "Sign in" with an empty field puts the cursor in that field.
+
 ## 0.5.95 (2026-12-28)
 Projector blending works on plain slices.
 
