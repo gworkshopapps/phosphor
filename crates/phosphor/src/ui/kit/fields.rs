@@ -8,6 +8,7 @@ use crate::ui::*;
 /// icon", 2026-12-10 the MIDI CC / Note list in a column's Map menu). Every drop-down goes through here, so none
 /// can do that again.
 pub(crate) fn dropdown(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, width: f32) -> Dropdown {
+    let width = within_field(ui, width);
     if !egui::containers::menu::is_in_menu(ui) {
         make_room(ui, width + ui.spacing().icon_width + ui.spacing().button_padding.x * 2.0);
     }
@@ -100,7 +101,7 @@ pub(crate) fn pick_list<R>(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fm
 
 /// A one-line text field: `hint` shows while it's empty; `width` None = the room there is.
 pub(crate) fn text_field(ui: &mut egui::Ui, text: &mut String, hint: &str, width: Option<f32>) -> egui::Response {
-    ui.add(egui::TextEdit::singleline(text).hint_text(hint).desired_width(width.unwrap_or_else(|| ui.available_width())))
+    ui.add(egui::TextEdit::singleline(text).hint_text(hint).desired_width(width.map_or_else(|| ui.available_width(), |w| within_field(ui, w))))
 }
 
 /// A one-line secret (a password, a stream key): dots instead of the letters; `hint` shows while it's empty.

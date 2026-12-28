@@ -2735,6 +2735,7 @@
 "No USB interface found: plug it in (FTDI driver on older Macs)": "USBインターフェースが見つかりません: 接続してください(古いMacではFTDIドライバー)",
 "No answer ({0})": "応答なし({0})",
 "No answer from {0}": "{0} から応答がありません",
+"No answer from {0}. Is the other app open, and is this the port it shows?": "{0} から応答がありません。相手のアプリは開いていますか？表示されているポートと同じですか？",
 "No app is publishing Syphon right now.": "現在Syphonを公開しているアプリはありません。",
 "No audio input ({0}); music-following motion is off, beat-synced motion still runs": "オーディオ入力がありません({0}): 音楽追従モーションはオフ、ビート同期モーションは動作します",
 "No audio input device available": "利用できるオーディオ入力デバイスがありません",

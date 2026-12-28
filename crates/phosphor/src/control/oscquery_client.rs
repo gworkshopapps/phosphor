@@ -52,6 +52,12 @@ pub fn osc_port(json: &str) -> Option<u16> {
 /// What was fetched from one app: (host, OSC port, its settings), or why it couldn't be.
 pub type Fetched = Result<(String, u16, Vec<QueryParam>), String>;
 
+/// Nobody there, in words a person can do something with (the system's own words go to the log).
+fn no_answer(addr: &str, why: &str) -> String {
+    log::info!("OSC Query at {addr}: {why}");
+    format!("No answer from {addr}. Is the other app open, and is this the port it shows?")
+}
+
 /// Asks `host:port` (its OSC Query HTTP port) for its namespace and OSC port, in the background. The answer lands
 /// in `into`.
 pub fn fetch(addr: &str, into: Arc<Mutex<Option<Fetched>>>, ctx: eframe::egui::Context) {
@@ -63,7 +69,7 @@ pub fn fetch(addr: &str, into: Arc<Mutex<Option<Fetched>>>, ctx: eframe::egui::C
     ehttp::fetch(ehttp::Request::get(format!("{base}/?HOST_INFO")), move |info| {
         let port = info.ok().and_then(|r| r.text().and_then(osc_port));
         ehttp::fetch(ehttp::Request::get(format!("{base}/")), move |res| {
-            let result = res.map_err(|e| e.to_string()).and_then(|r| {
+            let result = res.map_err(|e| no_answer(&addr, &e)).and_then(|r| {
                 let text = r.text().ok_or("an empty answer")?.to_string();
                 let params = parse(&text)?;
                 // No HOST_INFO: most apps take OSC on the same port as their OSC Query server.

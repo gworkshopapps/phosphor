@@ -113,14 +113,27 @@ pub(crate) fn heading(ui: &mut egui::Ui, text: impl ToString) -> egui::Response 
     ui.label(RichText::new(text.to_string()).strong())
 }
 
-/// A "label: control" row: the label in a column `LABEL_W` wide (cut short if longer, whole on hover), then the
+/// Marks a `field`'s column of controls (see `within_field`).
+const FIELD: &str = "field";
+
+/// `width`, or what the `field` row around here has if that's less: a drop-down or a text field with a width of its
+/// own ran past the panel's edge where a setting stands indented (live text in the Inspector, 2026-12-28).
+pub(crate) fn within_field(ui: &egui::Ui, width: f32) -> f32 {
+    // (A pop-up opened from a field has its own room.)
+    let field = ui.stack().iter().take_while(|s| !s.is_area_ui()).find(|s| s.tags().contains(FIELD));
+    field.map_or(width, |s| width.min(s.max_rect.width()))
+}
+
+/// A "label: control" row: the label in a column `LABEL_W` wide (less in a narrow panel; cut short if longer, whole on hover), then the
 /// control(s) in the rest of the row, so settings line up down a panel.
 pub(crate) fn field<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.horizontal(|ui| {
-        let (rect, r) = ui.allocate_exact_size(egui::vec2(LABEL_W, CONTROL_H), Sense::hover());
+        // (In a narrow panel the label gives way too: its list was cut to "H…" beside a word with room to spare.)
+        let label_w = (ui.available_width() * 0.38).clamp(60.0, LABEL_W);
+        let (rect, r) = ui.allocate_exact_size(egui::vec2(label_w, CONTROL_H), Sense::hover());
         let font = egui::TextStyle::Body.resolve(ui.style());
         let mut job = egui::text::LayoutJob::single_section(label.to_string(), egui::TextFormat::simple(font, ui.visuals().text_color()));
-        job.wrap = egui::text::TextWrapping::truncate_at_width(LABEL_W - 6.0);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(label_w - 6.0);
         let galley = ui.painter().layout_job(job);
         let elided = galley.elided;
         ui.painter().galley(egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, ui.visuals().text_color());
@@ -128,7 +141,8 @@ pub(crate) fn field<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egu
             r.on_hover_text(label);
         }
         // The controls wrap beside the label column, never under it (their own column, exactly the width left).
-        ui.vertical(|ui| {
+        let column = egui::UiBuilder::new().layout(egui::Layout::top_down(egui::Align::Min)).ui_stack_info(egui::UiStackInfo::default().with_tag(FIELD));
+        ui.scope_builder(column, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.set_min_height(CONTROL_H);
                 add(ui)
@@ -313,4 +327,31 @@ pub(crate) fn dragged_height(ui: &mut egui::Ui, id: egui::Id, y: f32, x: egui::R
     let stroke = if lit { egui::Stroke::new(2.0, crate::theme::accent()) } else { egui::Stroke::new(1.0, crate::theme::line()) };
     ui.painter().hline(x, y, stroke);
     h
+}
+
+#[cfg(test)]
+mod field_tests {
+    use super::*;
+
+    /// A setting in a narrow, indented place keeps to the panel, whatever width its list or text field asks for.
+    #[test]
+    fn a_fields_controls_stay_in_the_panel() {
+        let ctx = egui::Context::default();
+        let mut rights = Vec::new();
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_max_width(230.0);
+                let edge = ui.max_rect().right();
+                ui.indent("in", |ui| {
+                    field(ui, "Live", |ui| {
+                        let list = pick_list(ui, "list", "BBC World", 150.0, |_| {});
+                        let text = text_field(ui, &mut "https://feeds.example.org/a/long/address.xml".to_string(), "", Some(180.0));
+                        rights = vec![list.rect.right() - edge, text.rect.right() - edge];
+                    });
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(rights.iter().all(|over| *over <= 0.5), "past the edge by {rights:?}");
+    }
 }
