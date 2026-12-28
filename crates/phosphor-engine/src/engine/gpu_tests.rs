@@ -461,6 +461,36 @@ fn output_backgrounds_show_behind_slices() {
     assert!((bg[0] as i32 - 128).abs() < 10 && bg[1] < 20, "half-strength red behind: {bg:?}");
 }
 
+/// A soft edge on one side of a slice, in every way a slice is drawn (four corners, mesh warp, curved edges): that side
+/// fades, the others stay hard. A plain slice drew it hard, so "Soft edges" (projector blending) did nothing on it.
+#[test]
+fn soft_edge_per_side_fades_that_side_only() {
+    let Some(mut engine) = test_engine() else { return };
+    for way in ["corners", "mesh", "curved"] {
+        let mut comp = Composition { width: 64, height: 64, ..Default::default() };
+        comp.layers.push(LayerState { id: 1, source: SourceSpec::Movie { name: "p".into(), path: Some("p.png".into()) }, ..Default::default() });
+        engine.upload_rgba(1, 64, 64, &[255u8; 64 * 64 * 4]);
+        comp.ensure_outputs();
+        let o = &mut comp.outputs[0];
+        let mut s = crate::Surface { id: 8, corners: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], edges: Some([0.0, 0.5, 0.0, 0.0]), ..Default::default() };
+        match way {
+            "mesh" => s.set_mesh(true, 2, 2),
+            "curved" => s.set_bend(true),
+            _ => {}
+        }
+        o.mapping.enabled = true;
+        o.mapping.surfaces = vec![s];
+        let out = o.id;
+        for _ in 0..2 {
+            engine.render(&comp, 0.0, &ModInputs::default());
+        }
+        let (w, h, px) = engine.read_output_of(out).expect("output");
+        let at = |x: u32| px[((h / 2 * w + x) * 4) as usize];
+        assert!(at(1) > 240, "{way}: the left side stays hard: {}", at(1));
+        assert!(at(w - 2) < 30, "{way}: the right side fades out: {}", at(w - 2));
+    }
+}
+
 /// Slice blends Lighten and Subtract: a green slice over a red backdrop keeps the brighter of each color (yellow);
 /// over a yellow one it takes its green away (red).
 #[test]

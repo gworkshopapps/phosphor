@@ -4,6 +4,11 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.95 (2026-12-28)
+Projector blending works on plain slices.
+
+- Soft edges on single sides of a slice did nothing unless the slice had Mesh warp or Curved edges on: the picture stayed hard where two projectors overlap. "Soft edge per side" and the "Soft edges" button now fade every slice. If a show has these set already, its edges fade from now on.
+
 ## 0.5.94 (2026-12-27)
 Projects that another program has saved again open now.
 

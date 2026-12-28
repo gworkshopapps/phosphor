@@ -983,6 +983,7 @@ impl Engine {
                 u.p[2] = [inv[0], inv[1], inv[2], inv[3]];
                 u.p[3] = [inv[4], inv[5], inv[6], inv[7]];
                 u.p[4] = [inv[8], s.feather, s.blend_gamma - 1.0, s.shape as u32 as f32];
+                [u.p[11], u.p[12]] = s.edge_uniforms();
                 u.p[5] = g0;
                 u.p[6] = g1;
                 [u.p[7], u.p[8]] = s.color.uniforms();
