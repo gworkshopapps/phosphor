@@ -23,7 +23,7 @@ cp "$HERE/phosphor-vj.xml" "$W/usr/share/mime/packages/"
 cp "$ROOT/LICENSE" "$W/usr/share/doc/phosphor-vj/copyright"
 for s in 192 512; do
   mkdir -p "$W/usr/share/icons/hicolor/${s}x$s/apps"
-  cp "$ROOT/assets/icon-$s.png" "$W/usr/share/icons/hicolor/${s}x$s/apps/phosphor-vj.png"
+  cp "$ROOT/assets/icon-pc-$s.png" "$W/usr/share/icons/hicolor/${s}x$s/apps/phosphor-vj.png"
 done
 cat > "$W/DEBIAN/control" <<C
 Package: phosphor-vj

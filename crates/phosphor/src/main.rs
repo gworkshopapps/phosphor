@@ -241,11 +241,40 @@ fn a_card_that_allows_less_still_gets_a_device() {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn app_icon() -> std::sync::Arc<eframe::egui::IconData> {
-    let rgba = image::load_from_memory(include_bytes!("../../../assets/icon-1024.png")).map(|i| i.to_rgba8()).ok();
+    // The rounded square fills 80% of the picture on the Mac (Apple's grid), 88% on Windows and Linux.
+    #[cfg(target_os = "macos")]
+    let file: &[u8] = include_bytes!("../../../assets/icon-1024.png");
+    #[cfg(not(target_os = "macos"))]
+    let file: &[u8] = include_bytes!("../../../assets/icon-pc-1024.png");
+    let rgba = image::load_from_memory(file).map(|i| i.to_rgba8()).ok();
     std::sync::Arc::new(match rgba {
         Some(img) => eframe::egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() },
         None => eframe::egui::IconData::default(),
     })
+}
+
+/// Every icon file fills its square as far as that system's icons do, and sits in the middle.
+#[cfg(test)]
+#[test]
+fn icons_fill_their_square_as_the_system_asks() {
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    for (file, share) in [("icon-1024.png", 824.0), ("icon-pc-1024.png", 902.0), ("icon-pc-512.png", 902.0), ("icon-pc-192.png", 902.0), ("icon.ico", 902.0)] {
+        let mut bytes = std::fs::read(assets.join(file)).unwrap();
+        if file.ends_with(".ico") {
+            // Its last picture (the 256 px one): a PNG from the place its entry names to the end.
+            let last = 6 + 16 * (bytes[4] as usize - 1);
+            bytes = bytes.split_off(u32::from_le_bytes(bytes[last + 12..last + 16].try_into().unwrap()) as usize);
+        }
+        let img = image::load_from_memory(&bytes).unwrap().to_rgba8();
+        let solid: Vec<(u32, u32)> = img.enumerate_pixels().filter(|(_, _, p)| p[3] > 200).map(|(x, y, _)| (x, y)).collect();
+        let (left, right) = (solid.iter().map(|p| p.0).min().unwrap(), solid.iter().map(|p| p.0).max().unwrap());
+        let (top, bottom) = (solid.iter().map(|p| p.1).min().unwrap(), solid.iter().map(|p| p.1).max().unwrap());
+        let one = 1024.0 / img.width() as f32;
+        for size in [right - left + 1, bottom - top + 1] {
+            assert!((size as f32 * one - share).abs() <= 2.0 * one, "{file}: {} of 1024, want {share}", size as f32 * one);
+        }
+        assert!(left.abs_diff(img.width() - 1 - right) <= 1 && top.abs_diff(img.height() - 1 - bottom) <= 1, "{file} is centered");
+    }
 }
 
 /// Windows: started from a terminal with flags (`--version`, `--bench`), print into that terminal. The app has no
