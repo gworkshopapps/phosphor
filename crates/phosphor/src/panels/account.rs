@@ -145,7 +145,7 @@ fn sign_in_form(ui: &mut egui::Ui, ctx: &egui::Context, a: &mut Account, f: &mut
         });
         return;
     }
-    crate::ui::field(ui, "Email", |ui| crate::ui::text_field(ui, &mut f.email, "", Some(220.0)));
+    let email = crate::ui::field(ui, "Email", |ui| crate::ui::text_field(ui, &mut f.email, "", Some(220.0)));
     let pw = crate::ui::field(ui, "Password", |ui| crate::ui::password_field(ui, &mut f.password, "", 220.0));
     if a.need_code {
         crate::ui::field(ui, "Code", |ui| crate::ui::text_field(ui, &mut f.code, "from your authenticator", Some(220.0)));
@@ -161,9 +161,16 @@ fn sign_in_form(ui: &mut egui::Ui, ctx: &egui::Context, a: &mut Account, f: &mut
     });
     let words = crate::ui::Answers { main: Some("Sign in"), other: Some("Sign in with your browser"), other_tip: Some("For a passkey, or an account made by an email link (no password)"), ..Default::default() };
     let answer = crate::ui::answers(ui, &words);
-    if (answer == Some(crate::ui::Answer::Main) || enter) && !f.email.trim().is_empty() && !f.password.is_empty() {
-        a.sign_in(ctx, &f.email, &f.password, &f.code);
-        f.password.clear();
+    if answer == Some(crate::ui::Answer::Main) || enter {
+        // (Something still empty: the cursor goes there. The button did nothing at all, which reads as broken.)
+        if f.email.trim().is_empty() {
+            email.request_focus();
+        } else if f.password.is_empty() {
+            pw.request_focus();
+        } else {
+            a.sign_in(ctx, &f.email, &f.password, &f.code);
+            f.password.clear();
+        }
     }
     if answer == Some(crate::ui::Answer::Other) {
         a.sign_in_with_browser(ctx);
