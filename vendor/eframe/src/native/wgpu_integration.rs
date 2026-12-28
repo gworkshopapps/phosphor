@@ -1126,6 +1126,12 @@ impl Viewport {
             Ok(window) => {
                 windows_id.insert(window.id(), viewport_id);
 
+                // PHOSPHOR PATCH: the big (taskbar) icon as well, not only the main window's.
+                #[cfg(target_os = "windows")]
+                if let Some(icon) = &self.builder.icon {
+                    super::app_icon::set_icon_of(&window, icon);
+                }
+
                 let window = Arc::new(window);
 
                 if let Err(err) =
@@ -1394,6 +1400,13 @@ fn initialize_or_update_viewport<'a>(
         builder.icon = viewports
             .get_mut(&ids.parent)
             .and_then(|vp| vp.builder.icon.clone());
+    }
+    // PHOSPHOR PATCH: the app's name too. Linux finds a window's icon by it (Wayland has no other way): an output or
+    // a torn-off panel without one showed a stand-in icon and stood apart from the app in the dock.
+    if builder.app_id.is_none() {
+        builder.app_id = viewports
+            .get_mut(&ids.parent)
+            .and_then(|vp| vp.builder.app_id.clone());
     }
 
     match viewports.entry(ids.this) {

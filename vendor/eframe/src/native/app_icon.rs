@@ -79,12 +79,7 @@ fn set_title_and_icon(_title: &str, _icon_data: Option<&IconData>) -> AppIconSta
 #[cfg(target_os = "windows")]
 #[expect(unsafe_code)]
 fn set_app_icon_windows(icon_data: &IconData) -> AppIconStatus {
-    use crate::icon_data::IconDataExt as _;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateIconFromResourceEx, GetSystemMetrics, HICON, ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR,
-        SM_CXICON, SM_CXSMICON, SendMessageW, WM_SETICON,
-    };
 
     // We would get fairly far already with winit's `set_window_icon` (which is exposed to eframe) actually!
     // However, it only sets ICON_SMALL, i.e. doesn't allow us to set a higher resolution icon for the task bar.
@@ -101,6 +96,32 @@ fn set_app_icon_windows(icon_data: &IconData) -> AppIconStatus {
         // The Window isn't available yet. Try again later!
         return AppIconStatus::NotSetTryAgain;
     }
+    set_window_icons(window_handle, icon_data)
+}
+
+/// PHOSPHOR PATCH: the app's icon, big (taskbar, Alt+Tab) and small, on one window. Upstream did only the main
+/// window; every other one had the small icon alone, scaled up in the taskbar. The two icons are made once and
+/// shared by all windows (a program has one icon).
+#[cfg(target_os = "windows")]
+pub(super) fn set_icon_of(window: &winit::window::Window, icon_data: &IconData) {
+    use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+    if *icon_data == IconData::default() {
+        return;
+    }
+    if let Ok(RawWindowHandle::Win32(handle)) = window.window_handle().map(|h| h.as_raw()) {
+        set_window_icons(handle.hwnd.get() as _, icon_data);
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[expect(unsafe_code)]
+fn set_window_icons(window_handle: windows_sys::Win32::Foundation::HWND, icon_data: &IconData) -> AppIconStatus {
+    use crate::icon_data::IconDataExt as _;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateIconFromResourceEx, GetSystemMetrics, HICON, ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR,
+        SM_CXICON, SM_CXSMICON, SendMessageW, WM_SETICON,
+    };
+    static MADE: std::sync::OnceLock<Option<(isize, isize)>> = std::sync::OnceLock::new();
 
     fn create_hicon_with_scale(unscaled_image: &image::RgbaImage, target_size: i32) -> HICON {
         let image_scaled = image::imageops::resize(
@@ -140,57 +161,37 @@ fn set_app_icon_windows(icon_data: &IconData) -> AppIconStatus {
         }
     }
 
-    let unscaled_image = match icon_data.to_image() {
-        Ok(unscaled_image) => unscaled_image,
-        Err(err) => {
-            log::warn!("Invalid icon: {err}");
-            return AppIconStatus::NotSetIgnored;
-        }
-    };
-
     // Only setting ICON_BIG with the icon size for big icons (SM_CXICON) works fine
     // but the scaling it does then for the small icon is pretty bad.
     // Instead we set the correct sizes manually and take over the scaling ourselves.
     // For this to work we first need to set the big icon and then the small one.
     //
     // Note that ICON_SMALL may be used even if we don't render a title bar as it may be used in alt+tab!
-    {
-        // SAFETY: WinAPI getter function with no known side effects.
-        let icon_size_big = unsafe { GetSystemMetrics(SM_CXICON) };
-        let icon_big = create_hicon_with_scale(&unscaled_image, icon_size_big);
-        if icon_big.is_null() {
-            log::warn!("Failed to create HICON (for big icon) from embedded png data.");
-            return AppIconStatus::NotSetIgnored; // We could try independently with the small icon but what's the point, it would look bad!
-        } else {
-            // SAFETY: Unsafe WinApi function, takes objects previously created with WinAPI, all checked for null prior.
-            unsafe {
-                SendMessageW(
-                    window_handle,
-                    WM_SETICON,
-                    ICON_BIG as usize,
-                    icon_big as isize,
-                );
+    let made = MADE.get_or_init(|| {
+        let unscaled_image = match icon_data.to_image() {
+            Ok(unscaled_image) => unscaled_image,
+            Err(err) => {
+                log::warn!("Invalid icon: {err}");
+                return None;
             }
+        };
+        // SAFETY: WinAPI getter functions with no known side effects.
+        let (size_big, size_small) = unsafe { (GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CXSMICON)) };
+        let big = create_hicon_with_scale(&unscaled_image, size_big);
+        let small = create_hicon_with_scale(&unscaled_image, size_small);
+        if big.is_null() || small.is_null() {
+            log::warn!("Failed to create HICON from embedded png data.");
+            return None;
         }
-    }
-    {
-        // SAFETY: WinAPI getter function with no known side effects.
-        let icon_size_small = unsafe { GetSystemMetrics(SM_CXSMICON) };
-        let icon_small = create_hicon_with_scale(&unscaled_image, icon_size_small);
-        if icon_small.is_null() {
-            log::warn!("Failed to create HICON (for small icon) from embedded png data.");
-            return AppIconStatus::NotSetIgnored;
-        } else {
-            // SAFETY: Unsafe WinApi function, takes objects previously created with WinAPI, all checked for null prior.
-            unsafe {
-                SendMessageW(
-                    window_handle,
-                    WM_SETICON,
-                    ICON_SMALL as usize,
-                    icon_small as isize,
-                );
-            }
-        }
+        Some((big as isize, small as isize))
+    });
+    let Some((big, small)) = *made else {
+        return AppIconStatus::NotSetIgnored;
+    };
+    // SAFETY: a window of this program, and icons made above that live as long as the program.
+    unsafe {
+        SendMessageW(window_handle, WM_SETICON, ICON_BIG as usize, big);
+        SendMessageW(window_handle, WM_SETICON, ICON_SMALL as usize, small);
     }
 
     // It _probably_ worked out.
