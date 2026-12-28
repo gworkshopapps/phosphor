@@ -335,6 +335,10 @@ impl Engine {
             u.time = time;
             // PASSINDEX, FRAMEINDEX, TIMEDELTA (the reserved last vec4).
             u.p[15] = [k as f32, frame, 1.0 / 60.0, 0.0];
+            // The picture's shape, for a pass into a buffer of another shape.
+            if entry == "gen_particles_strip" {
+                u.p[14][3] = w as f32 / h.max(1) as f32;
+            }
             result = target.clone();
             let (_, tex1, tex2) = extra.clone();
             passes.push(Pass { entry, target, tex0: input.clone(), tex1, tex2, uniforms: u, mesh: None, bufs: views });

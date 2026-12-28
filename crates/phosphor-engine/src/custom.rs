@@ -549,14 +549,32 @@ pub fn builtin_as_custom(id: &str) -> Option<String> {
     }
     // CRLF-safe (a Windows checkout without .gitattributes would otherwise never find "\n}\n").
     let all = shaders::wgsl_source().replace("\r\n", "\n");
-    let start = all.find(&format!("fn {}(", desc.entry))?;
-    let end = start + all[start..].find("\n}\n")? + 3;
-    let body = all[start..end].replacen(&format!("fn {}(", desc.entry), "fn main(", 1);
+    // (Particles draws in two passes; its copy is the one-pass version of the same picture.)
+    let entry = desc.entry.trim_end_matches("_strip");
+    let function = |name: &str| {
+        let start = all.find(&format!("fn {name}("))?;
+        Some(&all[start..start + all[start..].find("\n}\n")? + 3])
+    };
+    let body = function(entry)?.replacen(&format!("fn {entry}("), "fn main(", 1);
+    // The functions it calls that aren't in what every shader gets (common.wgsl) come along, and the ones those call.
+    let common = include_str!("shaders/common.wgsl");
+    let names: Vec<&str> = all.lines().filter_map(|l| l.strip_prefix("fn ")?.split('(').next()).filter(|n| *n != entry && !common.contains(&format!("fn {n}("))).collect();
+    let mut helpers = String::new();
+    let mut taken: Vec<&str> = Vec::new();
+    loop {
+        let calls = |name: &str, text: &str| text.match_indices(&format!("{name}(")).any(|(i, _)| !text[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_'));
+        let Some(name) = names.iter().copied().find(|n| !taken.contains(n) && (calls(n, &body) || calls(n, &helpers))) else { break };
+        taken.push(name);
+        helpers.push_str(function(name)?);
+        helpers.push('\n');
+    }
     let mut out = format!("// @name {} (copy)\n// @kind {}\n", desc.name, if generator { "generator" } else { "effect" });
     for p in desc.params {
         out.push_str(&format!("// @param {} {} {} {}\n", p.name.replace(['(', ')'], ""), p.min, p.max, p.default));
     }
-    out.push_str("\n@fragment\n");
+    out.push('\n');
+    out.push_str(&helpers);
+    out.push_str("@fragment\n");
     out.push_str(&body);
     Some(out)
 }
@@ -564,6 +582,21 @@ pub fn builtin_as_custom(id: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "Copy a built-in…" gives a shader that compiles, for every built-in it offers.
+    #[test]
+    fn every_built_in_can_be_copied() {
+        let mut bad = Vec::new();
+        for d in shaders::EFFECTS.iter().chain(shaders::GENERATORS) {
+            if let Some(src) = builtin_as_custom(d.id)
+                && let Err(e) = check(&src)
+            {
+                bad.push(format!("{}: {}", d.id, format!("{e:?}").chars().take(160).collect::<String>()));
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+        assert!(builtin_as_custom("particles").is_some());
+    }
 
     #[test]
     fn passes_are_declared_and_checked() {

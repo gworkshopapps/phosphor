@@ -96,26 +96,61 @@ fn gen_starfield(in: VOut) -> @location(0) vec4f {
 
 // A fountain: particle i is thrown up from the emitter at its own speed and angle, falls with gravity, and fades over
 // its life; each restarts when its life ends (staggered, so the stream is steady). Nothing is kept between frames.
+// Where particle i is (x, y), how much of its light is left (z) and its color (w), at this moment.
+fn particle(i: i32, n: i32, aspect: f32) -> vec4f {
+    let origin = vec2f(P(5u) * aspect, P(6u));
+    let fi = f32(i);
+    let life = 1.5 + 2.0 * hash21(vec2f(fi, 1.3));
+    let age_total = u.time * P(1u) + fi / f32(n) * life;
+    let round_n = floor(age_total / life);
+    let age = age_total - round_n * life;
+    let a = (hash21(vec2f(fi, round_n + 7.1)) - 0.5) * P(3u) * TAU * 0.5 + TAU * 0.25;
+    let v = (0.35 + 0.5 * hash21(vec2f(fi, round_n + 2.9))) * vec2f(cos(a), sin(a));
+    let pos = origin + v * age - vec2f(0.0, 0.5 * P(2u) * age * age);
+    return vec4f(pos, 1.0 - age / life, hash21(vec2f(fi, 0.5)) * 0.4 + u.time * 0.02);
+}
+
+// The light of a particle `d` away.
+fn particle_glow(d: f32) -> f32 {
+    return 1.0 - smoothstep(0.0, P(4u), d) + 0.25 * (1.0 - smoothstep(0.0, P(4u) * 4.0, d));
+}
+
+// In one go: every pixel works out every particle (65 ms at 4K on an M-series Mac). Only for "Copy a built-in…".
 @fragment
 fn gen_particles(in: VOut) -> @location(0) vec4f {
     let aspect = u.resolution.x / max(u.resolution.y, 1.0);
     let q = vec2f(in.uv.x * aspect, 1.0 - in.uv.y);
-    let origin = vec2f(P(5u) * aspect, P(6u));
     let n = i32(clamp(P(0u), 1.0, 300.0));
     var col = vec3f(0.0);
     for (var i = 0; i < n; i = i + 1) {
-        let fi = f32(i);
-        let life = 1.5 + 2.0 * hash21(vec2f(fi, 1.3));
-        let age_total = u.time * P(1u) + fi / f32(n) * life;
-        let age = age_total - floor(age_total / life) * life;
-        let round_n = floor(age_total / life);
-        let a = (hash21(vec2f(fi, round_n + 7.1)) - 0.5) * P(3u) * TAU * 0.5 + TAU * 0.25;
-        let v = (0.35 + 0.5 * hash21(vec2f(fi, round_n + 2.9))) * vec2f(cos(a), sin(a));
-        let pos = origin + v * age - vec2f(0.0, 0.5 * P(2u) * age * age);
-        let d = length(q - pos);
-        let fade = 1.0 - age / life;
-        let glow = smoothstep(P(4u), 0.0, d) + 0.25 * smoothstep(P(4u) * 4.0, 0.0, d);
-        col = col + palette(hash21(vec2f(fi, 0.5)) * 0.4 + u.time * 0.02) * glow * fade;
+        let p = particle(i, n, aspect);
+        col = col + palette(p.w) * particle_glow(length(q - p.xy)) * p.z;
+    }
+    return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)), 1.0);
+}
+
+// The same picture in two passes (`particles_plan`): the particles once a frame into a strip (row 0: where, in two
+// parts, as 16-bit floats alone would make them step at 4K; row 1: light, color, the picture's shape), then the pixels.
+@fragment
+fn gen_particles_strip(in: VOut) -> @location(0) vec4f {
+    let n = i32(clamp(P(0u), 1.0, 300.0));
+    if (u32(u.p[15].x) == 0u) {
+        let at = vec2i(in.uv * u.resolution);
+        let p = particle(at.x, n, u.p[14].w);
+        if (at.y == 1) { return vec4f(p.z, palette(p.w)); }
+        let coarse = floor(p.xy * 64.0) / 64.0;
+        return vec4f(coarse, p.xy - coarse);
+    }
+    let q = vec2f(in.uv.x * u.p[14].w, 1.0 - in.uv.y);
+    let reach = P(4u) * 4.0;
+    var col = vec3f(0.0);
+    for (var i = 0; i < n; i = i + 1) {
+        let s = textureLoad(buf0, vec2i(i, 0), 0);
+        let to = abs((q - s.xy) - s.zw);
+        if (max(to.x, to.y) < reach) {
+            let look = textureLoad(buf0, vec2i(i, 1), 0);
+            col = col + look.yzw * particle_glow(length(to)) * look.x;
+        }
     }
     return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)), 1.0);
 }

@@ -1822,6 +1822,26 @@ fn the_extra_shaders_draw_something() {
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
+/// Particles in two passes is the same picture as the one-pass version "Copy a built-in…" gives.
+#[test]
+fn particles_in_two_passes_look_the_same() {
+    let Some(mut engine) = test_engine() else { return };
+    let src = crate::custom::builtin_as_custom("particles").unwrap();
+    engine.compile_custom("customgen:one_pass", &src).unwrap();
+    let mut shots = Vec::new();
+    for id in ["particles", "customgen:one_pass"] {
+        let mut comp = Composition { width: 480, height: 270, ..Default::default() };
+        let mut l = LayerState { id: 1, ..Default::default() };
+        l.set_generator(id);
+        comp.layers.push(l);
+        engine.render(&comp, 5.0, &ModInputs::default());
+        shots.push(engine.read_output().unwrap().2);
+    }
+    let worst = shots[0].iter().zip(&shots[1]).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    assert!(shots[0].chunks_exact(4).any(|p| p[0] > 100), "nothing drawn");
+    assert!(worst <= 6, "differs by {worst}");
+}
+
 /// What's see-through on a layer shows the layers under it, never black (report #347: a PNG's transparent parts and a
 /// Chroma Key's keyed green came out black): a clear picture and a keyed green one, each over red, give red.
 #[test]

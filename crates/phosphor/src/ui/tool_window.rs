@@ -4,6 +4,11 @@
 use eframe::egui;
 use egui_phosphor::regular as icon;
 
+/// A window's title for the system: without our icons, which the system's fonts don't have (Windows showed "?").
+fn plain_title(title: &str) -> &str {
+    title.trim_start_matches(|c: char| c.is_whitespace() || ('\u{E000}'..='\u{F8FF}').contains(&c))
+}
+
 /// Draws `body` in a floating egui window, or in a native viewport while `detached` is set.
 /// `open` goes false when the user closes it either way.
 pub(crate) fn tool_window(ctx: &egui::Context, title: &str, open: &mut bool, detached: &mut bool, width: f32, body: impl FnOnce(&mut egui::Ui)) {
@@ -33,7 +38,7 @@ pub(crate) fn tool_window_placed(ctx: &egui::Context, title: &str, open: &mut bo
     let mut body = Some(body);
     if *detached {
         let id = egui::ViewportId::from_hash_of(("phosphor_tool", title));
-        let builder = egui::ViewportBuilder::default().with_title(format!("Phosphor · {title}")).with_inner_size([width + 24.0, 420.0]);
+        let builder = egui::ViewportBuilder::default().with_title(format!("Phosphor · {}", plain_title(title))).with_inner_size([width + 24.0, 420.0]);
         let mut dock_back = false;
         let mut close = false;
         ctx.show_viewport_immediate(id, builder, |ctx, _class| {
@@ -86,4 +91,13 @@ pub(crate) fn tool_window_placed(ctx: &egui::Context, title: &str, open: &mut bo
         }
     }
     *open = still_open;
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_system_gets_a_title_without_our_icons() {
+        assert_eq!(super::plain_title(&format!("{} Report a Bug", crate::ui::icon::BUG)), "Report a Bug");
+        assert_eq!(super::plain_title("Mixer"), "Mixer");
+    }
 }

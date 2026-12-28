@@ -532,7 +532,7 @@ pub const GENERATORS: &[ShaderDesc] = &[
     ShaderDesc {
         id: "particles",
         name: "Particles",
-        entry: "gen_particles",
+        entry: "gen_particles_strip",
         params: &[p("Count", 10.0, 300.0, 120.0), p("Speed", 0.1, 3.0, 1.0), p("Gravity", -2.0, 2.0, 0.6), p("Spread", 0.0, 1.0, 0.35), p("Size", 0.002, 0.05, 0.012), p("Emitter X", 0.0, 1.0, 0.5), p("Emitter Y", 0.0, 1.0, 0.15)],
     },
     ShaderDesc {
@@ -772,6 +772,12 @@ pub fn points_grid(count: f32, aspect: f32) -> (u32, u32) {
 /// Any shader at all wants audio pictures (the app refreshes them each frame only then).
 pub fn any_audio_slots() -> bool {
     AUDIO_SLOTS.read().is_ok_and(|a| !a.is_empty())
+}
+
+/// Particles in two passes: the particles into a strip, then the picture.
+pub fn particles_plan() -> PassPlan {
+    let strip = PlanPass { target: Some(0), float: true, width: Some("300".into()), height: Some("2".into()) };
+    PassPlan { passes: vec![strip, PlanPass::default()], buffers: 1, vars: Vec::new(), images: Vec::new(), layer_images: Vec::new() }
 }
 
 pub fn pass_plan(entry: &str) -> Option<std::sync::Arc<PassPlan>> {

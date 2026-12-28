@@ -415,6 +415,7 @@ impl Engine {
         crate::gpu::set_max_texture_side(device.limits().max_texture_dimension_2d);
         let mut gpu = Gpu::new(device, queue);
         gpu.prewarm();
+        crate::shaders::set_pass_plan("gen_particles_strip", crate::shaders::particles_plan());
         // Built-in audio visualizers read the live audio pictures at texture slot 1.
         crate::shaders::set_audio_slots("gen_spectrum", vec![(1, crate::shaders::AudioTexture::Fft)]);
         crate::shaders::set_audio_slots("gen_sound_halo", vec![(1, crate::shaders::AudioTexture::Fft)]);
