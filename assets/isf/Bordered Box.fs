@@ -121,7 +121,7 @@ void main() {
 			bool	isInFillBounds = pointInRect(loc, fill_bounds);
 			vec4	tmpColor = (isInFillBounds) ? box_color : border_color;
 			//	figure out the coordinate from cursor image we should read from
-			out_color.rgb = mix(this_pixel.rgb, tmpColor.rgb, tmpColor.a);
+			out_color = tmpColor;
 		}
 	}
 	
