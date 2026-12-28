@@ -134,7 +134,7 @@ impl Composition {
                 && let Some(s) = self.slice_mut(id)
             {
                 s.edges = Some(e);
-                s.blend_gamma = 2.2;
+                s.blend_gamma = crate::mapping::PROJECTOR_BLEND;
                 changed += 1;
             }
         }

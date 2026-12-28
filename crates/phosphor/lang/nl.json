@@ -3824,7 +3824,7 @@
 "Shadows": "Schaduwen",
 "Shake": "Schudden",
 "Shape": "Vorm",
-"Shape of the soft edge. Where two projectors overlap, about 2.2 usually removes the bright band.": "Vorm van de zachte rand. Waar twee projectoren overlappen, haalt ongeveer 2,2 meestal de lichte band weg.",
+"Shape of the soft edge. Where two projectors overlap, about 0.45 makes them add up to even brightness.": "Vorm van de zachte rand. Waar twee projectoren overlappen, geeft ongeveer 0,45 samen een gelijkmatige helderheid.",
 "Shapes": "Vormen",
 "Share problem reports and anonymous counts": "Probleemrapporten en anonieme tellingen delen",
 "Share this row's clips over the layers beside it (same group): each clip on the next layer, or on one with nothing playing.": "Verdeel de clips van deze rij over de lagen ernaast (zelfde groep): elke clip op de volgende laag, of op een laag waar niets speelt.",

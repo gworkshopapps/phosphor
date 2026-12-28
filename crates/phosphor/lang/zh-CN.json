@@ -3824,7 +3824,7 @@
 "Shadows": "阴影",
 "Shake": "抖动",
 "Shape": "形状",
-"Shape of the soft edge. Where two projectors overlap, about 2.2 usually removes the bright band.": "柔边的形状。两台投影机重叠处,通常 2.2 左右可消除亮带。",
+"Shape of the soft edge. Where two projectors overlap, about 0.45 makes them add up to even brightness.": "柔边的形状。两台投影机重叠处,约 0.45 可使亮度均匀。",
 "Shapes": "形状",
 "Share problem reports and anonymous counts": "共享问题报告和匿名计数",
 "Share this row's clips over the layers beside it (same group): each clip on the next layer, or on one with nothing playing.": "把此行的片段分到相邻的图层上(同一组):每个片段放到下一个图层,或没有播放内容的图层。",

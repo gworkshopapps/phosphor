@@ -188,7 +188,7 @@ fn four_projectors() -> Composition {
         s.input = [x, 0.0, width, 1.0];
         let blend = overlap / width;
         s.edges = Some([if k > 0 { blend } else { 0.0 }, if k < 3 { blend } else { 0.0 }, 0.0, 0.0]);
-        s.blend_gamma = 2.2;
+        s.blend_gamma = crate::mapping::PROJECTOR_BLEND;
     }
     // The first output came from `ensure_outputs` style defaults: keep only the four.
     c.outputs.retain(|o| o.name.starts_with("Projector"));

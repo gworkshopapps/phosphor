@@ -3824,7 +3824,7 @@
 "Shadows": "Cienie",
 "Shake": "Wstrząs",
 "Shape": "Kształt",
-"Shape of the soft edge. Where two projectors overlap, about 2.2 usually removes the bright band.": "Kształt miękkiej krawędzi. Tam, gdzie dwa projektory się nakładają, około 2,2 zwykle usuwa jasny pas.",
+"Shape of the soft edge. Where two projectors overlap, about 0.45 makes them add up to even brightness.": "Kształt miękkiej krawędzi. Tam, gdzie dwa projektory się nakładają, około 0,45 daje razem równą jasność.",
 "Shapes": "Kształty",
 "Share problem reports and anonymous counts": "Udostępniaj raporty o problemach i anonimowe liczniki",
 "Share this row's clips over the layers beside it (same group): each clip on the next layer, or on one with nothing playing.": "Rozłóż klipy tego rzędu na sąsiednie warstwy (ta sama grupa): każdy klip na następnej warstwie albo na takiej, na której nic nie gra.",

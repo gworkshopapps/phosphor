@@ -3824,7 +3824,7 @@
 "Shadows": "Ombres",
 "Shake": "Secousse",
 "Shape": "Forme",
-"Shape of the soft edge. Where two projectors overlap, about 2.2 usually removes the bright band.": "Forme du bord adouci. Là où deux projecteurs se chevauchent, environ 2,2 supprime généralement la bande claire.",
+"Shape of the soft edge. Where two projectors overlap, about 0.45 makes them add up to even brightness.": "Forme du bord adouci. Là où deux projecteurs se chevauchent, environ 0,45 donne une luminosité uniforme.",
 "Shapes": "Formes",
 "Share problem reports and anonymous counts": "Partager les rapports de problème et des comptages anonymes",
 "Share this row's clips over the layers beside it (same group): each clip on the next layer, or on one with nothing playing.": "Répartit les clips de cette rangée sur les calques voisins (même groupe) : chaque clip sur le calque suivant, ou sur un où rien ne joue.",

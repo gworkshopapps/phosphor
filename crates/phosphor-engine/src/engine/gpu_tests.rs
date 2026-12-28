@@ -472,7 +472,7 @@ fn soft_edge_per_side_fades_that_side_only() {
         engine.upload_rgba(1, 64, 64, &[255u8; 64 * 64 * 4]);
         comp.ensure_outputs();
         let o = &mut comp.outputs[0];
-        let mut s = crate::Surface { id: 8, corners: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], edges: Some([0.0, 0.5, 0.0, 0.0]), ..Default::default() };
+        let mut s = crate::Surface { id: 8, corners: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], edges: Some([0.0, 0.5, 0.0, 0.0]), blend_gamma: crate::mapping::PROJECTOR_BLEND, ..Default::default() };
         match way {
             "mesh" => s.set_mesh(true, 2, 2),
             "curved" => s.set_bend(true),
@@ -487,7 +487,17 @@ fn soft_edge_per_side_fades_that_side_only() {
         let (w, h, px) = engine.read_output_of(out).expect("output");
         let at = |x: u32| px[((h / 2 * w + x) * 4) as usize];
         assert!(at(1) > 240, "{way}: the left side stays hard: {}", at(1));
-        assert!(at(w - 2) < 30, "{way}: the right side fades out: {}", at(w - 2));
+        assert!(at(w - 2) < 45, "{way}: the right side fades out: {}", at(w - 2));
+        // Another projector fades in the same way over the same place: together they give the full light everywhere.
+        // (Not a mesh: its smooth curves shift the picture up to a few pixels beside its edge, so it isn't exact there.)
+        if way == "mesh" {
+            continue;
+        }
+        let light = |x: u32| (at(x) as f32 / 255.0).powf(2.2);
+        for x in w / 2..w {
+            let both = light(x) + light(w / 2 + w - 1 - x);
+            assert!((both - 1.0).abs() < 0.03, "{way}: even at {x}: {both}");
+        }
     }
 }
 

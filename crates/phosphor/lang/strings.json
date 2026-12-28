@@ -3891,7 +3891,7 @@
 "Shadows",
 "Shake",
 "Shape",
-"Shape of the soft edge. Where two projectors overlap, about 2.2 usually removes the bright band.",
+"Shape of the soft edge. Where two projectors overlap, about 0.45 makes them add up to even brightness.",
 "Shapes",
 "Share problem reports and anonymous counts",
 "Share this row's clips over the layers beside it (same group): each clip on the next layer, or on one with nothing playing.",

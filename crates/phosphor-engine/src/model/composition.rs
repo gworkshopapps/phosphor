@@ -641,6 +641,7 @@ impl Composition {
             o.id = ids[&o.id];
             let m = &mut o.mapping;
             m.masks_follow_curves();
+            m.even_blends();
             // (Ids that only have to differ from the ones in this file: all of them are renewed just below.)
             let mut spare = m.surfaces.iter().map(|s| s.id).chain(m.masks.iter().map(|k| k.id)).chain(m.groups.iter().map(|g| g.id)).max().unwrap_or(0);
             m.repair_groups(|| {
@@ -1068,6 +1069,9 @@ impl Composition {
         if self.version < 1 {
             self.version = 1;
         }
+        if self.saved_by.as_deref().is_none_or(|v| later("0.5.95", v)) {
+            self.outputs.iter_mut().for_each(|o| o.mapping.even_blends());
+        }
     }
 }
 
@@ -1086,6 +1090,27 @@ fn a_project_with_lost_numbers_opens() {
     assert_eq!((s.corners[0], s.corners[2]), ([0.0, 0.25], [0.0, 1.0]));
     assert!(s.opacity.is_finite());
     assert!(Composition::from_json("{ not a project").is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn old_projector_blends_come_out_even() {
+    let edges = Some([0.0, 0.3, 0.0, 0.0]);
+    let slice = |id, blend_gamma| crate::Surface { id, edges, blend_gamma, ..Default::default() };
+    let mut comp = Composition::default();
+    comp.outputs.push(OutputConfig { id: 1, ..Default::default() });
+    let mut warped = slice(5, 2.2);
+    warped.set_mesh(true, 2, 2);
+    comp.outputs[0].mapping.surfaces = vec![slice(2, 2.2), slice(3, 1.4), crate::Surface { edges: None, ..slice(4, 2.2) }, warped];
+    let read = |by: Option<&str>| {
+        let c = Composition { saved_by: by.map(Into::into), ..comp.clone() };
+        let back = Composition::from_json(&serde_json::to_string(&c).unwrap()).unwrap();
+        back.outputs[0].mapping.surfaces.iter().map(|s| s.blend_gamma).collect::<Vec<_>>()
+    };
+    let even = vec![crate::mapping::PROJECTOR_BLEND, 1.4, 2.2, 2.2];
+    assert_eq!(read(Some("0.5.94")), even);
+    assert_eq!(read(None), even);
+    assert_eq!(read(Some("0.5.95")), vec![2.2, 1.4, 2.2, 2.2], "set by hand since then: kept");
 }
 
 /// Report #522: a project another program had saved again ("floating point `1.8446744073709552e+19`, expected u64").

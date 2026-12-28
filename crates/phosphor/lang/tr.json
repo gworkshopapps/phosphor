@@ -3824,7 +3824,7 @@
 "Shadows": "Gölgeler",
 "Shake": "Sarsıntı",
 "Shape": "Şekil",
-"Shape of the soft edge. Where two projectors overlap, about 2.2 usually removes the bright band.": "Yumuşak kenarın şekli. İki projektörün üst üste bindiği yerde yaklaşık 2,2 genellikle parlak bandı giderir.",
+"Shape of the soft edge. Where two projectors overlap, about 0.45 makes them add up to even brightness.": "Yumuşak kenarın şekli. İki projektörün üst üste bindiği yerde yaklaşık 0,45 eşit bir parlaklık verir.",
 "Shapes": "Şekiller",
 "Share problem reports and anonymous counts": "Sorun raporlarını ve anonim sayımları paylaş",
 "Share this row's clips over the layers beside it (same group): each clip on the next layer, or on one with nothing playing.": "Bu satırın kliplerini yanındaki katmanlara dağıt (aynı grup): her klip bir sonraki katmana veya hiçbir şey oynamayan birine.",

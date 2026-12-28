@@ -3824,7 +3824,7 @@
 "Shadows": "影",
 "Shake": "揺れ",
 "Shape": "形状",
-"Shape of the soft edge. Where two projectors overlap, about 2.2 usually removes the bright band.": "ソフトエッジの形状。2台のプロジェクターが重なる部分では、通常2.2前後で明るい帯が消えます。",
+"Shape of the soft edge. Where two projectors overlap, about 0.45 makes them add up to even brightness.": "ソフトエッジの形状。2台のプロジェクターが重なる部分では、0.45前後で明るさが均一になります。",
 "Shapes": "形状",
 "Share problem reports and anonymous counts": "問題レポートと匿名の集計を共有",
 "Share this row's clips over the layers beside it (same group): each clip on the next layer, or on one with nothing playing.": "この行のクリップを隣のレイヤー(同じグループ)に分配: 各クリップは次のレイヤー、または何も再生していないレイヤーへ。",

@@ -3824,7 +3824,7 @@
 "Shadows": "Schatten",
 "Shake": "Wackeln",
 "Shape": "Form",
-"Shape of the soft edge. Where two projectors overlap, about 2.2 usually removes the bright band.": "Form der weichen Kante. Wo zwei Projektoren überlappen, beseitigt etwa 2,2 meist das helle Band.",
+"Shape of the soft edge. Where two projectors overlap, about 0.45 makes them add up to even brightness.": "Form der weichen Kante. Wo zwei Projektoren überlappen, ergeben sie bei etwa 0,45 zusammen eine gleichmäßige Helligkeit.",
 "Shapes": "Formen",
 "Share problem reports and anonymous counts": "Problemberichte und anonyme Zählungen teilen",
 "Share this row's clips over the layers beside it (same group): each clip on the next layer, or on one with nothing playing.": "Die Clips dieser Reihe auf die Ebenen daneben verteilen (gleiche Gruppe): jeden Clip auf die nächste Ebene oder auf eine, auf der nichts läuft.",

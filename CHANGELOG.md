@@ -8,6 +8,7 @@ What changed in each Phosphor release, newest first. Downloads are on the
 Projector blending works on plain slices.
 
 - Soft edges on single sides of a slice did nothing unless the slice had Mesh warp or Curved edges on: the picture stayed hard where two projectors overlap. "Soft edge per side" and the "Soft edges" button now fade every slice. If a show has these set already, its edges fade from now on.
+- The "Soft edges" button and the Four projectors template used a blend curve that left a dark band in the overlap. They now use one that adds up to even brightness. A slice with Mesh warp or Curved edges keeps the curve it has: press "Soft edges" again to change it.
 
 ## 0.5.94 (2026-12-27)
 Projects that another program has saved again open now.

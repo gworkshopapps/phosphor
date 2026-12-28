@@ -1209,7 +1209,7 @@ pub(crate) fn surface_settings(ui: &mut egui::Ui, s: &mut phosphor_engine::mappi
     }
     if s.has_soft_edge() {
         ui.horizontal(|ui| {
-            Level::range(&mut s.blend_gamma, 0.5, 4.0, "Blend curve").default(1.0).tip("Shape of the soft edge. Where two projectors overlap, about 2.2 usually removes the bright band.").show(ui);
+            Level::range(&mut s.blend_gamma, 0.25, 4.0, "Blend curve").default(1.0).tip("Shape of the soft edge. Where two projectors overlap, about 0.45 makes them add up to even brightness.").show(ui);
         });
     }
     color_grade_editor(ui, s.id, &mut s.color);

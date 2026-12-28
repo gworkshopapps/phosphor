@@ -3824,7 +3824,7 @@
 "Shadows": "Bóng đổ",
 "Shake": "Rung",
 "Shape": "Hình dạng",
-"Shape of the soft edge. Where two projectors overlap, about 2.2 usually removes the bright band.": "Hình dạng của cạnh mềm. Nơi hai máy chiếu chồng nhau, khoảng 2.2 thường xóa được dải sáng.",
+"Shape of the soft edge. Where two projectors overlap, about 0.45 makes them add up to even brightness.": "Hình dạng của cạnh mềm. Nơi hai máy chiếu chồng nhau, khoảng 0.45 cho độ sáng đồng đều.",
 "Shapes": "Hình khối",
 "Share problem reports and anonymous counts": "Chia sẻ báo cáo sự cố và số liệu ẩn danh",
 "Share this row's clips over the layers beside it (same group): each clip on the next layer, or on one with nothing playing.": "Chia các clip của hàng này sang các lớp bên cạnh (cùng nhóm): mỗi clip một lớp kế tiếp, hoặc lên lớp chưa phát gì.",

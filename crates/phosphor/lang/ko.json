@@ -3824,7 +3824,7 @@
 "Shadows": "그림자",
 "Shake": "흔들기",
 "Shape": "도형",
-"Shape of the soft edge. Where two projectors overlap, about 2.2 usually removes the bright band.": "소프트 엣지의 형태. 프로젝터 두 대가 겹치는 곳에서는 보통 2.2 정도가 밝은 띠를 없애 줍니다.",
+"Shape of the soft edge. Where two projectors overlap, about 0.45 makes them add up to even brightness.": "소프트 엣지의 형태. 프로젝터 두 대가 겹치는 곳에서는 0.45 정도면 밝기가 고르게 됩니다.",
 "Shapes": "도형",
 "Share problem reports and anonymous counts": "문제 보고서와 익명 집계 공유",
 "Share this row's clips over the layers beside it (same group): each clip on the next layer, or on one with nothing playing.": "이 행의 클립을 옆 레이어들(같은 그룹)에 나눕니다: 각 클립을 다음 레이어 또는 아무것도 재생하지 않는 레이어에 넣습니다.",

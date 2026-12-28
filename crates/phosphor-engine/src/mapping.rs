@@ -26,6 +26,10 @@ pub fn whole_picture_region(picture: (u32, u32), canvas: (u32, u32)) -> [f32; 4]
     [(1.0 - w) / 2.0, (1.0 - h) / 2.0, w, h]
 }
 
+/// The soft edge curve (`Surface::blend_gamma`) that makes two overlapping projectors add up to even light: a projector
+/// turns half a value into about a fifth of the light (gamma 2.2), so half the light needs the ramp to the power 1 / 2.2.
+pub const PROJECTOR_BLEND: f32 = 1.0 / 2.2;
+
 /// A corner-pinned quad. Coordinates are output-space 0..1 with the origin at the top-left.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -43,8 +47,8 @@ pub struct Surface {
     /// Soft-edge width as a fraction of the surface (0 = hard edge). Overlap two surfaces'
     /// feathered edges to blend projectors.
     pub feather: f32,
-    /// Curve of the soft edge (1 = straight ramp). Around 2.2 makes two overlapping projectors
-    /// add up to even brightness (projectors are gamma-curved).
+    /// Curve of the soft edge (1 = straight ramp): the picture's values are multiplied by the ramp to this power.
+    /// `PROJECTOR_BLEND` makes two overlapping projectors add up to even brightness.
     pub blend_gamma: f32,
     /// Mesh warp: a grid of points to bend the surface onto curved or uneven objects. `None` = the
     /// plain four-corner pin (exact perspective).
@@ -2343,6 +2347,17 @@ pub fn surface_to_output(s: &Surface, p: [f32; 2]) -> [f32; 2] {
 }
 
 impl Mapping {
+    /// Up to 0.5.94 the Soft edges button and the Four projectors template set a curve of 2.2 beside the edges per
+    /// side, which plain slices didn't draw. Now that they do, that curve would leave a dark band where the projectors
+    /// overlap: those slices get the even one. (Warped and curved slices did draw it: they stay as they were.)
+    pub fn even_blends(&mut self) {
+        for s in &mut self.surfaces {
+            if s.edges.is_some() && s.blend_gamma == 2.2 && s.mesh.is_none() && s.bend.is_none() {
+                s.blend_gamma = PROJECTOR_BLEND;
+            }
+        }
+    }
+
     /// Masks from older files on a curved slice: their points are set so they show where they did then.
     pub(crate) fn masks_follow_curves(&mut self) {
         let surfaces = &self.surfaces;
