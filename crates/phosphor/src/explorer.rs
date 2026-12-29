@@ -1638,6 +1638,8 @@ pub struct FxBrowser {
     /// Pick a generator (layer source) instead of an effect.
     pub sources: bool,
     pub pos: Option<egui::Pos2>,
+    /// More slices that get the picked effect too (several were selected).
+    pub also: Vec<u64>,
     search: String,
     category: String,
     focus: bool,
@@ -1645,7 +1647,7 @@ pub struct FxBrowser {
 
 impl FxBrowser {
     pub fn new(target: u64, sources: bool, pos: Option<egui::Pos2>) -> Self {
-        Self { target, sources, pos, search: String::new(), category: String::new(), focus: true }
+        Self { target, sources, pos, also: Vec::new(), search: String::new(), category: String::new(), focus: true }
     }
 }
 
@@ -1658,10 +1660,12 @@ pub fn fx_browser_window(ctx: &egui::Context, st: &mut State) {
         "MASTER".to_string()
     } else {
         let c = &st.comp;
-        let named = c.layer(b.target).map(|l| &l.name).or_else(|| c.groups.iter().find(|g| g.id == b.target).map(|g| &g.name)).or_else(|| c.comp(b.target).map(|c| &c.name));
+        let named = c.layer(b.target).map(|l| &l.name).or_else(|| c.groups.iter().find(|g| g.id == b.target).map(|g| &g.name)).or_else(|| c.comp(b.target).map(|c| &c.name)).or_else(|| c.slice(b.target).map(|s| &s.name));
         named.map_or("layer".into(), |n| n.clone())
     };
-    let title = if b.sources { format!("Source for {target_name}") } else { format!("Add effect to {target_name}") };
+    let title = if !b.also.is_empty() {
+        format!("Add effect to {} slices", b.also.len() + 1)
+    } else if b.sources { format!("Source for {target_name}") } else { format!("Add effect to {target_name}") };
     let list: Vec<&'static shaders::ShaderDesc> = if b.sources { shaders::all_generators() } else { shaders::all_effects() };
     let mut open = true;
     let mut picked: Option<(&'static str, bool)> = None;
@@ -1763,7 +1767,9 @@ pub fn fx_browser_window(ctx: &egui::Context, st: &mut State) {
         if b.sources {
             apply_palette(st, PaletteDrag { effect: None, generator: Some(id) }, Some(b.target));
         } else {
-            apply_palette(st, PaletteDrag { effect: Some(id), generator: None }, Some(b.target));
+            for target in std::iter::once(b.target).chain(b.also.iter().copied()) {
+                apply_palette(st, PaletteDrag { effect: Some(id), generator: None }, Some(target));
+            }
         }
         if !keep {
             open = false;

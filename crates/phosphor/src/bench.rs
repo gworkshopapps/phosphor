@@ -34,6 +34,8 @@ pub struct BenchConfig {
     pub direction: Option<String>,
     /// Select this layer/group id (after the project loads), for UI shots of the Inspector.
     pub select: Option<u64>,
+    /// `--select 5,6,7`: slices picked along with the first.
+    pub select_too: Vec<u64>,
     /// Save a picture of the whole Phosphor window here at the end (checks UI changes).
     pub ui_shot: Option<String>,
     /// A live input layer: "format|url" (e.g. "lavfi|testsrc=size=640x360:rate=30", "avfoundation|FaceTime HD Camera").
@@ -201,7 +203,11 @@ impl BenchConfig {
                 ("--area-tab", Some(v)) => cfg.area_tab = Some(v),
                 ("--brightness", Some(v)) => cfg.brightness = v.parse().ok(),
                 ("--direction", Some(v)) => cfg.direction = Some(v),
-                ("--select", Some(v)) => cfg.select = v.parse().ok(),
+                ("--select", Some(v)) => {
+                    let mut ids = v.split(',').filter_map(|id| id.trim().parse().ok());
+                    cfg.select = ids.next();
+                    cfg.select_too = ids.collect();
+                }
                 ("--ui-shot", Some(v)) => cfg.ui_shot = Some(v),
                 ("--live", Some(v)) => {
                     #[cfg(not(target_arch = "wasm32"))]

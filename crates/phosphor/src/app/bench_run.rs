@@ -89,6 +89,11 @@ impl PhosphorApp {
             // (A slice's or mask's id selects it on the mapping canvas.)
             if self.state.comp.outputs.iter().any(|o| o.mapping.surfaces.iter().any(|s| s.id == id) || o.mapping.masks.iter().any(|m| m.id == id)) {
                 self.state.selected_surface = Some(id);
+                if !run.cfg.select_too.is_empty() {
+                    let picked = std::iter::once(id).chain(run.cfg.select_too.iter().copied()).collect();
+                    crate::panels::mapping_points::select_slices(ctx, &mut self.state.selected_surface, picked);
+                    self.state.selected_surface = Some(id);
+                }
             }
         }
         // --tab all: every panel in turn, so one that panics when drawn fails the bench.

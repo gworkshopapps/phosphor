@@ -19,6 +19,7 @@ pub use designer::{Network, Node as DesignerNode, NodeKind, PortKind, SWITCH_INP
 pub use clip_fx::*;
 mod collections;
 mod routing;
+mod several_effects;
 mod sequencer;
 mod cues;
 mod dmx;

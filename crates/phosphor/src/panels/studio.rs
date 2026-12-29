@@ -1079,6 +1079,9 @@ pub(crate) fn properties(ui: &mut egui::Ui, st: &mut State) {
     let oid = st.mapping_output;
     let clipboard_len = st.fx_clipboard.len();
     let mut fx_action = None;
+    // Several slices picked: the first one's effects before this frame's changes (the others then follow).
+    let mut fx_was: Option<(u64, Vec<phosphor_engine::EffectState>, Vec<u64>)> = None;
+    let mut give_all = false;
     let mut shape_act = None;
     let mut combine: Option<(Vec<u64>, u64, phosphor_engine::mapping::Combine)> = None;
     let State {
@@ -1118,6 +1121,25 @@ pub(crate) fn properties(ui: &mut egui::Ui, st: &mut State) {
                 ui.separator();
             }
             super::mapping_points::group_settings(ui, &mut o.mapping, &many);
+            // Their effects, set once for all of them: the clicked one's list, and the others follow what's changed.
+            let slices: Vec<u64> = o.mapping.surfaces.iter().map(|s| s.id).filter(|id| many.contains(id)).collect();
+            let lead = selected_surface.filter(|id| slices.contains(id)).or(slices.first().copied());
+            if let Some(sid) = lead.filter(|_| slices.len() > 1) {
+                let kinds = |id: u64| o.mapping.surfaces.iter().find(|s| s.id == id).map(|s| s.effects.iter().map(|e| e.effect.clone()).collect::<Vec<_>>());
+                let differ = slices.iter().any(|id| kinds(*id) != kinds(sid));
+                let name = o.mapping.surfaces.iter().find(|s| s.id == sid).map(|s| s.name.clone()).unwrap_or_default();
+                crate::ui::section(ui, "studio_sec_fx_all", format!("{} Effects on these {} slices", icon::MAGIC_WAND, slices.len()), true, |ui| {
+                    if differ {
+                        crate::ui::toolbar(ui, |ui| {
+                            give_all = crate::ui::command(ui, format!("Give all of them the effects of {name}")).on_hover_text("They get its effects and settings in place of their own. Undo brings the old ones back.").clicked();
+                        });
+                    }
+                    if let Some(s) = o.mapping.surfaces.iter_mut().find(|s| s.id == sid) {
+                        fx_was = Some((sid, s.effects.clone(), slices.clone()));
+                        fx_action = super::effects::effects_editor(ui, &mut s.effects, clipboard_len).map(|a| (sid, a));
+                    }
+                });
+            }
         } else if let Some(s) = o.mapping.surfaces.iter_mut().find(|s| Some(s.id) == *selected_surface) {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(icon::POLYGON).color(accent()));
@@ -1236,6 +1258,16 @@ pub(crate) fn properties(ui: &mut egui::Ui, st: &mut State) {
     }
     if let Some((sid, a)) = fx_action {
         super::effects::apply_fx_action(st, sid, a);
+        if let (Some((_, _, all)), Some(b)) = (&fx_was, &mut st.fx_browser) {
+            b.also = all.iter().copied().filter(|id| *id != sid).collect();
+        }
+    }
+    if let Some((sid, was, all)) = fx_was {
+        if give_all {
+            st.comp.give_effects(sid, &all);
+        } else {
+            st.comp.copy_effect_changes(sid, &was, &all);
+        }
     }
 }
 
