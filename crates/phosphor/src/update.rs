@@ -1556,7 +1556,8 @@ mod tests {
         let r = |v: &str, new_look| Release { version: v.into(), notes: String::new(), page: String::new(), zip: Some("https://x".into()), size: None, urgent: false, new_look };
         let mut up = Updater { status: Status::UpToDate, other: Some(r("9.0.0", !crate::look::NEW)), ..Default::default() };
         assert!(up.may_change_look(), "it can be chosen from the Update window");
-        assert!(!up.asks_about_look(), "a copy that isn't installed never asks");
+        // (On Linux a copy is installed wherever it was unpacked.)
+        assert_eq!(up.asks_about_look(), cfg!(target_os = "linux") && !crate::look::NEW, "a copy that isn't installed never asks");
         up.status = Status::Ready(PathBuf::from("/x"));
         assert!(!up.may_change_look() && !up.left_for_other_look(), "an update is waiting for its relaunch");
         up.changing = true;
