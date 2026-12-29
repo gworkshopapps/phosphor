@@ -335,11 +335,11 @@ impl PhosphorApp {
                 st.notice = Some(format!("New project from \"{name}\""));
             }
             Guarded::FromAccount(id, name, comp) => {
-                let newer = comp.made_by_newer();
+                let newer = comp.made_by_newer().then(|| super::newer_words(&comp));
                 st.load_composition(*comp);
                 st.project_path = None;
                 st.account_ui.name = name.clone();
-                st.notice = Some(if newer { crate::ui::notice::problem(NEWER) } else { format!("Opened {name} from your account") });
+                st.notice = Some(if let Some(words) = newer { crate::ui::notice::problem(words) } else { format!("Opened {name} from your account") });
                 st.cloud_project = Some((id, name));
             }
             Guarded::OpenFile(path, from_projects) => {
@@ -351,10 +351,10 @@ impl PhosphorApp {
             Guarded::Unpacked(project, from) => crate::panels::open_unpacked(st, &project, from.as_deref()),
             #[cfg(target_arch = "wasm32")]
             Guarded::Picked(name, comp) => {
-                let newer = comp.made_by_newer();
+                let newer = comp.made_by_newer().then(|| super::newer_words(&comp));
                 st.load_composition(*comp);
                 st.cloud_project = None;
-                st.notice = Some(if newer { crate::ui::notice::problem(NEWER) } else { format!("Opened {name}") });
+                st.notice = Some(if let Some(words) = newer { crate::ui::notice::problem(words) } else { format!("Opened {name}") });
             }
         }
     }

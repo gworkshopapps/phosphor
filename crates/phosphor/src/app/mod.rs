@@ -181,7 +181,14 @@ const KEY_TOOLTIPS: &str = "tooltips";
 /// How often autosave saves a changed project.
 pub(crate) const AUTOSAVE_MINUTES: u32 = 5;
 /// Said when a project a newer Phosphor saved is opened.
-pub(crate) const NEWER: &str = "This project was saved by a newer Phosphor: some of its settings may be missing here. Update Phosphor (Help > Check for Updates) before saving over it.";
+const NEWER: &str = "This project was saved by a newer Phosphor: some of its settings may be missing here. Update Phosphor (Help > Check for Updates) before saving over it.";
+/// The same for a project last saved with the new look: there's nothing to update.
+const FROM_NEW_LOOK: &str = "This project was last saved with the new look. Effects that only the new look has don't draw here, but they stay in the project. Autosave starts once you have saved it here yourself.";
+
+/// What to say when a project from a newer Phosphor is opened.
+pub(crate) fn newer_words(comp: &Composition) -> &'static str {
+    if !crate::look::NEW && comp.from_other_look() { FROM_NEW_LOOK } else { NEWER }
+}
 const KEY_WATCHED: &str = "watched_folders";
 /// Set once the Library has been opened by default for an existing arrangement (0.2.67).
 const KEY_LIBRARY_DEFAULT: &str = "library_default_v1";
@@ -1011,7 +1018,7 @@ impl State {
         let newer = text.as_ref().is_ok_and(|j| Composition::saved_by_newer(j));
         match text.and_then(|j| Composition::from_json(&j).map(|c| (c, j)).map_err(|e| e.to_string())) {
             Ok((comp, json)) => {
-                let newer = comp.made_by_newer();
+                let newer = comp.made_by_newer().then(|| newer_words(&comp));
                 self.load_composition(comp);
                 self.set_project_path(path);
                 self.link_from_file(path);
@@ -1020,8 +1027,8 @@ impl State {
                 let _ = crate::project_files::keep_copy(path, &json, false);
                 #[cfg(target_arch = "wasm32")]
                 let _ = json;
-                if newer {
-                    self.notice = Some(crate::ui::notice::problem(NEWER));
+                if let Some(words) = newer {
+                    self.notice = Some(crate::ui::notice::problem(words));
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(copy) = apart {

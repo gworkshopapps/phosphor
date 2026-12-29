@@ -86,6 +86,9 @@ pub struct Composition {
     /// The Phosphor that saved it ("0.5.81"; `set_app_version`). None: 0.5.80 or older, or never saved.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saved_by: Option<String>,
+    /// Which look the Phosphor had that saved it: "new", or None for the old one (`LOOK`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub look: Option<String>,
     pub width: u32,
     pub height: u32,
     pub master_fade: f32,
@@ -209,6 +212,9 @@ pub struct Composition {
 /// otherwise load wrongly; new fields with defaults don't need a bump.
 pub const FORMAT: u32 = 1;
 
+/// This Phosphor's look, written into the projects it saves (`Composition::look`).
+pub const LOOK: Option<&str> = None;
+
 /// This Phosphor's version, written into the projects it saves (the app sets it once, at its start).
 static APP_VERSION: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 
@@ -240,7 +246,7 @@ fn versions_are_compared_by_number() {
 
 impl Default for Composition {
     fn default() -> Self {
-        Self { version: 1, saved_by: None, width: 1920, height: 1080, master_fade: 1.0, blackout_on: false, blackout: 0.0, blackout_clock: 0.0, blackout_secs: 1.0, layers: Vec::new(), groups: Vec::new(), comps: Vec::new(), open_comp: None, next_id: 1, mapping: Mapping::default(), outputs: Vec::new(), master_effects: Vec::new(), master_dials: Vec::new(), control_maps: Vec::new(), control_sends: Vec::new(), follows: Vec::new(), control_prefs: ControlPrefs::default(), tracking: Tracking::default(), live_data: LiveData::default(), master_fx_bypass: false, media_bin: Vec::new(), clip_columns: 8, bpm: 120.0, master_fade_mod: None, launch: LaunchSettings::default(), syphon: true, spout: false, ndi: NdiSettings::default(), surface: ControlSurface::default(), play: AudiencePlay::default(), auto_show: AutoShow::default(), modulators: Vec::new(), media_collections: Vec::new(), collection_folders: Vec::new(), deep_color: false, crossfader: 0.5, fader_curve: FaderCurve::default(), master_speed: 1.0, notes: String::new(), auto_fade_secs: 2.0, fade_ease: FadeEase::default(), outputs_on_open: false, volume: 1.0, sound_muted: false, sound_auto_level: false, sound_eq: [0.0; 3], timeline: Timeline::default(), seen_code: String::new(), seen_text: String::new(), web_control_off: false, dmx: DmxSettings::default(), cues: CueList::default(), lasers: Lasers::default(), stage: crate::StageLayout::default() }
+        Self { version: 1, saved_by: None, look: None, width: 1920, height: 1080, master_fade: 1.0, blackout_on: false, blackout: 0.0, blackout_clock: 0.0, blackout_secs: 1.0, layers: Vec::new(), groups: Vec::new(), comps: Vec::new(), open_comp: None, next_id: 1, mapping: Mapping::default(), outputs: Vec::new(), master_effects: Vec::new(), master_dials: Vec::new(), control_maps: Vec::new(), control_sends: Vec::new(), follows: Vec::new(), control_prefs: ControlPrefs::default(), tracking: Tracking::default(), live_data: LiveData::default(), master_fx_bypass: false, media_bin: Vec::new(), clip_columns: 8, bpm: 120.0, master_fade_mod: None, launch: LaunchSettings::default(), syphon: true, spout: false, ndi: NdiSettings::default(), surface: ControlSurface::default(), play: AudiencePlay::default(), auto_show: AutoShow::default(), modulators: Vec::new(), media_collections: Vec::new(), collection_folders: Vec::new(), deep_color: false, crossfader: 0.5, fader_curve: FaderCurve::default(), master_speed: 1.0, notes: String::new(), auto_fade_secs: 2.0, fade_ease: FadeEase::default(), outputs_on_open: false, volume: 1.0, sound_muted: false, sound_auto_level: false, sound_eq: [0.0; 3], timeline: Timeline::default(), seen_code: String::new(), seen_text: String::new(), web_control_off: false, dmx: DmxSettings::default(), cues: CueList::default(), lasers: Lasers::default(), stage: crate::StageLayout::default() }
     }
 }
 
@@ -992,6 +998,9 @@ impl Composition {
         if c.saved_by.as_deref() != APP_VERSION.get().copied() {
             c.to_mut().saved_by = APP_VERSION.get().map(|v| v.to_string());
         }
+        if c.look.as_deref() != LOOK {
+            c.to_mut().look = LOOK.map(Into::into);
+        }
         c
     }
 
@@ -1047,6 +1056,11 @@ impl Composition {
     /// Made by a newer Phosphor than this one (some of its settings may not survive a save here).
     pub fn made_by_newer(&self) -> bool {
         self.version > FORMAT || self.saved_by.as_deref().is_some_and(newer_app)
+    }
+
+    /// Last saved with the other look.
+    pub fn from_other_look(&self) -> bool {
+        self.look.as_deref() != LOOK
     }
 
     /// The same, from the text of a project that doesn't open.
@@ -1499,6 +1513,18 @@ fn a_packed_show_takes_the_shaders_its_fades_go_through() {
     comp.launch.transition_effect = "custom:new_layers".into();
     let ids = comp.used_shader_ids();
     assert!(ids.contains(&"isf:mine".to_string()) && ids.contains(&"custom:new_layers".to_string()), "{ids:?}");
+}
+
+/// A project says which look saved it last, whoever opened it before.
+#[cfg(test)]
+#[test]
+fn a_project_says_which_look_saved_it() {
+    for before in [None, Some("new".to_string())] {
+        let text = Composition { look: before, ..Default::default() }.to_json();
+        let back = Composition::from_json(&text).unwrap();
+        assert!(back.look.as_deref() == LOOK && !back.from_other_look());
+        assert_eq!(text.contains("\"look\""), LOOK.is_some());
+    }
 }
 
 /// A project from a Phosphor with more effects (the new look has some of its own) opens, and saved here it still has
