@@ -459,7 +459,8 @@ impl Updater {
         !crate::look::NEW
             && !self.keeps_look
             && !self.look_asked
-            && self.other.is_some()
+            // (No new look published, or not yet with a file for this computer: nothing to ask about.)
+            && self.other.as_ref().is_some_and(|r| r.zip.is_some())
             && self.install_rx.is_none()
             && matches!(self.status, Status::UpToDate | Status::Available(_))
             && (std::env::var_os("PHOSPHOR_TEST_LOOK").is_some() || self.can_install_here())
@@ -1522,6 +1523,28 @@ mod tests {
         assert_eq!(early.other.is_some(), !crate::look::NEW);
         assert_eq!(list(&[]), Found::default());
         assert!(same_line("0.5.99", "0.5.120") && !same_line("0.6.0", "0.5.99") && !same_line("", ""));
+    }
+
+    /// Until a new look is published, the old one says nothing about it: no question, no row in the Update window, no
+    /// way to change (0.5.98 goes out before there is one).
+    #[test]
+    fn nothing_is_said_about_a_look_that_is_not_out() {
+        let one = |v: &str, extra: &str, file: &str| format!(r#"{{"tag_name":"v{v}","body":"words{extra}","assets":[{{"name":"{file}","browser_download_url":"https://x/{v}"}}]}}"#);
+        let new = "\\n<!-- look: new -->";
+        let quiet = [
+            format!("[{},{}]", one("0.5.98", "", asset()), one("0.5.97", "", asset())),
+            // Still a draft, and one without a file for this computer yet.
+            format!("[{},{}]", one("0.6.0", new, asset()).replace("{\"tag", "{\"draft\":true,\"tag"), one("0.5.98", "", asset())),
+            format!("[{},{}]", one("0.6.0", new, "other.txt"), one("0.5.98", "", asset())),
+            "[]".to_string(),
+        ];
+        for list in quiet {
+            let found = parse_releases(&list).unwrap();
+            let mut up = Updater { status: Status::UpToDate, other: if crate::look::NEW { None } else { found.other }, ..Default::default() };
+            assert!(!up.may_change_look() && !up.asks_about_look(), "{list}");
+            up.change_look();
+            assert!(matches!(up.status, Status::UpToDate), "nothing starts");
+        }
     }
 
     /// The question about the new look: with the old one only, not over a show, once per start, never after "keep".
