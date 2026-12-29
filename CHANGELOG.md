@@ -4,6 +4,13 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.97 (2026-12-28)
+Windows: shows with many 4K clips run smoother on graphics cards with little memory.
+
+- Windows: Phosphor keeps the next clips open so they start at once. With 4K clips that could ask for more memory than a 4 GB graphics card has, and the show slowed down or stopped for a moment. It now keeps fewer clips ready when the card is nearly full.
+- Windows: if the graphics card's memory stays full, Phosphor says so once.
+- Windows: problem reports say how full the graphics card's memory was.
+
 ## 0.5.96 (2026-12-28)
 Particles draws three times faster, and every window has Phosphor's icon.
 
