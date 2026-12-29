@@ -470,6 +470,10 @@ fn diagnostics_named(st: &mut State, crash: bool) -> String {
     if let Some(mb) = st.stats.gpu_mb {
         out.push_str(&format!("Graphics memory: {mb:.0} MB\n"));
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some((used, budget)) = crate::card_memory::now() {
+        out.push_str(&format!("Card memory: {used} of {budget} MB, movies' decoders included\n"));
+    }
     out.push_str(&effects_line(comp.all_effects().map(|e| e.effect.as_str())));
     out.push_str(&movies_line(st));
     // (Device names can carry a person's name, "Jane's iPhone Camera": only in reports people write and see first.)

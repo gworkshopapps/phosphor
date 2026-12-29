@@ -4297,6 +4297,7 @@
 "The files stay in the media bin": "Dosyalar medya havuzunda kalır",
 "The fixtures you pick become \"Found by camera\" (wiring kept).": "Seçtiğiniz armatürler \"Kamerayla bulundu\" olur (kablolama korunur).",
 "The graphics card reset. Save and restart Phosphor (it reopens where you were).": "Ekran kartı sıfırlandı. Kaydedin ve Phosphor'u yeniden başlatın (kaldığınız yerden açılır).",
+"The graphics card's memory is full. Smaller movies, or fewer at once, keep the show running smoothly.": "Ekran kartının belleği dolu. Daha küçük videolar ya da aynı anda daha az video, gösterinin akıcı kalmasını sağlar.",
 "The graphics driver failed several times through {0}, so Phosphor went to this one by itself. It goes back when the driver is updated, or when you pick a card here.": "Grafik sürücüsü {0} ile birkaç kez hata verdi, bu yüzden Phosphor kendiliğinden buna geçti. Sürücü güncellenince ya da buradan bir kart seçince geri döner.",
 "The higher one": "Yüksek olan",
 "The hips: Track Body X / Y, both wrists' height, Found": "Kalçalar: Track Body X / Y, iki bileğin yüksekliği, Found",

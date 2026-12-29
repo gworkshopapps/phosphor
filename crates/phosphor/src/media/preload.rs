@@ -38,12 +38,14 @@ pub struct Preloader {
     rx: mpsc::Receiver<Opened>,
     /// Layer movies that came back (layer, source, player or error), for `MediaManager` to put in place.
     ready: Vec<(u64, SourceSpec, Result<VideoPlayer, String>)>,
+    /// How many the graphics card has room for (Windows).
+    room: crate::card_memory::Room,
 }
 
 impl Default for Preloader {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
-        Preloader { warm: Vec::new(), opening: HashSet::new(), failed: Default::default(), tx, rx, ready: Vec::new() }
+        Preloader { warm: Vec::new(), opening: HashSet::new(), failed: Default::default(), tx, rx, ready: Vec::new(), room: Default::default() }
     }
 }
 
@@ -60,9 +62,10 @@ impl Preloader {
         });
     }
 
-    /// Keep these movies open and ready (in order of importance; the first `CAP`). Others are closed.
+    /// Keep these movies open and ready (in order of importance; the first `CAP`, fewer when the graphics card is
+    /// nearly full). Others are closed.
     pub fn want(&mut self, paths: &[String]) {
-        let wanted: Vec<&String> = paths.iter().take(CAP).collect();
+        let wanted: Vec<&String> = paths.iter().take(self.room.for_ready(self.warm.len(), self.opening.len(), CAP)).collect();
         self.warm.retain(|w| wanted.contains(&&w.path));
         self.failed.retain(|_, at| at.elapsed() < RETRY);
         for p in wanted {

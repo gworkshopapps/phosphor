@@ -4297,6 +4297,7 @@
 "The files stay in the media bin": "파일은 미디어 빈에 남습니다",
 "The fixtures you pick become \"Found by camera\" (wiring kept).": "고른 조명기구가 \"카메라로 찾음\"이 됩니다 (배선 유지).",
 "The graphics card reset. Save and restart Phosphor (it reopens where you were).": "그래픽 카드가 재설정되었습니다. 저장하고 Phosphor를 다시 시작하세요 (하던 곳에서 다시 열립니다).",
+"The graphics card's memory is full. Smaller movies, or fewer at once, keep the show running smoothly.": "그래픽 카드 메모리가 가득 찼습니다. 더 작은 영상을 쓰거나 동시에 쓰는 수를 줄이면 쇼가 매끄럽게 진행됩니다.",
 "The graphics driver failed several times through {0}, so Phosphor went to this one by itself. It goes back when the driver is updated, or when you pick a card here.": "{0}에서 그래픽 드라이버가 여러 번 실패하여 Phosphor가 스스로 이쪽으로 바꿨습니다. 드라이버가 업데이트되거나 여기서 카드를 고르면 되돌아갑니다.",
 "The higher one": "더 높은 쪽",
 "The hips: Track Body X / Y, both wrists' height, Found": "골반: Track Body X / Y, 양쪽 손목 높이, Found",

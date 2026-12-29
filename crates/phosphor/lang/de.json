@@ -4297,6 +4297,7 @@
 "The files stay in the media bin": "Die Dateien bleiben im Medienpool",
 "The fixtures you pick become \"Found by camera\" (wiring kept).": "Die gewählten Fixtures werden zu \"Per Kamera gefunden\" (Verdrahtung bleibt).",
 "The graphics card reset. Save and restart Phosphor (it reopens where you were).": "Die Grafikkarte wurde zurückgesetzt. Speichere und starte Phosphor neu (es öffnet wieder dort, wo du warst).",
+"The graphics card's memory is full. Smaller movies, or fewer at once, keep the show running smoothly.": "Der Speicher der Grafikkarte ist voll. Mit kleineren Filmen oder weniger gleichzeitig läuft die Show flüssig weiter.",
 "The graphics driver failed several times through {0}, so Phosphor went to this one by itself. It goes back when the driver is updated, or when you pick a card here.": "Der Grafiktreiber ist über {0} mehrmals ausgefallen, deshalb ist Phosphor von selbst hierher gewechselt. Es wechselt zurück, wenn der Treiber aktualisiert wird oder du hier eine Karte auswählst.",
 "The higher one": "Die höhere",
 "The hips: Track Body X / Y, both wrists' height, Found": "Die Hüfte: Track Body X / Y, Höhe beider Handgelenke, Found",

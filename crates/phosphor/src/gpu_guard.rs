@@ -74,7 +74,8 @@ impl GpuGuard {
     pub fn loss(&self) -> String {
         let said = self.said.lock().map(|s| s.clone()).unwrap_or_default();
         let secs = self.since.map_or(0, |t| t.elapsed().as_secs());
-        format!("after {secs} s; the driver said: {}", if said.trim().is_empty() { "nothing" } else { said.trim() })
+        let card = crate::card_memory::now().map_or(String::new(), |(used, budget)| format!("; card memory {used} of {budget} MB"));
+        format!("after {secs} s; the driver said: {}{card}", if said.trim().is_empty() { "nothing" } else { said.trim() })
     }
 
     /// Errors since the last look, written to the log; the first one ever (or a lost device) as a notice.

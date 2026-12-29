@@ -147,6 +147,9 @@ impl PhosphorApp {
             worst_ms: steady.iter().map(|s| s.worst_ms).fold(0.0, f64::max),
         };
         // CPU per frame (ms of one core) is steadier than the percentage when the frame rate varies.
+        if let Some((used, budget)) = crate::card_memory::now() {
+            println!("CARD_MEMORY used={used} allowed={budget}");
+        }
         println!("SUMMARY {} cpu_ms_per_frame={:.2}", summary.to_json(), if summary.fps > 0.0 { summary.cpu_percent * 10.0 / summary.fps } else { 0.0 });
         #[cfg(not(target_arch = "wasm32"))]
         print_output_frames(&self.state, self.render_thread.as_ref().is_some_and(crate::render_thread::RenderThread::running), run.cfg.ui_stall);

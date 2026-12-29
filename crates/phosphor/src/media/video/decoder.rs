@@ -1038,11 +1038,13 @@ unsafe fn attach_hw(ctx: *mut ffi::AVCodecContext, codec: *const ffi::AVCodec) -
         if !supported {
             return false;
         }
+        // `PHOSPHOR_DECODE_CARD=1`: the second card decodes (Windows, for tests on a PC with two; else the first does).
+        let card = std::env::var("PHOSPHOR_DECODE_CARD").ok().and_then(|c| std::ffi::CString::new(c).ok());
         let mut dev: *mut ffi::AVBufferRef = ptr::null_mut();
         let r = ffi::av_hwdevice_ctx_create(
             &mut dev,
             device,
-            ptr::null(),
+            card.as_ref().map_or(ptr::null(), |c| c.as_ptr()),
             ptr::null_mut(),
             0,
         );

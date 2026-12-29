@@ -69,6 +69,8 @@ mod project_save;
 #[cfg(not(target_arch = "wasm32"))]
 mod gpu_guard;
 #[cfg(not(target_arch = "wasm32"))]
+mod card_memory;
+#[cfg(not(target_arch = "wasm32"))]
 mod gpu_pick;
 #[cfg(target_os = "macos")]
 mod permissions;
@@ -351,6 +353,7 @@ fn main() -> eframe::Result {
     }));
     let bench = bench::BenchConfig::from_args(std::env::args().skip(1));
     session_log::init(bench.is_none());
+    card_memory::start();
     // A live show must never be slowed down by App Nap or timer coalescing (e.g. while the
     // control window is minimized or covered and the outputs are on a projector).
     #[cfg(target_os = "macos")]

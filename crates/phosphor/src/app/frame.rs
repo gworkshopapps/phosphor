@@ -384,6 +384,10 @@ impl PhosphorApp {
         if let Some(told) = crate::ui::notice::take_told(ui.ctx()) {
             self.state.notice = Some(told);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::card_memory::tell_full() {
+            self.state.notice = Some("The graphics card's memory is full. Smaller movies, or fewer at once, keep the show running smoothly.".into());
+        }
         self.state.stamp_notice(now);
         self.state.begin_multi_edit();
         if self.lock.active {

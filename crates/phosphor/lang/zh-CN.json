@@ -4297,6 +4297,7 @@
 "The files stay in the media bin": "文件保留在媒体库中",
 "The fixtures you pick become \"Found by camera\" (wiring kept).": "你选择的灯具将变为“摄像头找到的”(保留接线)。",
 "The graphics card reset. Save and restart Phosphor (it reopens where you were).": "显卡已重置。请保存并重启 Phosphor(它会在你离开的位置重新打开)。",
+"The graphics card's memory is full. Smaller movies, or fewer at once, keep the show running smoothly.": "显卡内存已满。使用更小的视频，或减少同时播放的数量，可让演出保持流畅。",
 "The graphics driver failed several times through {0}, so Phosphor went to this one by itself. It goes back when the driver is updated, or when you pick a card here.": "显卡驱动在 {0} 上多次出错，因此 Phosphor 自行切换到了这一个。驱动更新后，或你在这里选择显卡时，会切换回去。",
 "The higher one": "较大的一个",
 "The hips: Track Body X / Y, both wrists' height, Found": "髋部:跟踪身体 X / Y、双手腕高度、已找到",
