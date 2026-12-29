@@ -87,7 +87,8 @@ pub struct Composition {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saved_by: Option<String>,
     /// Which look the Phosphor had that saved it: "new", or None for the old one (`LOOK`).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    // (Missing in a file means the old look, not this one's own.)
+    #[serde(default = "Option::default", skip_serializing_if = "Option::is_none")]
     pub look: Option<String>,
     pub width: u32,
     pub height: u32,
@@ -246,7 +247,7 @@ fn versions_are_compared_by_number() {
 
 impl Default for Composition {
     fn default() -> Self {
-        Self { version: 1, saved_by: None, look: None, width: 1920, height: 1080, master_fade: 1.0, blackout_on: false, blackout: 0.0, blackout_clock: 0.0, blackout_secs: 1.0, layers: Vec::new(), groups: Vec::new(), comps: Vec::new(), open_comp: None, next_id: 1, mapping: Mapping::default(), outputs: Vec::new(), master_effects: Vec::new(), master_dials: Vec::new(), control_maps: Vec::new(), control_sends: Vec::new(), follows: Vec::new(), control_prefs: ControlPrefs::default(), tracking: Tracking::default(), live_data: LiveData::default(), master_fx_bypass: false, media_bin: Vec::new(), clip_columns: 8, bpm: 120.0, master_fade_mod: None, launch: LaunchSettings::default(), syphon: true, spout: false, ndi: NdiSettings::default(), surface: ControlSurface::default(), play: AudiencePlay::default(), auto_show: AutoShow::default(), modulators: Vec::new(), media_collections: Vec::new(), collection_folders: Vec::new(), deep_color: false, crossfader: 0.5, fader_curve: FaderCurve::default(), master_speed: 1.0, notes: String::new(), auto_fade_secs: 2.0, fade_ease: FadeEase::default(), outputs_on_open: false, volume: 1.0, sound_muted: false, sound_auto_level: false, sound_eq: [0.0; 3], timeline: Timeline::default(), seen_code: String::new(), seen_text: String::new(), web_control_off: false, dmx: DmxSettings::default(), cues: CueList::default(), lasers: Lasers::default(), stage: crate::StageLayout::default() }
+        Self { version: 1, saved_by: None, look: LOOK.map(Into::into), width: 1920, height: 1080, master_fade: 1.0, blackout_on: false, blackout: 0.0, blackout_clock: 0.0, blackout_secs: 1.0, layers: Vec::new(), groups: Vec::new(), comps: Vec::new(), open_comp: None, next_id: 1, mapping: Mapping::default(), outputs: Vec::new(), master_effects: Vec::new(), master_dials: Vec::new(), control_maps: Vec::new(), control_sends: Vec::new(), follows: Vec::new(), control_prefs: ControlPrefs::default(), tracking: Tracking::default(), live_data: LiveData::default(), master_fx_bypass: false, media_bin: Vec::new(), clip_columns: 8, bpm: 120.0, master_fade_mod: None, launch: LaunchSettings::default(), syphon: true, spout: false, ndi: NdiSettings::default(), surface: ControlSurface::default(), play: AudiencePlay::default(), auto_show: AutoShow::default(), modulators: Vec::new(), media_collections: Vec::new(), collection_folders: Vec::new(), deep_color: false, crossfader: 0.5, fader_curve: FaderCurve::default(), master_speed: 1.0, notes: String::new(), auto_fade_secs: 2.0, fade_ease: FadeEase::default(), outputs_on_open: false, volume: 1.0, sound_muted: false, sound_auto_level: false, sound_eq: [0.0; 3], timeline: Timeline::default(), seen_code: String::new(), seen_text: String::new(), web_control_off: false, dmx: DmxSettings::default(), cues: CueList::default(), lasers: Lasers::default(), stage: crate::StageLayout::default() }
     }
 }
 
