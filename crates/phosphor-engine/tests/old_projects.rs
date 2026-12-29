@@ -24,7 +24,9 @@ fn every_old_project_still_opens() {
     let all = fixtures();
     assert!(all.len() >= 12, "the fixtures are there");
     for (name, json) in all {
-        let comp = Composition::from_json(&json).unwrap_or_else(|e| panic!("{name} no longer opens: {e}"));
+        let mut comp = Composition::from_json(&json).unwrap_or_else(|e| panic!("{name} no longer opens: {e}"));
+        // (Which look saved it is this Phosphor's own from now on.)
+        comp.look = Composition::default().look;
         let again = Composition::from_json(&comp.to_json()).unwrap_or_else(|e| panic!("{name} saved by this version doesn't reopen: {e}"));
         assert_eq!(comp, again, "{name}: something changed through a save and reload");
         assert!(!comp.made_by_newer(), "{name}");

@@ -436,6 +436,16 @@ impl Updater {
             ctx.request_repaint();
         }
         self.pop_when_free();
+        // Tests: PHOSPHOR_TEST_LOOK=switch presses "Switch" / "Go back" by itself and quits once the other look is in.
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::env::var("PHOSPHOR_TEST_LOOK").is_ok_and(|v| v == "switch") {
+            if self.left_for_other_look() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else if !self.look_asked && self.may_change_look() {
+                self.change_look();
+            }
+            return;
+        }
         if self.asks_about_look() && !self.in_show && !self.on_air {
             (self.look_window, self.look_asked) = (true, true);
         }

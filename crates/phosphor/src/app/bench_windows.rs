@@ -8,7 +8,7 @@ use eframe::egui;
 
 /// Every window's name, for a script that takes them all (`--quick win_list` prints them).
 const WINDOWS: &[&str] = &[
-    "quit", "quit_named", "new", "outputs", "remove", "rename", "unsaved", "safe_start", "move_app", "intel", "update", "update_urgent", "ready", "update_failed", "update_offline", "update_idle", "bug", "privacy", "lock", "unlock", "save_layout", "export", "templates",
+    "quit", "quit_named", "new", "outputs", "remove", "rename", "unsaved", "safe_start", "move_app", "intel", "update", "update_urgent", "ready", "update_failed", "update_offline", "update_idle", "look", "bug", "privacy", "lock", "unlock", "save_layout", "export", "templates",
     "welcome", "hello", "account", "projects", "shortcuts", "panels", "link", "shadertoy", "ai", "scan", "ledscan", "light", "effects", "sources", "convert", "fileinfo", "modulator", "import_avc", "import_mad", "follow", "pack_saving", "pack_saved", "pack_failed", "pack_opening", "pack_sending", "pack_receiving", "pack_offer",
 ];
 
@@ -57,6 +57,7 @@ impl PhosphorApp {
             "update_failed" => (up.window, up.status) = (true, Status::InstallFailed(release, "The Applications folder can't be written to.".into())),
             "update_offline" => (up.window, up.status) = (true, Status::Failed("Couldn't reach the update server.".into())),
             "update_idle" => up.window = true,
+            "look" => (up.look_window, up.other, up.status) = (true, Some(release), Status::UpToDate),
             "bug" => self.state.bug.open = true,
             // (With PHOSPHOR_PRIVACY_NOTICE=1; `shadertoy`, `scan` and `ledscan` with `--tab` on the panel they belong to.)
             "privacy" => self.state.bug.notice_seen = false,
