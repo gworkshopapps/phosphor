@@ -44,3 +44,7 @@ echo "After that, Phosphor updates itself (Help › Check for Updates…)."
 # Every release repeats it; raise it only for a release that fixes such a fault.
 echo
 echo "<!-- urgent-since: 0.5.78 -->"
+# Which of the two looks this is: copies with the other one ask before they change over (crates/phosphor/src/look.rs).
+if grep -q '^pub(crate) const NEW: bool = true;' crates/phosphor/src/look.rs; then
+  echo "<!-- look: new -->"
+fi

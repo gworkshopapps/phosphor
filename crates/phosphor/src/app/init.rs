@@ -138,7 +138,9 @@ impl PhosphorApp {
             }
             detached = s.detached.clone();
         }
-        let layouts: Layouts = stored(KEY_LAYOUTS).and_then(|s| from_text(&s)).unwrap_or_default();
+        super::layout::panels_of_ours(&mut dock, &mut detached);
+        let mut layouts: Layouts = stored(KEY_LAYOUTS).and_then(|s| from_text(&s)).unwrap_or_default();
+        layouts.saved.iter_mut().for_each(|l| super::layout::panels_of_ours(&mut l.dock, &mut l.detached));
         #[cfg(not(target_arch = "wasm32"))]
         let recovering = snapshot.is_some();
         #[cfg(target_arch = "wasm32")]
@@ -167,6 +169,7 @@ impl PhosphorApp {
         } else {
             stored(KEY_AREA_DOCKS).and_then(|s| from_text::<Vec<(usize, DockState<Tab>, Vec<Tab>)>>(&s)).unwrap_or_default().into_iter().map(|(i, d, t)| (i, (d, t))).collect()
         };
+        area_docks.values_mut().for_each(|(d, t)| super::layout::panels_of_ours(d, t));
         if retire_stack {
             for (d, _) in area_docks.values_mut() {
                 super::layout::retire_stack(d);
@@ -297,7 +300,7 @@ impl PhosphorApp {
                 bug: crate::support::BugReport::new(stored(KEY_SEND_PROBLEMS).is_none_or(|v| v != "0"), stored(KEY_PRIVACY_NOTICE).is_some_and(|v| v == "1")),
                 #[cfg(not(target_arch = "wasm32"))]
                 rhythm: Default::default(),
-                updater: crate::update::Updater::with_settings(stored(KEY_UPDATE_SKIP).unwrap_or_default(), stored(KEY_UPDATE_AUTO).is_none_or(|v| v != "0")),
+                updater: crate::update::Updater::with_settings(stored(KEY_UPDATE_SKIP).unwrap_or_default(), stored(KEY_UPDATE_AUTO).is_none_or(|v| v != "0"), stored(KEY_LOOK).is_some_and(|v| v == "keep")),
                 remote_password: stored(KEY_REMOTE_PASSWORD).unwrap_or_default(),
                 render_rate: stored(KEY_RENDER_RATE).and_then(|t| layout::from_text(&t)).unwrap_or_default(),
                 render_pacer: Default::default(),

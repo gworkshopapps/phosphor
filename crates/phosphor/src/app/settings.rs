@@ -111,6 +111,7 @@ impl PhosphorApp {
         storage.set_string(KEY_TOOLTIPS, if crate::theme::tooltips_on() { "1" } else { "0" }.into());
         storage.set_string(KEY_PROJECTS_AT_START, if self.state.projects.at_start { "1" } else { "0" }.into());
         storage.set_string(KEY_UPDATE_SKIP, self.state.updater.skipped.clone());
+        storage.set_string(KEY_LOOK, if self.state.updater.keeps_look { "keep" } else { "" }.into());
         storage.set_string(KEY_UPDATE_AUTO, if self.state.updater.auto { "1" } else { "0" }.into());
         #[cfg(not(target_arch = "wasm32"))]
         {

@@ -7,6 +7,7 @@
 mod account;
 #[cfg(not(target_arch = "wasm32"))]
 mod account_links;
+mod look;
 mod text;
 mod i18n;
 #[cfg(target_arch = "wasm32")]

@@ -1500,3 +1500,17 @@ fn a_packed_show_takes_the_shaders_its_fades_go_through() {
     let ids = comp.used_shader_ids();
     assert!(ids.contains(&"isf:mine".to_string()) && ids.contains(&"custom:new_layers".to_string()), "{ids:?}");
 }
+
+/// A project from a Phosphor with more effects (the new look has some of its own) opens, and saved here it still has
+/// them with their settings: whoever goes back and forth between the two loses nothing.
+#[cfg(test)]
+#[test]
+fn an_effect_not_known_here_stays_in_the_project() {
+    let mut comp = Composition::default();
+    let fx = EffectState { id: 9, effect: "from_a_later_phosphor".into(), enabled: true, values: vec![0.25, 0.75], mix: 0.5, mods: Vec::new(), blend: Default::default(), other: 0, light: 0 };
+    comp.layers.push(LayerState { id: 1, source: SourceSpec::Generator("also_later".into()), generator_values: vec![0.4], effects: vec![fx], ..Default::default() });
+    let back = Composition::from_json(&Composition::from_json(&comp.to_json()).unwrap().to_json()).unwrap();
+    let l = &back.layers[0];
+    assert_eq!((l.source.clone(), l.generator_values.as_slice()), (SourceSpec::Generator("also_later".into()), &[0.4][..]));
+    assert_eq!((l.effects[0].effect.as_str(), l.effects[0].values.as_slice(), l.effects[0].mix), ("from_a_later_phosphor", &[0.25, 0.75][..], 0.5));
+}

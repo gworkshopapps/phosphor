@@ -52,6 +52,7 @@ impl PhosphorApp {
                 self.state.set_led(of.led);
                 if let Some(dock) = dock_of(&s) {
                     (self.dock, self.detached) = (dock, s.detached.clone());
+                    super::layout::panels_of_ours(&mut self.dock, &mut self.detached);
                 }
                 self.restore(s);
             }

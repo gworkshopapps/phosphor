@@ -202,6 +202,9 @@ pub enum Tab {
     Lasers,
     /// The show as songs (bands): the cue groups as a set list with Next song.
     SetList,
+    /// The new look's Going out panel. Not here: it's only known so that settings the new look saved can be read, and
+    /// taken out of them (`layout::panels_of_ours`).
+    Live,
 }
 
 impl Tab {
@@ -295,6 +298,7 @@ impl Tab {
             Tab::LayerWindows => "Layer Windows",
             Tab::Studio => "Mapping Studio",
             Tab::Stage => "Stage",
+            Tab::Live => "Going out",
             Tab::Monitor(_) | Tab::MyPanel(_) => unreachable!(),
         }
         .to_string()
@@ -501,6 +505,7 @@ pub(crate) fn draw_tab(ui: &mut egui::Ui, st: &mut State, tab: Tab) {
         Tab::Surface => surface(ui, st),
         Tab::MyPanel(n) => surface::my_panel(ui, st, n as usize),
         Tab::Account => account(ui, st),
+        Tab::Live => {}
         Tab::Leds => leds(ui, st),
         Tab::Lasers => scrolled(ui, "lasers_scroll", |ui| lasers::lasers(ui, st)),
         Tab::Scopes => scopes::scopes(ui, st),

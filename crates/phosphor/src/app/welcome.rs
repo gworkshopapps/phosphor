@@ -3,6 +3,15 @@
 use super::*;
 
 impl PhosphorApp {
+    /// A window of the start that comes before anything else: a question about your work, the welcome, the projects.
+    pub(crate) fn busy_with_a_start_window(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        let asking = self.safe_start.is_some() || self.unsaved_at_start.is_some();
+        #[cfg(target_arch = "wasm32")]
+        let asking = false;
+        asking || self.welcome_open || self.state.account_window || self.state.projects.open
+    }
+
     /// File › New from Template: the ready-made starting points, one click each.
     pub(crate) fn templates_window(&mut self, ctx: &egui::Context) {
         if !self.state.templates_open {

@@ -60,6 +60,7 @@ mod import;
 mod init;
 mod layout;
 pub(crate) mod lock;
+mod look_window;
 mod menus;
 mod outputs;
 pub(crate) mod play;
@@ -185,6 +186,8 @@ const KEY_WATCHED: &str = "watched_folders";
 /// Set once the Library has been opened by default for an existing arrangement (0.2.67).
 const KEY_LIBRARY_DEFAULT: &str = "library_default_v1";
 const KEY_CONTROL: &str = "control";
+/// "keep": asked about the new look and stays with this one.
+const KEY_LOOK: &str = "look";
 const KEY_ACCOUNT_HELLO: &str = "account_hello_never";
 /// Mac: the questions about where Phosphor runs from that were answered (`runs_from`).
 #[cfg(target_os = "macos")]
@@ -2060,7 +2063,10 @@ impl PhosphorApp {
     /// Layouts from your account: saved ones are added (same name: the account's wins), and the arrangement you
     /// last used anywhere opens, once per session (signing in on a new computer brings your workspace along).
     fn apply_account_layouts(&mut self, text: &str) {
-        let Some(cloud) = layout::from_text::<layout::AccountLayouts>(text) else { return };
+        let Some(mut cloud) = layout::from_text::<layout::AccountLayouts>(text) else { return };
+        for l in cloud.layouts.saved.iter_mut().chain(cloud.current.as_mut()) {
+            layout::panels_of_ours(&mut l.dock, &mut l.detached);
+        }
         for l in &cloud.layouts.saved {
             self.layouts.save(&l.name, &l.dock, &l.detached);
         }

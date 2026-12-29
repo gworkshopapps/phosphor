@@ -20,6 +20,7 @@ impl PhosphorApp {
             ctx.set_zoom_factor(zoom);
         }
         let release = Release {
+            new_look: false,
             version: "9.9.9".into(),
             notes: "- Clips start at once, also from a slow drive.\n- Two outputs on two screens stay in step.\n- The Media panel remembers how it was sorted.".into(),
             page: "https://phosphorvj.com".into(),

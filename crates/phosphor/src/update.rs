@@ -13,7 +13,8 @@ use egui_phosphor::regular as icon;
 // The repository moved from github.com/fillinthe to github.com/gworkshopapps on 2026-12-10. Copies released before
 // that still ask the old addresses, which GitHub redirects for as long as nobody makes a new repository under the
 // old name (`a_moved_repository_still_answers` below runs the same calls against a moved repository).
-pub const RELEASES_API: &str = "https://api.github.com/repos/gworkshopapps/phosphor/releases/latest";
+// (All of them, not only the latest: the old and the new look are released side by side, `crate::look`.)
+pub const RELEASES_API: &str = "https://api.github.com/repos/gworkshopapps/phosphor/releases?per_page=100";
 pub const RELEASES_PAGE: &str = "https://github.com/gworkshopapps/phosphor/releases";
 /// Redirects to the newest release's page; no API rate limit (the fallback check reads the tag from where it lands).
 pub const LATEST_PAGE: &str = "https://github.com/gworkshopapps/phosphor/releases/latest";
@@ -83,6 +84,15 @@ pub struct Release {
     pub size: Option<u64>,
     /// This copy has a fault that can lose work, hurt or let somebody in, and this release fixes it (`is_urgent`).
     pub urgent: bool,
+    /// It has the new look (`look::in_notes`).
+    pub new_look: bool,
+}
+
+/// What a check found: the newest release with this program's look, and the newest with the other one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Found {
+    ours: Option<Release>,
+    other: Option<Release>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -110,7 +120,7 @@ pub struct Updater {
     /// Version the user chose to skip.
     pub skipped: String,
     next_check: f64,
-    check_rx: Option<Receiver<Result<Option<Release>, String>>>,
+    check_rx: Option<Receiver<Result<Found, String>>>,
     install_rx: Option<Receiver<Result<(PathBuf, bool), String>>>,
     progress: Arc<Mutex<String>>,
     /// Bench: install as soon as an update shows up, print `UPDATE_READY`, never relaunch.
@@ -135,20 +145,30 @@ pub struct Updater {
     /// 0.5.12 through a dozen restarts whose fix was three versions old). Hourly checks after that wait for the show.
     first_check: bool,
     at_launch: bool,
+    /// The newest release with the other look, once a check found one.
+    pub other: Option<Release>,
+    /// Asked about the other look and stays with this one (setting): never asked again, only offered.
+    pub keeps_look: bool,
+    /// The question about the other look is open.
+    pub look_window: bool,
+    /// It has opened by itself since Phosphor started.
+    look_asked: bool,
+    /// The other look is being put in, or is in place and opens at the next start.
+    changing: bool,
     /// `in_show` for the install thread: a download that began before the show waits here before it swaps the app.
     show: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Default for Updater {
     fn default() -> Self {
-        Self { status: Status::Idle, window: false, detached: false, skipped: String::new(), next_check: 2.0, check_rx: None, install_rx: None, progress: Default::default(), test: false, auto: true, in_show: false, on_air: false, urgent: false, window_later: false, popped: false, first_check: true, at_launch: false, show: Default::default() }
+        Self { status: Status::Idle, window: false, detached: false, skipped: String::new(), next_check: 2.0, check_rx: None, install_rx: None, progress: Default::default(), test: false, auto: true, in_show: false, on_air: false, urgent: false, window_later: false, popped: false, first_check: true, at_launch: false, other: None, keeps_look: false, look_window: false, look_asked: false, changing: false, show: Default::default() }
     }
 }
 
 impl Updater {
-    /// The saved settings: the version skipped, and whether updates install by themselves.
-    pub fn with_settings(skipped: String, auto: bool) -> Self {
-        Self { skipped, auto, ..Default::default() }
+    /// The saved settings: the version skipped, whether updates install by themselves, and whether this look was chosen.
+    pub fn with_settings(skipped: String, auto: bool, keeps_look: bool) -> Self {
+        Self { skipped, auto, keeps_look, ..Default::default() }
     }
 
     /// Installs updates by itself here: the setting is on, it isn't a bench, and Phosphor runs from an app bundle that
@@ -156,7 +176,15 @@ impl Updater {
     /// folder you unzipped or a build folder still asks first). Windows asked for a click before (owner, 2026-11-14).
     fn installs_by_itself(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        return self.auto && std::env::var("PHOSPHOR_NO_UPDATE_CHECK").is_err() && (current_bundle().is_some_and(|b| test_build(&b).is_none()) || installed_by_setup());
+        return self.auto && std::env::var("PHOSPHOR_NO_UPDATE_CHECK").is_err() && !cfg!(target_os = "linux") && self.can_install_here();
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
+    /// Runs from where updates go in by themselves: an app bundle that isn't a test build, or an installer's folder.
+    fn can_install_here(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return current_bundle().is_some_and(|b| test_build(&b).is_none()) || installed_by_setup() || cfg!(target_os = "linux");
         #[cfg(target_arch = "wasm32")]
         false
     }
@@ -170,6 +198,12 @@ fn parse_version(v: &str) -> Vec<u32> {
 pub fn is_newer(candidate: &str, current: &str) -> bool {
     let (a, b) = (parse_version(candidate), parse_version(current));
     !a.is_empty() && a > b
+}
+
+/// 0.5.98 and 0.5.120, but not 0.6.0: surely the same look.
+fn same_line(a: &str, b: &str) -> bool {
+    let (a, b) = (parse_version(a), parse_version(b));
+    a.len() > 1 && b.len() > 1 && a[..2] == b[..2]
 }
 
 /// Release notes without their `<!-- … -->` marks: the page doesn't show those, so the update window doesn't either.
@@ -195,10 +229,23 @@ fn is_urgent(notes: &str, mine: &str) -> bool {
     matches!((since.and_then(|v| numbers(v.trim())), numbers(mine)), (Some(since), Some(mine)) if mine < since)
 }
 
-fn parse_release(text: &str) -> Result<Option<Release>, String> {
+/// The releases as GitHub lists them (or a single one: a test server's `latest.json`): the newest of each look.
+fn parse_releases(text: &str) -> Result<Found, String> {
     let v: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let list = if let serde_json::Value::Array(all) = v { all } else { vec![v] };
+    let public = |r: &&serde_json::Value| ["draft", "prerelease"].iter().all(|k| r.get(*k).and_then(|x| x.as_bool()) != Some(true));
+    let mut all: Vec<Release> = list.iter().filter(public).filter_map(read_release).collect();
+    // (By number, not by date: a fix for the old look can come out after a release of the new one.)
+    all.sort_by_key(|r| std::cmp::Reverse(parse_version(&r.version)));
+    let ours = all.iter().find(|r| r.new_look == crate::look::NEW).cloned();
+    // (Going back: only to one that knows about the two looks.)
+    let other = all.into_iter().find(|r| r.new_look != crate::look::NEW && r.zip.is_some() && (r.new_look || !is_newer(crate::look::BACK_TO, &r.version)));
+    Ok(Found { ours, other })
+}
+
+fn read_release(v: &serde_json::Value) -> Option<Release> {
     let Some(tag) = v.get("tag_name").and_then(|t| t.as_str()) else {
-        return Ok(None); // no releases yet
+        return None; // no releases yet
     };
     let asset = v.get("assets").and_then(|a| a.as_array()).and_then(|a| {
         // Exactly this build's download (an Intel Mac never gets the Apple Silicon zip, or the other way round).
@@ -207,14 +254,15 @@ fn parse_release(text: &str) -> Result<Option<Release>, String> {
     let zip = asset.and_then(|x| x.get("browser_download_url").and_then(|u| u.as_str()).map(str::to_string));
     let size = asset.and_then(|x| x.get("size").and_then(|s| s.as_u64()));
     let body = v.get("body").and_then(|b| b.as_str()).unwrap_or("");
-    Ok(Some(Release {
+    Some(Release {
         version: tag.trim_start_matches(['v', 'V']).to_string(),
         notes: words_only(body),
         urgent: is_urgent(body, env!("CARGO_PKG_VERSION")),
         page: v.get("html_url").and_then(|b| b.as_str()).unwrap_or(RELEASES_PAGE).to_string(),
         zip,
         size,
-    }))
+        new_look: crate::look::in_notes(body),
+    })
 }
 
 impl Updater {
@@ -238,8 +286,8 @@ impl Updater {
         let custom = std::env::var("PHOSPHOR_UPDATE_URL").is_ok();
         ehttp::fetch(req, move |res| {
             let out = match res {
-                Ok(r) if r.ok => parse_release(r.text().unwrap_or("")),
-                Ok(r) if r.status == 404 => Ok(None),
+                Ok(r) if r.ok => parse_releases(r.text().unwrap_or("")),
+                Ok(r) if r.status == 404 => Ok(Found::default()),
                 Ok(r) => Err(format!("Couldn't check for updates (HTTP {}). Try again later.", r.status)),
                 Err(_) => Err("Couldn't reach the update server. Check the internet connection and try again.".into()),
             };
@@ -253,8 +301,11 @@ impl Updater {
                 ehttp::fetch(req, move |res| {
                     let fallback = match res {
                         Ok(r) if r.ok => match version_from_url(&r.url) {
-                            Some(v) => Ok(Some(Release { zip: Some(zip_url(&v)), page: r.url.clone(), notes: String::new(), version: v, size: None, urgent: false })),
-                            None => out,
+                            // (The page's address doesn't say which look it is: taken only when it's plainly ours.)
+                            Some(v) if same_line(&v, env!("CARGO_PKG_VERSION")) => {
+                                Ok(Found { ours: Some(Release { zip: Some(zip_url(&v)), page: r.url.clone(), notes: String::new(), version: v, size: None, urgent: false, new_look: crate::look::NEW }), other: None })
+                            }
+                            _ => out,
                         },
                         _ => out,
                     };
@@ -307,12 +358,15 @@ impl Updater {
             self.check_rx = None;
             if self.test {
                 match &res {
-                    Ok(Some(r)) => println!("UPDATE_CHECK latest {} (this is {}) zip {:?}", r.version, env!("CARGO_PKG_VERSION"), r.zip),
-                    Ok(None) => println!("UPDATE_CHECK no releases"),
+                    Ok(Found { ours: Some(r), other }) => println!("UPDATE_CHECK latest {} (this is {}) zip {:?}, other look {:?}", r.version, env!("CARGO_PKG_VERSION"), r.zip, other.as_ref().map(|o| &o.version)),
+                    Ok(_) => println!("UPDATE_CHECK no releases"),
                     Err(e) => println!("UPDATE_CHECK failed: {e}"),
                 }
             }
-            self.status = match res {
+            if let Ok(found) = &res {
+                self.other.clone_from(&found.other);
+            }
+            self.status = match res.map(|f| f.ours) {
                 Ok(Some(r)) if is_newer(&r.version, env!("CARGO_PKG_VERSION")) => Status::Available(r),
                 Ok(_) => Status::UpToDate,
                 Err(e) => Status::Failed(e),
@@ -336,6 +390,8 @@ impl Updater {
         // A new version installs by itself, but never during a show: it waits here until the outputs are closed.
         if let Status::Available(r) = &self.status
             && self.install_rx.is_none()
+            && !self.look_window
+            && !self.asks_about_look()
             && (self.test || (self.installs_by_itself() && r.version != self.skipped && Self::may_install(self.in_show, self.at_launch)))
         {
             self.install();
@@ -380,6 +436,41 @@ impl Updater {
             ctx.request_repaint();
         }
         self.pop_when_free();
+        if self.asks_about_look() && !self.in_show && !self.on_air {
+            (self.look_window, self.look_asked) = (true, true);
+        }
+    }
+
+    /// The question about the new look is waiting for its moment: someone with the old look who hasn't answered yet,
+    /// once per start, before anything else is put in. (Not in a test build or a copy that isn't installed.)
+    pub fn asks_about_look(&self) -> bool {
+        !crate::look::NEW
+            && !self.keeps_look
+            && !self.look_asked
+            && self.other.is_some()
+            && self.install_rx.is_none()
+            && matches!(self.status, Status::UpToDate | Status::Available(_))
+            && (std::env::var_os("PHOSPHOR_TEST_LOOK").is_some() || self.can_install_here())
+    }
+
+    /// The other look can be put in now.
+    pub fn may_change_look(&self) -> bool {
+        self.other.as_ref().is_some_and(|r| r.zip.is_some()) && !matches!(self.status, Status::Checking | Status::Downloading(_) | Status::Ready(_))
+    }
+
+    /// Puts the other look in place of this one; it opens with the relaunch the Update window then offers.
+    pub fn change_look(&mut self) {
+        let Some(r) = self.other.clone().filter(|_| self.may_change_look()) else { return };
+        log::info!("update: changing to the {} look, {}", if r.new_look { "new" } else { "old" }, r.version);
+        (self.look_window, self.look_asked, self.window) = (false, true, true);
+        (self.changing, self.keeps_look) = (true, false);
+        self.status = Status::Available(r);
+        self.install();
+    }
+
+    /// The other look is in place: what this one leaves in the settings is for it.
+    pub fn left_for_other_look(&self) -> bool {
+        self.changing && matches!(self.status, Status::Ready(_))
     }
 
     /// Time to look for a newer version: not while one is offered or on its way, but one you skipped doesn't hide the next.
@@ -1000,6 +1091,19 @@ fn urgent_line(ui: &mut egui::Ui, urgent: bool) {
     }
 }
 
+/// The other look, for whoever wants to change over after all.
+fn other_look_row(ui: &mut egui::Ui, up: &mut Updater) {
+    if !up.may_change_look() {
+        return;
+    }
+    crate::ui::toolbar(ui, |ui| {
+        ui.label(if crate::look::NEW { "The look from before is still there." } else { "Phosphor also comes with a new look." });
+        if ui.link(if crate::look::NEW { "Go back to the old look…" } else { "Switch to the new look…" }).clicked() {
+            (up.look_window, up.window) = (true, false);
+        }
+    });
+}
+
 pub fn update_window(ctx: &egui::Context, up: &mut Updater) {
     let (mut open, mut detached) = (up.window, up.detached);
     let placed = crate::ui::Placed { centred: true, decide: matches!(up.status, Status::Available(_) | Status::Ready(_) | Status::Downloaded(_) | Status::InstallFailed(..)) };
@@ -1024,6 +1128,7 @@ pub fn update_window(ctx: &egui::Context, up: &mut Updater) {
             }
             Status::UpToDate => {
                 ui.colored_label(crate::theme::accent(), "You're up to date.");
+                other_look_row(ui, up);
                 if crate::ui::answers(ui, &crate::ui::Answers { other: Some("Check again"), ..Default::default() }).is_some() {
                     up.check(ctx);
                 }
@@ -1045,7 +1150,9 @@ pub fn update_window(ctx: &egui::Context, up: &mut Updater) {
                     #[cfg(not(target_arch = "wasm32"))]
                     Some(crate::ui::Answer::Main) if here => up.install(),
                     Some(crate::ui::Answer::Cancel) => {
-                        up.skipped = r.version.clone();
+                        if !up.changing {
+                            up.skipped = r.version.clone();
+                        }
                         up.window = false;
                     }
                     Some(_) => ctx.open_url(egui::OpenUrl::new_tab(r.page.clone())),
@@ -1062,7 +1169,7 @@ pub fn update_window(ctx: &egui::Context, up: &mut Updater) {
                 // Ready is the one moment this window asks for something: said as a badge and one big button.
                 crate::ui::toolbar(ui, |ui| {
                     crate::ui::state_badge(ui, format!("{} READY", icon::CHECK_CIRCLE), crate::theme::accent());
-                    ui.label(egui::RichText::new("The new Phosphor is installed.").strong());
+                    ui.label(egui::RichText::new(if !up.changing { "The new Phosphor is installed." } else if crate::look::NEW { "The old look is back." } else { "The new look is installed." }).strong());
                 });
                 urgent_line(ui, up.urgent);
                 crate::ui::hint(ui, "Or keep playing; the new version opens next time.");
@@ -1159,7 +1266,7 @@ mod tests {
         assert_eq!(super::download_words(3_000_000, None), "Downloading… 3 MB");
         assert_eq!(super::download_words(0, None), "Downloading…");
         let text = r#"{"tag_name":"v0.5.44","assets":[{"name":"Phosphor-mac.zip","browser_download_url":"https://x/arm.zip","size":40421186},{"name":"Phosphor-mac-intel.zip","browser_download_url":"https://x/intel.zip","size":5},{"name":"Phosphor-windows.zip","browser_download_url":"https://x/win.zip","size":6},{"name":"Phosphor-linux-arm64.tar.gz","browser_download_url":"https://x/pi.tar.gz","size":7},{"name":"Phosphor-linux-x86_64.tar.gz","browser_download_url":"https://x/pc.tar.gz","size":8}]}"#;
-        let r = super::parse_release(text).unwrap().unwrap();
+        let r = parse_one(text).unwrap();
         assert!(r.size.is_some(), "the size of this build's download is read");
     }
 
@@ -1344,7 +1451,7 @@ mod tests {
         assert!(r.ok, "the API's 301 is followed (HTTP {})", r.status);
         let list: serde_json::Value = serde_json::from_str(r.text().unwrap_or("")).expect("JSON");
         let first = serde_json::to_string(&list[0]).unwrap();
-        let rel = parse_release(&first).unwrap().expect("a release");
+        let rel = parse_one(&first).expect("a release");
         println!("MOVED api: newest listed {} at {}", rel.version, rel.page);
         // 2. The fallback (`check`, when the API fails): follow a release page and read the version from where it
         // lands. The landing address names the NEW owner.
@@ -1383,6 +1490,46 @@ mod tests {
         assert!(super::is_urgent(&notes("<!-- other --><!--urgent-since:0.5.78-->"), "0.5.77"));
     }
 
+    /// One release, whatever its look.
+    fn parse_one(text: &str) -> Option<Release> {
+        read_release(&serde_json::from_str(text).unwrap())
+    }
+
+    /// GitHub's list with both looks in it: each copy updates itself within its own, and is offered the other.
+    #[test]
+    fn the_two_looks_are_kept_apart() {
+        let one = |v: &str, new: bool, extra: &str| format!(r#"{{"tag_name":"v{v}","body":"words{}"{extra},"assets":[{{"name":"{}","browser_download_url":"https://x/{v}"}}]}}"#, if new { "\\n<!-- look: new -->" } else { "" }, asset());
+        let list = |all: &[String]| parse_releases(&format!("[{}]", all.join(","))).unwrap();
+        let of = |f: &Found, new: bool| if new == crate::look::NEW { f.ours.clone() } else { f.other.clone() }.map(|r| r.version);
+        let all = list(&[one("0.5.99", false, ""), one("0.6.1", true, ""), one("0.6.0", true, ""), one("0.5.120", false, ""), one("0.7.0", true, r#","prerelease":true"#), one("0.8.0", true, r#","draft":true"#)]);
+        assert_eq!((of(&all, false).as_deref(), of(&all, true).as_deref()), (Some("0.5.120"), Some("0.6.1")));
+        // Before there is a new look: nothing is offered.
+        assert_eq!(of(&list(&[one("0.5.98", false, "")]), true), None);
+        // The new look never offers an old one that would put the new look straight in again.
+        let early = list(&[one("0.6.0", true, ""), one("0.5.97", false, "")]);
+        assert_eq!(early.other.is_some(), !crate::look::NEW);
+        assert_eq!(list(&[]), Found::default());
+        assert!(same_line("0.5.99", "0.5.120") && !same_line("0.6.0", "0.5.99") && !same_line("", ""));
+    }
+
+    /// The question about the new look: with the old one only, not over a show, once per start, never after "keep".
+    #[test]
+    fn the_new_look_is_asked_about_not_put_in() {
+        if asset().is_empty() {
+            return;
+        }
+        let r = |v: &str, new_look| Release { version: v.into(), notes: String::new(), page: String::new(), zip: Some("https://x".into()), size: None, urgent: false, new_look };
+        let mut up = Updater { status: Status::UpToDate, other: Some(r("9.0.0", !crate::look::NEW)), ..Default::default() };
+        assert!(up.may_change_look(), "it can be chosen from the Update window");
+        assert!(!up.asks_about_look(), "a copy that isn't installed never asks");
+        up.status = Status::Ready(PathBuf::from("/x"));
+        assert!(!up.may_change_look() && !up.left_for_other_look(), "an update is waiting for its relaunch");
+        up.changing = true;
+        assert!(up.left_for_other_look());
+        // Another look's release never comes as an update.
+        assert!(Updater::default().other.is_none());
+    }
+
     #[test]
     fn the_window_opens_by_itself_once_and_never_over_a_show() {
         let mut up = Updater::default();
@@ -1410,7 +1557,7 @@ mod tests {
         let json = format!(
             r#"{{"tag_name":"v0.3.0","body":"notes","html_url":"https://x/y","assets":[{{"name":"Phosphor-mac-intel.zip","browser_download_url":"https://x/intel.zip"}},{{"name":"Phosphor-mac.zip","browser_download_url":"https://x/arm.zip"}},{{"name":"Phosphor-windows.zip","browser_download_url":"https://x/win.zip"}},{{"name":"Phosphor-linux-arm64.tar.gz","browser_download_url":"https://x/pi.tar.gz"}},{{"name":"Phosphor-linux-x86_64.tar.gz","browser_download_url":"https://x/pc.tar.gz"}}]}}"#
         );
-        let r = parse_release(&json).unwrap().unwrap();
+        let r = parse_one(&json).unwrap();
         assert_eq!(r.version, "0.3.0");
         assert_eq!(super::words_only("new\n<!-- urgent-since: 0.5.78 -->\nmore"), "new\n\nmore");
         assert_eq!(super::words_only("new <!-- never closed"), "new ");
@@ -1424,7 +1571,7 @@ mod tests {
         };
         assert_eq!(r.zip.as_deref(), want, "this build's own download (none for a system without one)");
         let only_arm = r#"{"tag_name":"v0.3.1","assets":[{"name":"Phosphor-mac.zip","browser_download_url":"https://x/arm.zip"}]}"#;
-        assert_eq!(parse_release(only_arm).unwrap().unwrap().zip.is_some(), ASSET_NAME == "Phosphor-mac.zip", "never another build's zip");
-        assert!(parse_release(r#"{"message":"Not Found"}"#).unwrap().is_none());
+        assert_eq!(parse_one(only_arm).unwrap().zip.is_some(), ASSET_NAME == "Phosphor-mac.zip", "never another build's zip");
+        assert!(parse_one(r#"{"message":"Not Found"}"#).is_none());
     }
 }

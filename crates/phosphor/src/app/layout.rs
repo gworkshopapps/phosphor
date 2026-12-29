@@ -294,6 +294,17 @@ pub(crate) fn from_text<T: serde::de::DeserializeOwned>(text: &str) -> Option<T>
     ron::from_str(text).ok().or_else(|| serde_json::from_str(text).ok())
 }
 
+/// Takes out the panels only the new look has (an arrangement it saved, on this computer or in the account).
+pub(crate) fn panels_of_ours(dock: &mut DockState<Tab>, detached: &mut Vec<Tab>) {
+    detached.retain(|t| *t != Tab::Live);
+    if dock.find_tab(&Tab::Live).is_some() {
+        dock.retain_tabs(|t| *t != Tab::Live);
+        if dock.iter_all_tabs().next().is_none() {
+            *dock = layout_show();
+        }
+    }
+}
+
 /// A layout you saved: the panel arrangement plus panels floating in their own windows.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SavedLayout {
@@ -450,6 +461,24 @@ pub(crate) fn retire_stack(dock: &mut DockState<Tab>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Settings the new look saved are read by this one: its Going out panel is taken out, the rest stays where it is.
+    #[test]
+    fn an_arrangement_from_the_new_look_opens() {
+        let mut theirs = DockState::new(vec![Tab::Preview, Tab::Mixer]);
+        theirs.main_surface_mut().split_right(NodeIndex::root(), 0.7, vec![Tab::Live]);
+        let saved = Layouts { saved: vec![SavedLayout { name: "Mine".into(), dock: theirs, detached: vec![Tab::Live, Tab::Cues] }], startup: Some("Mine".into()) };
+        let mut back: Layouts = from_text(&to_text(&saved).unwrap()).expect("reads");
+        let l = &mut back.saved[0];
+        panels_of_ours(&mut l.dock, &mut l.detached);
+        assert_eq!(l.detached, [Tab::Cues]);
+        assert!(l.dock.find_tab(&Tab::Live).is_none() && l.dock.find_tab(&Tab::Mixer).is_some() && l.dock.find_tab(&Tab::Preview).is_some());
+        // Nothing else in it: this look's own Show arrangement.
+        let (mut dock, mut none) = (DockState::new(vec![Tab::Live]), Vec::new());
+        panels_of_ours(&mut dock, &mut none);
+        assert!(dock.find_tab(&Tab::Preview).is_some());
+        assert!(!Tab::ALL.contains(&Tab::Live));
+    }
 
     #[test]
     fn arrangements_saved_during_the_stack_trial_get_clips_back() {

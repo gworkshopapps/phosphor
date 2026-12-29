@@ -239,5 +239,11 @@ for a in $ASSETS; do
     exit 1
   fi
 done
-gh release edit "$TAG" -R gworkshopapps/phosphor --draft=false --latest
+# New people get the new look: once it's out, a release of the old one is no longer the page's "Latest" (its copies
+# find it in the list).
+LATEST=--latest
+if ! grep -q '^<!-- look: new -->' "$NOTES" && gh release view -R gworkshopapps/phosphor --json body -q .body | grep -q '^<!-- look: new -->'; then
+  LATEST=--latest=false
+fi
+gh release edit "$TAG" -R gworkshopapps/phosphor --draft=false $LATEST
 echo "Published $TAG. Running apps install it within the hour, and when they next open."

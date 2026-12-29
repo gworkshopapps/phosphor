@@ -40,7 +40,7 @@ impl PhosphorApp {
         self.account_events(&ctx);
         self.state.updater.in_show = self.state.output.lock().is_ok_and(|m| m.values().any(|o| o.open));
         // (Asked only while its window is owed; until it has been asked, the window stays shut.)
-        self.state.updater.on_air = !self.state.updater.window_owed() || self.state.on_air();
+        self.state.updater.on_air = !(self.state.updater.window_owed() || self.state.updater.asks_about_look()) || self.state.on_air();
         self.state.updater.tick(&ctx, now);
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(engine) = self.state.core.lock().engine.as_mut() {
@@ -476,6 +476,7 @@ impl PhosphorApp {
         self.templates_window(&ctx);
         self.projects_window(&ctx);
         crate::update::update_window(&ctx, &mut self.state.updater);
+        self.look_window(&ctx);
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.import_windows(&ctx);
