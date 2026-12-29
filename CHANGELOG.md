@@ -9,6 +9,8 @@ Turning on "Outputs on their own thread" is safer, and several slices can share 
 
 - "Outputs on their own thread" could stop the graphics chip on some computers when it was turned on or off during a heavy show. Turning it on now leaves windows that are already open as they are. If a computer can't do it, Phosphor turns it off again, says so and draws the outputs the usual way.
 - Pick several slices in the Mapping Studio and their effects show in one list: a change goes to all of them. "Give all of them the effects of…" copies the first slice's effects to the rest.
+- Surprise can be taken back: Quick › Back to Before Surprise brings back the look from before it, also after several in a row. The same button is in the Session panel ("After a Surprise") and on the web remote ("Undo it").
+- Audience play: guests get the Surprise button only when you turn it on (new projects; saved projects stay as they are).
 - Cues: GO pressed after the last cue follows its Loop, as it does when the cue runs out by itself.
 - The Inputs panel no longer lists kinds of input this computer doesn't have.
 - Media: a folder that's missing is marked in orange, not green.

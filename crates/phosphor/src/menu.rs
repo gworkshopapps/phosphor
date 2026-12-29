@@ -186,6 +186,7 @@ pub const MENUS: &[(&str, &[Entry])] = &[
         &[
             I(A::Quick(Q::Surprise), Q::Surprise.label(), Some((false, Key::R))),
             I(A::Quick(Q::SurpriseLayer), Q::SurpriseLayer.label(), Some((true, Key::R))),
+            I(A::Quick(Q::Back), Q::Back.label(), None),
             I(A::Quick(Q::Shuffle), Q::Shuffle.label(), Some((false, Key::J))),
             I(A::Quick(Q::React), Q::React.label(), Some((true, Key::J))),
             S,

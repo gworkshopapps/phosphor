@@ -189,7 +189,7 @@ fn stop_the_motion_stops_all_of_it() {
     let mut c = Composition::default();
     let id = c.add_layer().id;
     let mut dice = Dice::new(3);
-    c.surprise(0.0, &mut dice);
+    c.surprise(0.0, &mut dice, &mut Vec::new());
     c.fill_variations(id, 4, &mut dice);
     let l = c.layer_mut(id).unwrap();
     (l.opacity_mod, l.transform.x_mod) = (Some(Modulation::default()), Some(Modulation::default()));

@@ -284,6 +284,7 @@ impl PhosphorApp {
                 notice_since: 0.0,
                 notice_seen: None,
                 audio_declined: false,
+                surprised: Vec::new(),
                 clip_cells: Vec::new(),
                 audio: AudioInput::new(),
                 control: ControlHub::with_settings(stored(KEY_CONTROL).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()),

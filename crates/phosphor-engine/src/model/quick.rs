@@ -218,6 +218,33 @@ impl LayerState {
     }
 }
 
+/// How a layer looked before Surprise, and what Surprise put there (to tell whether it's still showing).
+#[derive(Clone, Debug)]
+pub struct Surprised {
+    before: LayerState,
+    /// The generator it put on (None: the layer kept its movie, picture or live source).
+    picture: Option<SourceSpec>,
+    effects: Vec<u64>,
+    blend: BlendMode,
+    /// It changed the blend or the opacity.
+    mixed: bool,
+}
+
+impl Surprised {
+    fn picture_stands(&self, l: &LayerState) -> bool {
+        l.active_clip.is_none() && self.picture.as_ref() == Some(&l.source)
+    }
+
+    fn look_stands(&self, l: &LayerState) -> bool {
+        // (Effect ids are never used twice. A Surprise without effects is told by its blend.)
+        self.effects == effect_ids(l) && (!self.effects.is_empty() || !self.before.effects.is_empty() || (self.mixed && l.blend == self.blend))
+    }
+}
+
+fn effect_ids(l: &LayerState) -> Vec<u64> {
+    l.effects.iter().map(|f| f.id).collect()
+}
+
 fn merge_mods(into: &mut Vec<ParamMod>, new: Vec<ParamMod>) {
     for m in new {
         into.retain(|o| o.index != m.index);
@@ -260,6 +287,64 @@ impl Composition {
         out
     }
 
+    /// Takes Surprise back: every layer that still shows one looks as it did before the first of them. A picture or
+    /// effects that somebody has put there since stay. False: no layer shows a Surprise.
+    pub fn back_to_before(&mut self, surprised: &mut Vec<Surprised>, now: f32) -> bool {
+        let secs = self.launch_secs().max(0.3);
+        let mut any = false;
+        for s in std::mem::take(surprised) {
+            let Some(l) = self.layer_mut(s.before.id) else { continue };
+            let (picture, look) = (s.picture_stands(l), s.look_stands(l));
+            any |= picture || look;
+            if picture {
+                l.start_transition(now, secs);
+                l.source = s.before.source;
+                l.generator_values = s.before.generator_values;
+                l.generator_mods = s.before.generator_mods;
+                l.active_clip = s.before.active_clip;
+                l.playing = s.before.playing;
+            }
+            if look {
+                l.effects = s.before.effects;
+                if s.mixed {
+                    l.blend = s.before.blend;
+                    l.opacity = s.before.opacity;
+                }
+            }
+        }
+        any
+    }
+
+    /// Does any layer still show a Surprise that can be taken back?
+    pub fn shows_surprise(&self, surprised: &[Surprised]) -> bool {
+        surprised.iter().any(|s| self.layer(s.before.id).is_some_and(|l| s.picture_stands(l) || s.look_stands(l)))
+    }
+
+    /// `surprise_layer`, remembering in `surprised` how the layer looked before. Several in a row remember the look
+    /// before the first one; what was changed by hand in between counts as the look to go back to.
+    pub fn surprise_layer_kept(&mut self, layer: u64, now: f32, dice: &mut Dice, surprised: &mut Vec<Surprised>) {
+        let Some(mut before) = self.layer(layer).cloned() else { return };
+        if let Some(i) = surprised.iter().position(|s| s.before.id == layer) {
+            let old = surprised.swap_remove(i);
+            let (picture, look) = (old.picture_stands(&before), old.look_stands(&before));
+            if picture {
+                before.source = old.before.source.clone();
+                before.generator_values.clone_from(&old.before.generator_values);
+                before.generator_mods.clone_from(&old.before.generator_mods);
+                (before.active_clip, before.playing) = (old.before.active_clip, old.before.playing);
+            }
+            if look {
+                before.effects.clone_from(&old.before.effects);
+                if old.mixed {
+                    (before.blend, before.opacity) = (old.before.blend, old.before.opacity);
+                }
+            }
+        }
+        self.surprise_layer(layer, now, dice);
+        let Some(l) = self.layer(layer) else { return };
+        surprised.push(Surprised { picture: matches!(l.source, SourceSpec::Generator(_)).then(|| l.source.clone()), effects: effect_ids(l), blend: l.blend, mixed: (l.blend, l.opacity) != (before.blend, before.opacity), before });
+    }
+
     /// A random look on one layer: a new generator (unless it plays a movie, picture or live source), fresh effects
     /// and motion that follows the music, faded in with the launch fade. `top` layers get a see-through blend.
     pub fn surprise_layer(&mut self, layer: u64, now: f32, dice: &mut Dice) {
@@ -286,7 +371,8 @@ impl Composition {
     }
 
     /// A random look on every layer that's on (two new layers if there are none).
-    pub fn surprise(&mut self, now: f32, dice: &mut Dice) {
+    /// `surprised` remembers how they looked before (`back_to_before`).
+    pub fn surprise(&mut self, now: f32, dice: &mut Dice, surprised: &mut Vec<Surprised>) {
         if !self.layers.iter().any(|l| self.in_open_comp(l)) {
             self.add_layer();
             self.add_layer();
@@ -294,7 +380,7 @@ impl Composition {
         // The open comp's layers (every layer without comps).
         let ids: Vec<u64> = self.layers.iter().filter(|l| l.enabled && self.in_open_comp(l)).map(|l| l.id).collect();
         for id in ids {
-            self.surprise_layer(id, now, dice);
+            self.surprise_layer_kept(id, now, dice, surprised);
         }
     }
 
@@ -434,7 +520,7 @@ mod tests {
     fn surprise_gives_every_layer_a_look() {
         let mut comp = Composition::default();
         let mut d = Dice::new(42);
-        comp.surprise(0.0, &mut d);
+        comp.surprise(0.0, &mut d, &mut Vec::new());
         assert_eq!(comp.layers.len(), 2);
         for l in &comp.layers {
             assert!(matches!(&l.source, SourceSpec::Generator(id) if !PLAIN_GENERATORS.contains(&id.as_str())));
@@ -446,6 +532,44 @@ mod tests {
         let id = comp.layers[0].id;
         comp.surprise_layer(id, 1.0, &mut d);
         assert_eq!(comp.layers[0].source, movie);
+    }
+
+    /// Ticket #537: a guest pressed Surprise during a show, several times, and there was no way back.
+    #[test]
+    fn surprise_can_be_taken_back() {
+        let look = |c: &Composition| c.layers.iter().map(|l| (l.source.clone(), l.generator_values.clone(), l.generator_mods.clone(), l.active_clip, l.effects.clone(), l.blend, l.opacity)).collect::<Vec<_>>();
+        for seed in 0..40 {
+            let mut d = Dice::new(seed);
+            let mut comp = Composition::default();
+            comp.instant_set(0.0, &mut d);
+            let l = comp.add_layer();
+            l.source = SourceSpec::Movie { path: Some("a.mov".into()), name: "a".into() };
+            l.opacity = 0.8;
+            let start = look(&comp);
+            let mut kept = Vec::new();
+            assert!(!comp.shows_surprise(&kept) && !comp.back_to_before(&mut kept, 0.0));
+            for i in 0..4 {
+                comp.surprise(i as f32, &mut d, &mut kept);
+            }
+            assert_ne!(look(&comp), start);
+            assert!(comp.shows_surprise(&kept));
+            assert!(comp.back_to_before(&mut kept, 5.0));
+            assert_eq!(look(&comp), start, "seed {seed}");
+            assert!(!comp.shows_surprise(&kept));
+
+            // What's put on a layer after the Surprise stays; the next Surprise goes back to that.
+            comp.surprise(6.0, &mut d, &mut kept);
+            let first = comp.layers[0].id;
+            let clip = comp.layers[0].clips[1].clone();
+            comp.trigger_clip(first, 1, 7.0);
+            comp.back_to_before(&mut kept, 8.0);
+            assert_eq!(comp.layer(first).unwrap().active_clip, Some(clip.id), "seed {seed}");
+            assert_eq!(look(&comp)[1..], start[1..]);
+            let start = look(&comp);
+            comp.surprise(9.0, &mut d, &mut kept);
+            comp.back_to_before(&mut kept, 10.0);
+            assert_eq!(look(&comp), start);
+        }
     }
 
     #[test]

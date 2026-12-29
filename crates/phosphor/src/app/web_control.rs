@@ -41,6 +41,7 @@ fn describe(st: &State, cmd: &serde_json::Value) -> String {
         "select" => format!("Selected {}", layer("layer")),
         "tap" => "Tap tempo".into(),
         "surprise" => "Surprise".into(),
+        "back" => "Back to Before Surprise".into(),
         "autoshow" => format!("Auto show {on}"),
         "timing" => "Launch timing".into(),
         "mix" | "fxon" | "fx" => "An effect setting".into(),

@@ -19,7 +19,7 @@ pub struct LinkSync {
 impl LinkSync {
     pub fn new(bpm: f32) -> Self {
         let link = AblLink::new(bpm as f64);
-        link.enable(true);
+        link.enable(!crate::net_util::local_only());
         Self { link, state: SessionState::new(), agreed: bpm }
     }
 

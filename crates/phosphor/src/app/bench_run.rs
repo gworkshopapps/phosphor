@@ -1484,6 +1484,7 @@ impl PhosphorApp {
             }
             let q = match name {
                 "surprise" => Q::Surprise,
+                "back" => Q::Back,
                 "layer" => Q::SurpriseLayer,
                 "shuffle" => Q::Shuffle,
                 "react" => Q::React,

@@ -10,6 +10,8 @@ pub enum Quick {
     Surprise,
     /// A random look on the selected layer.
     SurpriseLayer,
+    /// The look from before Surprise again.
+    Back,
     /// New values for the selected layer's generator and effects.
     Shuffle,
     /// Music-following motion on the selected layer.
@@ -23,13 +25,14 @@ pub enum Quick {
 }
 
 impl Quick {
-    pub const ALL: [Quick; 7] = [Quick::Surprise, Quick::SurpriseLayer, Quick::Shuffle, Quick::React, Quick::Still, Quick::Fill, Quick::InstantSet];
+    pub const ALL: [Quick; 8] = [Quick::Surprise, Quick::SurpriseLayer, Quick::Back, Quick::Shuffle, Quick::React, Quick::Still, Quick::Fill, Quick::InstantSet];
 
     /// Menu / palette wording (one place for both).
     pub const fn label(self) -> &'static str {
         match self {
             Quick::Surprise => "Surprise Me (all layers)",
             Quick::SurpriseLayer => "Surprise the Selected Layer",
+            Quick::Back => "Back to Before Surprise",
             Quick::Shuffle => "Shuffle the Selected Layer",
             Quick::React => "Make It React to the Music",
             Quick::Fill => "Fill Empty Clips with Variations",
@@ -42,6 +45,7 @@ impl Quick {
         match self {
             Quick::Surprise => icon::DICE_FIVE,
             Quick::SurpriseLayer => icon::DICE_TWO,
+            Quick::Back => icon::ARROW_COUNTER_CLOCKWISE,
             Quick::Shuffle => icon::SHUFFLE,
             Quick::React => icon::WAVEFORM,
             Quick::Fill => icon::GRID_NINE,
@@ -54,6 +58,7 @@ impl Quick {
         match self {
             Quick::Surprise => "A random look on every layer that's on (of the comp you're in): generators, effects, blends and motion that follows the music",
             Quick::SurpriseLayer => "A random look on the selected layer (movies and cameras keep playing, their effects change)",
+            Quick::Back => "Every layer that still shows a Surprise looks as it did before it, also after several in a row. What you've put on since stays",
             Quick::Shuffle => "New settings for the selected layer's generator and effects, near where they are",
             Quick::React => "Make the selected layer move with the music: kick pumps, beat-synced sweeps, color drift",
             Quick::Fill => "Fill the selected layer's empty clip slots with generator variations",
@@ -90,6 +95,12 @@ impl State {
             self.notice = Some(format!("Motion off: the look stays still (undo with {})", crate::menu::shortcut_of(crate::menu::Action::Undo)));
             return;
         }
+        if q == Quick::Back {
+            let mut surprised = std::mem::take(&mut self.surprised);
+            let back = self.comp.back_to_before(&mut surprised, now as f32);
+            self.notice = Some(if back { "Back to the look from before Surprise" } else { "No layer shows a Surprise now" }.into());
+            return;
+        }
         let mut d = dice();
         let now32 = now as f32;
         // Every Quick action adds motion that listens to the music (except Shuffle): make sure something is listening.
@@ -105,8 +116,8 @@ impl State {
         }
         match q {
             Quick::Surprise => {
-                self.comp.surprise(now32, &mut d);
-                self.notice = Some(format!("Surprise: a random look on every layer that moves with the sound. {} undoes it; Quick › Stop the Motion keeps it still", crate::menu::shortcut_of(crate::menu::Action::Undo)));
+                self.comp.surprise(now32, &mut d, &mut self.surprised);
+                self.notice = Some("Surprise: a random look on every layer that moves with the sound. Quick › Back to Before Surprise brings the look back; Stop the Motion keeps it still".into());
             }
             Quick::InstantSet => {
                 self.comp.instant_set(now32, &mut d);
@@ -122,7 +133,7 @@ impl State {
                     return;
                 };
                 match q {
-                    Quick::SurpriseLayer => self.comp.surprise_layer(id, now32, &mut d),
+                    Quick::SurpriseLayer => self.comp.surprise_layer_kept(id, now32, &mut d, &mut self.surprised),
                     Quick::Fill => {
                         let columns = self.comp.clip_columns;
                         let made = self.comp.fill_variations(id, columns, &mut d);

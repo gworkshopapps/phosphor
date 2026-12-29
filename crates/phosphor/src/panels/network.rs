@@ -167,6 +167,8 @@ fn internet_row(ui: &mut egui::Ui, st: &mut State) {
 fn audience_play(ui: &mut egui::Ui, st: &mut State) {
     let now = ui.input(|i| i.time);
     crate::ui::heading_help(ui, format!("{} Audience play", icon::GAME_CONTROLLER), "People scan the code, line up, and each gets the controls for a while: your Control Surface, clip columns, Surprise.");
+    let can_go_back = st.comp.shows_surprise(&st.surprised);
+    let mut back = false;
     let play = &mut st.comp.play;
     crate::ui::toggle(ui, &mut play.enabled, "Let the audience play");
     if !play.enabled {
@@ -187,6 +189,10 @@ fn audience_play(ui: &mut egui::Ui, st: &mut State) {
         crate::ui::toggle(ui, &mut play.columns, "Clip columns").on_hover_text("Off: no clip buttons on the play page, and guests can't launch clips");
         crate::ui::toggle(ui, &mut play.surprise, "Surprise button").on_hover_text("Off: no \"Surprise me\" on the play page, and guests can't change every layer's look");
         crate::ui::toggle(ui, &mut play.pad.on, "Game pad").on_hover_text("Up / down / left / right, A and B on the play page, held like a real pad. Map a button to anything: right-click a control › Learn, then press it on the phone. Each press also goes out as OSC (/pad/1/up 1 or 0, /pad/1/stick x y) to fly a camera in Unreal or Unity");
+    });
+    // (Always there, gray with nothing to take back: a button that comes and goes moves the rows under it.)
+    crate::ui::field(ui, "After a Surprise", |ui| {
+        back = crate::ui::command_if(ui, can_go_back, label(icon::ARROW_COUNTER_CLOCKWISE, "Back to before")).on_hover_text(crate::app::Quick::Back.about()).clicked();
     });
     if play.pad.on {
         crate::ui::field(ui, "Send pad to", |ui| {
@@ -245,6 +251,9 @@ fn audience_play(ui: &mut egui::Ui, st: &mut State) {
     }
     #[cfg(target_arch = "wasm32")]
     let _ = style_changed;
+    if back {
+        st.quick(crate::app::Quick::Back, now);
+    }
     let url = st.net.play_url();
     let on_output = st.comp.layers.iter().any(|l| l.name == crate::app::play::QR_LAYER);
     let mut toggle = false;

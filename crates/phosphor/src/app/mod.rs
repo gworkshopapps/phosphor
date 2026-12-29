@@ -492,6 +492,8 @@ pub struct State {
     pub(crate) file_info: Option<crate::panels::FileInfo>,
     /// Opening the default audio input failed once (don't retry on every Quick action).
     pub audio_declined: bool,
+    /// How layers looked before Surprise (Quick › Back to Before Surprise).
+    pub surprised: Vec<phosphor_engine::Surprised>,
     /// Clip cells drawn last frame (screen rect, layer, slot): where files dropped from the Finder land.
     pub clip_cells: Vec<(egui::Rect, u64, usize)>,
     pub audio: AudioInput,
@@ -1099,6 +1101,7 @@ impl State {
         self.also_selected.clear();
         self.also_clips.clear();
         self.selected_clip = None;
+        self.surprised.clear();
         self.pending_triggers.clear();
 
         self.history.start_over(&self.comp);

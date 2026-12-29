@@ -71,6 +71,7 @@ pub fn state_json(st: &mut State, now: f64) -> String {
         "bpm": comp.bpm,
         "timing": comp.launch.timing,
         "autoshow": comp.auto_show.enabled,
+        "surprised": comp.shows_surprise(&st.surprised),
         "master": round(comp.master_fade),
         "columns": comp.clip_columns,
         "selected": selected,
@@ -149,6 +150,7 @@ pub fn apply(st: &mut State, cmd: &Value, now: f64) {
         "column" => st.trigger(Trigger::Column(f("col") as usize), now),
         "tap" => st.clock.tap(now),
         "surprise" => st.quick(crate::app::Quick::Surprise, now),
+        "back" if !guest => st.quick(crate::app::Quick::Back, now),
         "autoshow" => st.comp.auto_show.enabled = flag("v"),
         // Launch timing (quantize): "Now" / "Beat" / "Bar".
         "timing" => {

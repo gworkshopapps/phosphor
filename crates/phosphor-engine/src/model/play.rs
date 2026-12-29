@@ -108,6 +108,6 @@ impl QrStyle {
 
 impl Default for AudiencePlay {
     fn default() -> Self {
-        Self { enabled: false, turn_secs: 60, rest_secs: 0, players: 1, names_layer: 0, surface_page: None, place_pages: Vec::new(), columns: true, surprise: true, title: "Take the controls".into(), show_names: false, qr_style: QrStyle::default(), qr_caption: true, pad: PadSettings::default() }
+        Self { enabled: false, turn_secs: 60, rest_secs: 0, players: 1, names_layer: 0, surface_page: None, place_pages: Vec::new(), columns: true, surprise: false, title: "Take the controls".into(), show_names: false, qr_style: QrStyle::default(), qr_caption: true, pad: PadSettings::default() }
     }
 }

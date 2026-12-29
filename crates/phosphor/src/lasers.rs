@@ -67,7 +67,8 @@ impl LaserOut {
     /// Looks for controller boxes now and then (call while the Lasers panel shows). Off the UI thread.
     pub fn scan(&mut self, now: f64) {
         self.shown = Some(web_time::Instant::now());
-        if now - self.last_scan < SCAN_EVERY || self.scanning.swap(true, Ordering::AcqRel) {
+        // (Every kind of controller is asked for on every network: not in a test copy.)
+        if !crate::control::discovery::may_search() || now - self.last_scan < SCAN_EVERY || self.scanning.swap(true, Ordering::AcqRel) {
             return;
         }
         self.last_scan = now;
