@@ -71,9 +71,13 @@ pub(super) struct Presenter {
     vsync_paced: bool,
     /// Windows this thread let go of while holding their last reference: dropped on the main thread.
     dead: Vec<Arc<SharedSurface>>,
-    /// Windows whose surface wouldn't set up (said once each).
-    refused: std::collections::HashSet<ViewportId>,
+    /// Windows whose surface won't set up, and since when (said once each).
+    refused: HashMap<ViewportId, web_time::Instant>,
 }
+
+/// A window this thread can't set up for this long goes back to the interface, and the thread stops: a window that
+/// belongs to nobody stays black, and every frame drawn for it is work for nothing (report #534).
+const GIVE_UP: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl Presenter {
     pub(super) fn new(gpu: Gpu) -> Self {
@@ -116,6 +120,11 @@ impl Presenter {
             ..Default::default()
         });
         Self { gpu, pipeline, layout, sampler, setups: HashMap::new(), held: HashMap::new(), vsync_paced: false, dead: Vec::new(), refused: Default::default() }
+    }
+
+    /// A window couldn't be set up for too long: the outputs belong back with the interface.
+    pub(super) fn gave_up(&self) -> bool {
+        self.refused.values().any(|since| since.elapsed() >= GIVE_UP)
     }
 
     pub(super) fn vsync_paced(&self) -> bool {
@@ -169,6 +178,7 @@ impl Presenter {
             }
             self.setups.remove(&v);
         }
+        self.refused.retain(|v, _| shown.contains(v));
         self.vsync_paced = paced;
     }
 
@@ -200,13 +210,21 @@ impl Presenter {
         };
         let setup = Setup { width, height, mode };
         if must_configure || self.setups.get(&out.viewport) != Some(&setup) {
-            if !self.configure(surface, setup, out.viewport) {
+            // Just handed over and already set up as wanted: taken as it is. Setting it up again would wait for the
+            // graphics chip to finish everything, with the interface still handing it work.
+            let now = shared.set_up();
+            let as_it_is = must_configure && now.as_ref().is_some_and(|c| *c == wanted(c.clone(), setup, self.gpu.format));
+            if !as_it_is && !self.configure(shared, surface, now, setup, out.viewport) {
                 return false;
             }
             shared.app_configured();
             self.setups.insert(out.viewport, setup);
         }
-        let frame = match surface.get_current_texture() {
+        // (In an error scope: a picture the interface asked for late may still be out, refused here until it's back.)
+        let scope = self.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let asked = surface.get_current_texture();
+        drop(scope.pop());
+        let frame = match asked {
             wgpu::CurrentSurfaceTexture::Success(f) => f,
             wgpu::CurrentSurfaceTexture::Suboptimal(f) => {
                 // Shown, and set up again next frame.
@@ -260,25 +278,22 @@ impl Presenter {
     }
 
     /// Sets a window's surface up for this thread. False (said once) if the driver refuses.
-    fn configure(&mut self, surface: &wgpu::Surface<'static>, setup: Setup, viewport: ViewportId) -> bool {
-        let Some(base) = surface.get_default_config(&self.gpu.adapter, setup.width, setup.height) else { return false };
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format: self.gpu.format,
-            present_mode: setup.mode,
-            view_formats: vec![self.gpu.format],
-            desired_maximum_frame_latency: 2,
-            ..base
-        };
+    fn configure(&mut self, shared: &SharedSurface, surface: &wgpu::Surface<'static>, now: Option<wgpu::SurfaceConfiguration>, setup: Setup, viewport: ViewportId) -> bool {
+        // (From how it's set up now, so that the interface can take it back as it is.)
+        let base = now.or_else(|| surface.get_default_config(&self.gpu.adapter, setup.width, setup.height).map(|c| wgpu::SurfaceConfiguration { desired_maximum_frame_latency: 2, ..c }));
+        let Some(base) = base else { return false };
+        let config = wanted(base, setup, self.gpu.format);
         // (Tried again if another thread submitted while wgpu waited for the device to go idle.)
         let error = eframe::egui_wgpu::winit::configure_retrying(&self.gpu.device, surface, &config);
+        shared.note_set_up(error.is_none().then_some(config));
         match error {
             None => {
                 self.refused.remove(&viewport);
                 true
             }
             Some(e) => {
-                if self.refused.insert(viewport) {
+                if let std::collections::hash_map::Entry::Vacant(new) = self.refused.entry(viewport) {
+                    new.insert(web_time::Instant::now());
                     let detail = match &e {
                         wgpu::Error::Validation { description, .. } => description.split_whitespace().collect::<Vec<_>>().join(" "),
                         other => other.to_string(),
@@ -289,6 +304,11 @@ impl Presenter {
             }
         }
     }
+}
+
+/// `base` with what this thread needs of a window's surface.
+fn wanted(base: wgpu::SurfaceConfiguration, setup: Setup, format: wgpu::TextureFormat) -> wgpu::SurfaceConfiguration {
+    wgpu::SurfaceConfiguration { usage: wgpu::TextureUsages::RENDER_ATTACHMENT, format, width: setup.width, height: setup.height, present_mode: setup.mode, view_formats: vec![format], ..base }
 }
 
 /// Where the picture goes in a `width` × `height` window (pixels: x, y, w, h): as large as fits at `aspect`, centred
@@ -387,6 +407,29 @@ mod tests {
         for c in 0..3 {
             assert!((p[c] as i32 - colour[c] as i32).abs() <= 1, "{p:?}");
         }
+    }
+
+    /// A window handed over as egui set it up is taken as it is (no set-up, which waits for an idle chip); another
+    /// size or another way of waiting for the screen sets it up again. (Both notes hold: egui's own latency and
+    /// see-through setting stay, so it can take the window back as it is too.)
+    #[test]
+    fn a_window_set_up_already_is_taken_as_it_is() {
+        let format = wgpu::TextureFormat::Bgra8Unorm;
+        let egui = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: 1920,
+            height: 1080,
+            present_mode: wgpu::PresentMode::AutoVsync,
+            desired_maximum_frame_latency: 1,
+            alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+            view_formats: vec![format],
+            color_space: Default::default(),
+        };
+        let setup = Setup { width: 1920, height: 1080, mode: wgpu::PresentMode::AutoVsync };
+        assert_eq!(wanted(egui.clone(), setup, format), egui);
+        assert_ne!(wanted(egui.clone(), Setup { width: 1280, ..setup }, format), egui);
+        assert_ne!(wanted(egui.clone(), Setup { mode: wgpu::PresentMode::Mailbox, ..setup }, format), egui);
     }
 
     #[test]

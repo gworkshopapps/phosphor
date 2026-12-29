@@ -15,7 +15,12 @@ impl PhosphorApp {
         }
         let asked = crate::render_thread::forced().unwrap_or(self.state.render_thread);
         let failed = self.render_thread.as_ref().is_some_and(|t| !t.running());
-        if failed {
+        if failed && self.render_thread.as_ref().is_some_and(RenderThread::gave_up) {
+            // (Off for this run and the next ones: this computer's screens or graphics chip don't take to it.)
+            self.state.render_thread_note = Some("couldn't take over an output window: the outputs are drawn the usual way".into());
+            self.state.render_thread = false;
+            self.state.notice = Some(crate::ui::notice::problem("\"Outputs on their own thread\" doesn't work on this computer and was turned off. The outputs are drawn the usual way."));
+        } else if failed {
             self.state.render_thread_note = Some("stopped after an internal error (details in crash.log): the outputs are drawn the usual way until Phosphor restarts".into());
             self.state.notice = Some(crate::ui::notice::problem("The render thread hit an internal error: the outputs are drawn the usual way again"));
         }

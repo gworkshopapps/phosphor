@@ -131,6 +131,8 @@ struct Inbox {
     stop: AtomicBool,
     /// The thread is drawing (false once it stopped, or after a panic: the interface then draws itself).
     alive: AtomicBool,
+    /// It stopped by itself because a window wouldn't set up for it (`blit::GIVE_UP`), not after a panic.
+    gave_up: AtomicBool,
     /// Window surfaces the thread was the last to hold: let go on the main thread (their windows close there).
     graveyard: Mutex<Vec<Arc<SharedSurface>>>,
 }
@@ -159,6 +161,11 @@ impl RenderThread {
     /// Still drawing (false after a panic on the thread: the interface takes the outputs back).
     pub fn running(&self) -> bool {
         self.inbox.alive.load(Ordering::Acquire)
+    }
+
+    /// It gave the outputs back by itself: a window wouldn't set up for it.
+    pub fn gave_up(&self) -> bool {
+        self.inbox.gave_up.load(Ordering::Acquire)
     }
 
     /// Lets go of window surfaces the thread held last (call on the main thread, every frame).
@@ -212,6 +219,11 @@ fn run(inbox: &Inbox, core: &Core, gpu: Gpu, clock: Anchor) {
         }));
         if ok.is_err() {
             log::error!("the render thread hit an internal error: the interface draws the outputs again (details in crash.log)");
+            break;
+        }
+        if presenter.gave_up() {
+            log::warn!("an output window couldn't be set up for the render thread: the interface draws the outputs again");
+            inbox.gave_up.store(true, Ordering::Release);
             break;
         }
         let dead = presenter.take_dead();

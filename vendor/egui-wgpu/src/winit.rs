@@ -39,6 +39,10 @@ pub struct SharedSurface {
     size: std::sync::atomic::AtomicU64,
     /// Who configured the surface last (`BY_EGUI` / `BY_APP`): the other side configures again before using it.
     configured_by: std::sync::atomic::AtomicU8,
+    /// How it's set up now, whoever did it (None = not, or the last try failed). A window that changes hands as it
+    /// is isn't set up again: wgpu wants the whole device idle for that, which a slow chip with two threads drawing
+    /// never is, and the window stood without pictures meanwhile (Phosphor's report #534, Intel Macs).
+    set_up: std::sync::Mutex<Option<wgpu::SurfaceConfiguration>>,
 }
 
 /// [`SharedSurface`] configured by egui.
@@ -54,9 +58,20 @@ impl SharedSurface {
             app_presents: std::sync::atomic::AtomicBool::new(false),
             size: std::sync::atomic::AtomicU64::new(0),
             configured_by: std::sync::atomic::AtomicU8::new(0),
+            set_up: std::sync::Mutex::new(None),
         };
         shared.set_size(width, height);
         shared
+    }
+
+    /// How the surface is set up now (ask while holding its lock).
+    pub fn set_up(&self) -> Option<wgpu::SurfaceConfiguration> {
+        self.set_up.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    /// Notes how the surface was set up (None = it wasn't: the next user sets it up again).
+    pub fn note_set_up(&self, config: Option<wgpu::SurfaceConfiguration>) {
+        *self.set_up.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = config;
     }
 
     fn hold(&self) -> std::sync::MutexGuard<'_, ()> {
@@ -106,7 +121,7 @@ impl SharedSurface {
         (guard, &self.surface, configure)
     }
 
-    /// The app configured the surface (call while holding the lock from [`SharedSurface::take`]).
+    /// The app configured the surface, or took it as it was set up (call while holding the lock from [`SharedSurface::take`]).
     pub fn app_configured(&self) {
         self.configured_by.store(BY_APP, std::sync::atomic::Ordering::Release);
         // A picture presented "with the transaction" (egui's live-resize mode, `on_window_resize_state_change`) is
@@ -497,10 +512,18 @@ impl Painter {
             hal.render_layer().lock().setPresentsWithTransaction(surface_state.resizing && !surface_state.surface.app_presents());
         }
 
+        // PHOSPHOR PATCH: back from the app and still set up as it should be: painted on as it is (see `set_up`).
+        let shared = Arc::clone(&surface_state.surface);
+        let back = shared.configured_by.load(std::sync::atomic::Ordering::Acquire) == BY_APP;
+        if back && surface_state.configured && !surface_state.needs_reconfigure && shared.set_up().as_ref() == Some(&surf_config) {
+            shared.configured_by.store(BY_EGUI, std::sync::atomic::Ordering::Release);
+            return;
+        }
         // PHOSPHOR PATCH: configure inside an error scope, so a refusal is known here (and logged whole) instead
         // of the next `get_current_texture` panicking on an unconfigured surface.
         let error = configure_retrying(&render_state.device, &surface_state.surface.surface, &surf_config);
-        surface_state.surface.configured_by.store(BY_EGUI, std::sync::atomic::Ordering::Release);
+        shared.configured_by.store(BY_EGUI, std::sync::atomic::Ordering::Release);
+        shared.note_set_up(error.is_none().then_some(surf_config));
         surface_state.configure_tried = Some(web_time::Instant::now());
         surface_state.configured = match error {
             None => true,
@@ -1012,16 +1035,14 @@ impl Painter {
             self.context.request_repaint_after_for(std::time::Duration::from_millis(5), viewport_id);
             return vsync_sec;
         };
-        if shared.configured_by.load(std::sync::atomic::Ordering::Acquire) == BY_APP {
-            surface_state.needs_reconfigure = true;
-        }
+        let back = shared.configured_by.load(std::sync::atomic::Ordering::Acquire) == BY_APP;
 
         // PHOSPHOR PATCH: a window asked for another present mode since its surface was configured.
         if surface_state.configured && present_mode_asked(viewport_id) != surface_state.present_mode_asked {
             surface_state.needs_reconfigure = true;
         }
 
-        if surface_state.needs_reconfigure {
+        if surface_state.needs_reconfigure || back {
             Self::configure_held(surface_state, render_state, &self.config.surface);
             surface_state.needs_reconfigure = false;
         }
