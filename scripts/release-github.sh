@@ -168,7 +168,7 @@ if [[ -z "${SKIP_FREEZE_CHECK:-}" ]]; then
     # (The app as people get it: unpacked from the download.)
     FREEZE="/tmp/phosphor-freeze-$$"
     ssh -o BatchMode=yes "$FREEZE_HOST" "rm -rf $FREEZE && mkdir -p $FREEZE"
-    scp -q -o BatchMode=yes dist/Phosphor-mac.zip scripts/freeze-check.sh scripts/panel-check.sh scripts/slow-quit-check.sh scripts/hidden-check.sh scripts/click-sweep.sh "$FREEZE_HOST:$FREEZE/"
+    scp -q -o BatchMode=yes dist/Phosphor-mac.zip scripts/freeze-check.sh scripts/panel-check.sh scripts/slow-quit-check.sh scripts/hidden-check.sh scripts/click-sweep.sh scripts/window-under.js "$FREEZE_HOST:$FREEZE/"
     # Twice: the freeze needs macOS to miss a redraw, which it doesn't do on every run.
     # Then the click sweep (scripts/click-sweep.sh): every menu opened and its fields clicked, and a real mouse click
     # on every button of every panel, in a window and in full screen (owner, 2026-12-10: "test ALL button clicks").

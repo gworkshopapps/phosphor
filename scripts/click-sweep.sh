@@ -19,6 +19,21 @@ export PHOSPHOR_BENCH_PROBE="$DIR" PHOSPHOR_NO_UPDATE_CHECK=1 PHOSPHOR_NO_NETWOR
 # shellcheck disable=SC2086
 "$BIN" --bench 2 $SWEEP_ARGS > "$DIR/out.log" 2>&1 &
 APP=$!
+# Before every click: is Phosphor's own window under that point? (Never a click into another program or a question
+# from macOS: the sweep ends there.)
+HERE=$(cd "$(dirname "$0")" && pwd)
+mkfifo "$DIR/ask" "$DIR/answer"
+osascript -l JavaScript "$HERE/window-under.js" $APP "$DIR/ask" "$DIR/answer" 2>"$DIR/under.log" &
+exec 3>"$DIR/ask" 4<"$DIR/answer"
+ours() {
+  echo "$1 $2" >&3
+  under=
+  read -r under <&4
+  [ "$under" = ok ] && return 0
+  echo "PROBE_ERROR stopped before a click: ${under:-no answer} is over the window at $1,$2" >> "$DIR/report.txt"
+  kill -KILL $APP 2>/dev/null
+  return 1
+}
 n=1
 idle=0
 while [ ! -f "$DIR/done" ] && kill -0 $APP 2>/dev/null; do
@@ -26,7 +41,7 @@ while [ ! -f "$DIR/done" ] && kill -0 $APP 2>/dev/null; do
     case "$kind" in
       move) cliclick "m:$x,$y" ;;
       # (Held a moment, as a hand does: pressed and let go within one frame, a drag handle sees nothing.)
-      click) cliclick "dd:$x,$y" w:70 "du:$x,$y" ;;
+      click) ours "$x" "$y" || break; cliclick "dd:$x,$y" w:70 "du:$x,$y" ;;
     esac
     rm -f "$DIR/next-$n"
     : > "$DIR/ack-$n"
@@ -44,6 +59,7 @@ while [ ! -f "$DIR/done" ] && kill -0 $APP 2>/dev/null; do
   fi
 done
 # (Out of the way, then the run ends by itself; a run that hangs is ended.)
+exec 3>&- 4<&-
 cliclick m:600,500 2>/dev/null
 ( sleep 25; kill $APP 2>/dev/null ) &
 wait $APP 2>/dev/null

@@ -11,6 +11,11 @@ public class Mouse {
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [StructLayout(LayoutKind.Sequential)] public struct Point { public int X; public int Y; }
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  // The program whose window is under a point of the screen.
+  public static uint Owner(int x, int y) { Point p; p.X = x; p.Y = y; uint pid; GetWindowThreadProcessId(WindowFromPoint(p), out pid); return pid; }
 }
 "@
 [Mouse]::SetProcessDPIAware() | Out-Null
@@ -35,6 +40,15 @@ while (-not (Test-Path "$Out\done") -and -not $p.HasExited) {
     if ($f[0] -eq 'click') {
       # (Held a moment, as a hand does.)
       Start-Sleep -Milliseconds 30
+      # Never a click into another program, or into a question from Windows (a firewall question lay over the window
+      # once and took 17 clicks): the sweep ends there.
+      $under = [Mouse]::Owner([int]$f[1], [int]$f[2])
+      if ($under -ne $p.Id) {
+        $who = (Get-Process -Id $under -ErrorAction SilentlyContinue).ProcessName
+        "PROBE_ERROR stopped before a click: $who is over the window at $($f[1]),$($f[2])" | Add-Content "$Out\report.txt"
+        Stop-Process -Id $p.Id -Force
+        break
+      }
       [Mouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80; [Mouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
     }
     Remove-Item "$Out\next-$n" -ErrorAction SilentlyContinue
