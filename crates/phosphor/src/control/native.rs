@@ -282,6 +282,10 @@ pub fn local_ip() -> Option<String> {
 }
 
 fn ask_local_ip() -> Option<String> {
+    // (A run that stays on this computer opens nothing on the network, not even for this question.)
+    if crate::net_util::local_only() {
+        return Some(std::net::Ipv4Addr::LOCALHOST.to_string());
+    }
     let s = UdpSocket::bind("0.0.0.0:0").ok()?;
     s.connect("8.8.8.8:80").ok()?;
     Some(s.local_addr().ok()?.ip().to_string())

@@ -163,6 +163,7 @@ impl DmxOut {
 
 /// A sending socket: on `adapter`'s address with multicast going out of it, or anywhere (the default route).
 fn open_socket(adapter: Option<Ipv4Addr>) -> std::io::Result<UdpSocket> {
+    let adapter = adapter.filter(|a| a.is_loopback() || !crate::net_util::local_only());
     let sock = UdpSocket::bind((adapter.unwrap_or_else(crate::net_util::listen_on), 0))?;
     sock.set_broadcast(true)?;
     sock.set_nonblocking(true)?;

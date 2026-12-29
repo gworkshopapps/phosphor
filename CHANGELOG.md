@@ -4,6 +4,17 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.98 (2026-12-29)
+Turning on "Outputs on their own thread" is safer, and several slices can share their effects.
+
+- "Outputs on their own thread" could stop the graphics chip on some computers when it was turned on or off during a heavy show. Turning it on now leaves windows that are already open as they are. If a computer can't do it, Phosphor turns it off again, says so and draws the outputs the usual way.
+- Pick several slices in the Mapping Studio and their effects show in one list: a change goes to all of them. "Give all of them the effects of…" copies the first slice's effects to the rest.
+- Cues: GO pressed after the last cue follows its Loop, as it does when the cue runs out by itself.
+- The Inputs panel no longer lists kinds of input this computer doesn't have.
+- Media: a folder that's missing is marked in orange, not green.
+- When a sound input doesn't open, Phosphor says why in plain words.
+- Projects say which version saved them, and Phosphor tells you when something in a newer project isn't in the version you have.
+
 ## 0.5.97 (2026-12-28)
 Windows: shows with many 4K clips run smoother on graphics cards with little memory.
 
