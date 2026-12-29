@@ -190,6 +190,13 @@ impl CueList {
         (i + 1 < self.cues.len()).then_some(i + 1)
     }
 
+    /// Where GO leads from cue `current` (None = none has run): the next one; after the last, back to where its Loop
+    /// goes, else nowhere.
+    pub fn go_target(&self, current: Option<usize>) -> Option<usize> {
+        let next = current.map_or(0, |c| c + 1);
+        if next < self.cues.len() { Some(next) } else { current.and_then(|c| self.follow_target(c)) }
+    }
+
     /// The cue to go to after `quiet` seconds with nobody touching anything (when idle cues are on and it's time).
     pub fn idle_cue_index(&self, quiet: f64) -> Option<usize> {
         (self.idle_minutes > 0.0 && quiet >= self.idle_minutes as f64 * 60.0).then(|| self.cues.iter().position(|c| c.id == self.idle_cue)).flatten()
@@ -572,6 +579,8 @@ mod tests {
         assert_eq!(list.follow_target(0), None, "no follow: waits for GO");
         assert_eq!(list.follow_target(1), Some(2));
         assert_eq!(list.follow_target(3), Some(1), "the group's last cue loops to its first");
+        // GO pressed by hand: on through the list, and from the last cue where its Loop goes.
+        assert_eq!((list.go_target(None), list.go_target(Some(0)), list.go_target(Some(list.cues.len() - 1))), (Some(0), Some(1), list.follow_target(list.cues.len() - 1)));
         assert_eq!(list.follow_target(4), Some(4), "a one-cue group loops onto itself");
         assert_eq!(list.follow_target(5), Some(0), "no group: back to the list's first cue");
         assert_eq!(list.group_start(2), 1);

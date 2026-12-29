@@ -276,7 +276,12 @@ impl PhosphorApp {
             ui.label(format!("{} to bring in (they go side by side in the clip columns; each becomes a media collection):", if imp.vdmx { "Pages" } else { "Decks" }));
             crate::ui::column_scroll(ui).max_height(260.0).show(ui, |ui| {
                 for (i, d) in imp.file.decks.iter().enumerate() {
-                    let text = format!("{} — {} clips with media, {} columns", d.name, d.files(), d.columns);
+                    let text = format!(
+                        "{} — {}, {}",
+                        d.name,
+                        crate::i18n::tr(&crate::ui::plural(d.files(), "{0} clip with media", "{0} clips with media")),
+                        crate::i18n::tr(&crate::ui::plural(d.columns, "{0} column", "{0} columns"))
+                    );
                     crate::ui::toggle(ui, &mut imp.chosen[i], text);
                 }
             });

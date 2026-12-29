@@ -98,10 +98,9 @@ impl State {
         }
     }
 
-    /// GO: the next cue (the first one if none has run).
+    /// GO: the next cue (the first one if none has run; from a last cue with Loop on, where it loops to).
     pub fn cue_next(&mut self, now: f64) {
-        let next = self.cue_run.current.map_or(0, |c| c + 1);
-        if next < self.comp.cues.cues.len() {
+        if let Some(next) = self.comp.cues.go_target(self.cue_run.current) {
             self.go_cue(next, now);
         }
     }

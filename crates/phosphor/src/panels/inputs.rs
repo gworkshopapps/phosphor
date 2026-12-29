@@ -32,6 +32,10 @@ fn live_inputs(ui: &mut egui::Ui, st: &mut State) {
         for kind in InputKind::ALL {
             let mine: Vec<_> = list.iter().filter(|i| i.kind == kind).collect();
             let note = notes.iter().find(|(k, _)| *k == kind).map(|(_, n)| n.clone());
+            // (Nothing there and nothing to say about it: a kind this computer doesn't have, like Syphon on Windows.)
+            if mine.is_empty() && note.is_none() {
+                continue;
+            }
             let title = format!("{} {} ({})", super::input_icon(kind), kind.title(), mine.len());
             crate::ui::section(ui, ("inputs", kind as u8), title, kind != InputKind::Window, |ui| {
                 if let Some(n) = &note {

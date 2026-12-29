@@ -138,7 +138,7 @@ pub(crate) fn list_row(ui: &mut egui::Ui, picked: bool, text: &str, right: &str,
             right_w = g.size().x + 10.0;
             let at = egui::pos2(rect.right() - 6.0 - g.size().x, rect.center().y - g.size().y / 2.0);
             if badge {
-                ui.painter().rect_filled(egui::Rect::from_min_size(at - egui::vec2(4.0, 1.0), g.size() + egui::vec2(8.0, 2.0)), 7.0, crate::theme::accent());
+                ui.painter().rect_filled(egui::Rect::from_min_size(at - egui::vec2(4.0, 1.0), g.size() + egui::vec2(8.0, 2.0)), 7.0, if right == "missing" { crate::theme::WARN } else { crate::theme::accent() });
             }
             ui.painter().galley(at, g, Color32::BLACK);
         }

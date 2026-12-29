@@ -279,6 +279,15 @@ mod native {
         d.description().ok().map(|desc| desc.name().to_string())
     }
 
+    /// A sound system's own error for people: a bare number ("OSStatus -10875") goes to the log only.
+    fn in_words(e: String) -> String {
+        if e.contains("OSStatus") {
+            log::warn!("the sound input didn't open: {e}");
+            return "the device didn't answer".into();
+        }
+        e
+    }
+
     /// Where a device's samples go, on the system's sound thread.
     #[derive(Clone)]
     struct Sinks {
@@ -304,7 +313,7 @@ mod native {
                 .ok_or_else(|| format!("Audio device '{n}' not found"))?,
             None => host.default_input_device().ok_or("No audio input device available")?,
         };
-        let supported = if loopback { device.default_output_config() } else { device.default_input_config() }.map_err(|e| e.to_string())?;
+        let supported = if loopback { device.default_output_config() } else { device.default_input_config() }.map_err(|e| in_words(e.to_string()))?;
         let channels = supported.channels().max(1) as usize;
         let rate = supported.sample_rate();
         let config: cpal::StreamConfig = supported.config();
