@@ -4298,6 +4298,7 @@
 "The fixtures you pick become \"Found by camera\" (wiring kept).": "As fixtures que você escolher viram \"Encontrada pela câmera\" (ligação mantida).",
 "The graphics card reset. Save and restart Phosphor (it reopens where you were).": "A placa de vídeo reiniciou. Salve e reinicie o Phosphor (ele reabre onde você estava).",
 "The graphics card's memory is full. Smaller movies, or fewer at once, keep the show running smoothly.": "A memória da placa de vídeo está cheia. Vídeos menores, ou menos ao mesmo tempo, mantêm o show fluido.",
+"The graphics chip stopped responding, so \"Outputs on their own thread\" was turned off. The outputs are drawn the usual way again.": "O chip gráfico parou de responder, por isso \"Saídas em uma thread própria\" foi desativado. As saídas voltam a ser desenhadas do modo normal.",
 "The graphics driver failed several times through {0}, so Phosphor went to this one by itself. It goes back when the driver is updated, or when you pick a card here.": "O driver de vídeo falhou várias vezes com {0}, então o Phosphor passou para este sozinho. Ele volta quando o driver for atualizado ou quando você escolher uma placa aqui.",
 "The higher one": "O maior",
 "The hips: Track Body X / Y, both wrists' height, Found": "Os quadris: Track Body X / Y, altura dos dois pulsos, Found",

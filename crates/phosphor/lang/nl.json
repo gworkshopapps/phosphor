@@ -4298,6 +4298,7 @@
 "The fixtures you pick become \"Found by camera\" (wiring kept).": "De armaturen die je kiest worden \"Gevonden door camera\" (bedrading blijft).",
 "The graphics card reset. Save and restart Phosphor (it reopens where you were).": "De grafische kaart is gereset. Sla op en start Phosphor opnieuw (het opent waar je was).",
 "The graphics card's memory is full. Smaller movies, or fewer at once, keep the show running smoothly.": "Het geheugen van de grafische kaart is vol. Met kleinere video's, of minder tegelijk, blijft de show soepel lopen.",
+"The graphics chip stopped responding, so \"Outputs on their own thread\" was turned off. The outputs are drawn the usual way again.": "De grafische chip reageerde niet meer, daarom is \"Uitgangen op een eigen thread\" uitgezet. De uitgangen worden weer op de gewone manier getekend.",
 "The graphics driver failed several times through {0}, so Phosphor went to this one by itself. It goes back when the driver is updated, or when you pick a card here.": "Het grafische stuurprogramma faalde meerdere keren via {0}, dus Phosphor is zelf naar deze overgestapt. Het gaat terug als het stuurprogramma wordt bijgewerkt of als je hier een kaart kiest.",
 "The higher one": "De hoogste",
 "The hips: Track Body X / Y, both wrists' height, Found": "De heupen: Track Body X / Y, hoogte van beide polsen, Found",

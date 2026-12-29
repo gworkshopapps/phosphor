@@ -4371,6 +4371,7 @@
 "The fixtures you pick become \"Found by camera\" (wiring kept).",
 "The graphics card reset. Save and restart Phosphor (it reopens where you were).",
 "The graphics card's memory is full. Smaller movies, or fewer at once, keep the show running smoothly.",
+"The graphics chip stopped responding, so \"Outputs on their own thread\" was turned off. The outputs are drawn the usual way again.",
 "The graphics driver failed several times through {0}, so Phosphor went to this one by itself. It goes back when the driver is updated, or when you pick a card here.",
 "The higher one",
 "The hips: Track Body X / Y, both wrists' height, Found",

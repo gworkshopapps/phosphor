@@ -47,6 +47,7 @@ impl PhosphorApp {
     /// Stops the thread (it hands its windows back as it ends) and makes sure the interface paints them again.
     fn stop_render_thread(&mut self) {
         self.render_thread = None;
+        self.render_thread_off = Some(web_time::Instant::now());
         let ids: Vec<u64> = self.state.output.lock().unwrap().keys().copied().collect();
         for id in ids {
             if let Some(s) = eframe::egui_wgpu::winit::shared_surface(output_viewport(id)) {

@@ -156,6 +156,8 @@ impl PhosphorApp {
             Some(engine) if self.state.offline.is_none() => engine.gpu_pace(),
             _ => GpuPace::Keeping,
         };
+        let threaded = crate::render_thread::stalled::involved(self.render_thread.is_some(), self.render_thread_off.map(|t| t.elapsed()));
+        let pace = if threaded && crate::render_thread::stalled::simulated() { GpuPace::Stopped } else { pace };
         // Slow, with frames waiting: this one is left out, the interface goes on (`render`).
         self.gpu_full = pace == GpuPace::Full;
         let behind = matches!(pace, GpuPace::Behind | GpuPace::Stopped);
@@ -164,6 +166,9 @@ impl PhosphorApp {
             log::warn!("{}", if behind { "the graphics chip has finished no frame for a moment: drawing waits for it" } else { "the graphics chip goes on: drawing again" });
         }
         if pace == GpuPace::Stopped && !self.bench_session {
+            if threaded {
+                crate::render_thread::stalled::note();
+            }
             self.restart_to_draw_again("the graphics chip stopped finishing work", "its frames stopped coming back");
         }
         if self.gpu_behind {

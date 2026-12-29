@@ -13,6 +13,7 @@
 //! the interface's side of [`Core`], once per frame the thread drew (`PhosphorApp::render`).
 
 mod blit;
+pub mod stalled;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};

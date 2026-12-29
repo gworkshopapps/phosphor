@@ -1701,6 +1701,9 @@ pub struct PhosphorApp {
     /// took them.
     #[cfg(not(target_arch = "wasm32"))]
     render_thread: Option<crate::render_thread::RenderThread>,
+    /// When it was last turned off in this run (`render_thread::stalled`).
+    #[cfg(not(target_arch = "wasm32"))]
+    render_thread_off: Option<web_time::Instant>,
     seen_frames: u64,
     /// UI passes so far (the bench reports UI fps next to engine fps).
     ui_frames: u64,

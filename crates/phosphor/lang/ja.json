@@ -4298,6 +4298,7 @@
 "The fixtures you pick become \"Found by camera\" (wiring kept).": "選んだフィクスチャーは「カメラで検出」になります(配線は維持)。",
 "The graphics card reset. Save and restart Phosphor (it reopens where you were).": "グラフィックスカードがリセットされました。保存してPhosphorを再起動してください(元の状態で開き直します)。",
 "The graphics card's memory is full. Smaller movies, or fewer at once, keep the show running smoothly.": "グラフィックカードのメモリがいっぱいです。動画を小さくするか、同時に使う数を減らすと、ショーが滑らかに動きます。",
+"The graphics chip stopped responding, so \"Outputs on their own thread\" was turned off. The outputs are drawn the usual way again.": "グラフィックスチップが応答しなくなったため、「出力を専用スレッドで処理」をオフにしました。出力は通常の方法で描画されます。",
 "The graphics driver failed several times through {0}, so Phosphor went to this one by itself. It goes back when the driver is updated, or when you pick a card here.": "{0} でグラフィックドライバーが何度も失敗したため、Phosphor は自動でこちらに切り替えました。ドライバーが更新されるか、ここでカードを選ぶと元に戻ります。",
 "The higher one": "大きいほう",
 "The hips: Track Body X / Y, both wrists' height, Found": "腰: トラック ボディ X / Y、両手首の高さ、検出",

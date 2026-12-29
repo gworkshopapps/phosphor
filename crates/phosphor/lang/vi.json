@@ -4298,6 +4298,7 @@
 "The fixtures you pick become \"Found by camera\" (wiring kept).": "Các đèn bạn chọn sẽ thành \"Found by camera\" (giữ nguyên dây nối).",
 "The graphics card reset. Save and restart Phosphor (it reopens where you were).": "Card đồ họa đã bị đặt lại. Hãy lưu và khởi động lại Phosphor (nó mở lại đúng chỗ bạn đang làm).",
 "The graphics card's memory is full. Smaller movies, or fewer at once, keep the show running smoothly.": "Bộ nhớ của card đồ họa đã đầy. Dùng video nhỏ hơn, hoặc ít video cùng lúc hơn, để buổi diễn chạy mượt.",
+"The graphics chip stopped responding, so \"Outputs on their own thread\" was turned off. The outputs are drawn the usual way again.": "Chip đồ họa ngừng phản hồi nên \"Đầu ra chạy trên luồng riêng\" đã được tắt. Các đầu ra lại được vẽ theo cách thông thường.",
 "The graphics driver failed several times through {0}, so Phosphor went to this one by itself. It goes back when the driver is updated, or when you pick a card here.": "Trình điều khiển đồ họa bị lỗi nhiều lần qua {0}, nên Phosphor đã tự chuyển sang cái này. Nó sẽ quay lại khi trình điều khiển được cập nhật hoặc khi bạn chọn một card ở đây.",
 "The higher one": "Cái cao hơn",
 "The hips: Track Body X / Y, both wrists' height, Found": "Hông: Track Body X / Y, độ cao của cả hai cổ tay, Found",

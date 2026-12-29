@@ -53,6 +53,10 @@ impl PhosphorApp {
         let lang = std::env::var("PHOSPHOR_LANG").ok().or_else(|| stored(KEY_LANGUAGE)).map_or(crate::i18n::Lang::Auto, |c| crate::i18n::Lang::from_code(&c));
         crate::i18n::set_language(&cc.egui_ctx, lang);
         let quit_unsaved = stored(KEY_QUIT_UNSAVED);
+        // The outputs' own thread: as it was left, but off when the graphics chip stopped with it on.
+        let render_thread_on = stored(KEY_RENDER_THREAD).is_some_and(|v| v == "1");
+        #[cfg(not(target_arch = "wasm32"))]
+        let (render_thread_on, render_thread_stalled) = crate::render_thread::stalled::at_start(render_thread_on);
         let accent = stored(KEY_ACCENT).and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
         #[cfg(not(target_arch = "wasm32"))]
         let (snapshot, safe_start) = match if bench.is_none() { crate::recovery::begin_session() } else { crate::recovery::LastRun::Quit } {
@@ -298,7 +302,7 @@ impl PhosphorApp {
                 render_rate: stored(KEY_RENDER_RATE).and_then(|t| layout::from_text(&t)).unwrap_or_default(),
                 render_pacer: Default::default(),
                 screens_dont_wait: stored(KEY_SCREENS_DONT_WAIT).is_some_and(|v| v == "1"),
-                render_thread: stored(KEY_RENDER_THREAD).is_some_and(|v| v == "1"),
+                render_thread: render_thread_on,
                 render_thread_note: None,
                 require_password: stored(KEY_REMOTE_PASSWORD).is_some_and(|p| !p.is_empty()),
                 web_activity: None,
@@ -518,6 +522,8 @@ impl PhosphorApp {
             hidden_pacer: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             render_thread: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            render_thread_off: None,
             seen_frames: 0,
             ui_frames: 0,
             welcome_open: false,
@@ -567,6 +573,11 @@ impl PhosphorApp {
                 }
             }
             None => {}
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if render_thread_stalled {
+            log::warn!("the graphics chip stopped with the render thread on: it stays off");
+            app.state.notice = Some(crate::ui::notice::problem("The graphics chip stopped responding, so \"Outputs on their own thread\" was turned off. The outputs are drawn the usual way again."));
         }
         app.state.net.block_again(blocked);
         app.install_native_menu();
