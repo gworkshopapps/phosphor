@@ -147,6 +147,7 @@ impl PhosphorApp {
             worst_ms: steady.iter().map(|s| s.worst_ms).fold(0.0, f64::max),
         };
         // CPU per frame (ms of one core) is steadier than the percentage when the frame rate varies.
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some((used, budget)) = crate::card_memory::now() {
             println!("CARD_MEMORY used={used} allowed={budget}");
         }
