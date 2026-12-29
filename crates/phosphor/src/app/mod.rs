@@ -182,12 +182,47 @@ const KEY_TOOLTIPS: &str = "tooltips";
 pub(crate) const AUTOSAVE_MINUTES: u32 = 5;
 /// Said when a project a newer Phosphor saved is opened.
 const NEWER: &str = "This project was saved by a newer Phosphor: some of its settings may be missing here. Update Phosphor (Help > Check for Updates) before saving over it.";
-/// The same for a project last saved with the new look: there's nothing to update.
-const FROM_NEW_LOOK: &str = "This project was last saved with the new look. Effects that only the new look has don't draw here, but they stay in the project. Autosave starts once you have saved it here yourself.";
-
 /// What to say when a project from a newer Phosphor is opened.
-pub(crate) fn newer_words(comp: &Composition) -> &'static str {
-    if !crate::look::NEW && comp.from_other_look() { FROM_NEW_LOOK } else { NEWER }
+pub(crate) fn newer_words(comp: &Composition) -> String {
+    if crate::look::NEW || !comp.from_other_look() {
+        return NEWER.into();
+    }
+    // Last saved with the new look: there's nothing to update, but say what this one doesn't have.
+    let missing = missing_shaders(comp).join(", ");
+    if missing.is_empty() {
+        "This project was last saved with the new look. Autosave starts once you have saved it here yourself.".into()
+    } else {
+        format!("This project was last saved with the new look. Missing in this one: {missing}. It stays in the project, but doesn't draw here. Autosave starts once you have saved it here yourself.")
+    }
+}
+
+/// The built-in effects and generators a project uses that this Phosphor doesn't have, by name.
+fn missing_shaders(comp: &Composition) -> Vec<String> {
+    use phosphor_engine::shaders as sh;
+    // (With a colon: a shader file, a plugin or a user's own, which say so themselves.)
+    let known = |id: &str| id.contains(':') || sh::effect(id).or(sh::generator(id)).or(sh::mixer(id)).or(sh::transition(id)).is_some();
+    let name = |id: &str| {
+        let words = id.replace('_', " ");
+        let mut c = words.chars();
+        c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+    };
+    comp.used_shader_ids().iter().filter(|id| !known(id)).map(|id| name(id)).collect()
+}
+
+#[cfg(test)]
+mod newer_tests {
+    use super::*;
+
+    #[test]
+    fn what_is_missing_from_the_new_look_is_named() {
+        let mut comp = Composition::default();
+        comp.add_layer();
+        assert!(missing_shaders(&comp).is_empty(), "{:?}", missing_shaders(&comp));
+        comp.layers[0].source = phosphor_engine::SourceSpec::Generator("not_made_yet".into());
+        assert_eq!(missing_shaders(&comp), ["Not made yet"]);
+        comp.look = (!crate::look::NEW).then(|| "new".into());
+        assert_eq!(newer_words(&comp).contains("Not made yet"), !crate::look::NEW);
+    }
 }
 const KEY_WATCHED: &str = "watched_folders";
 /// Set once the Library has been opened by default for an existing arrangement (0.2.67).

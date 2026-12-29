@@ -149,6 +149,8 @@ pub struct Updater {
     pub other: Option<Release>,
     /// Asked about the other look and stays with this one (setting): never asked again, only offered.
     pub keeps_look: bool,
+    /// Used the old look before this one: the way back is shown. (New people never had it.)
+    pub knew_old: bool,
     /// The question about the other look is open.
     pub look_window: bool,
     /// It has opened by itself since Phosphor started.
@@ -161,7 +163,7 @@ pub struct Updater {
 
 impl Default for Updater {
     fn default() -> Self {
-        Self { status: Status::Idle, window: false, detached: false, skipped: String::new(), next_check: 2.0, check_rx: None, install_rx: None, progress: Default::default(), test: false, auto: true, in_show: false, on_air: false, urgent: false, window_later: false, popped: false, first_check: true, at_launch: false, other: None, keeps_look: false, look_window: false, look_asked: false, changing: false, show: Default::default() }
+        Self { status: Status::Idle, window: false, detached: false, skipped: String::new(), next_check: 2.0, check_rx: None, install_rx: None, progress: Default::default(), test: false, auto: true, in_show: false, on_air: false, urgent: false, window_later: false, popped: false, first_check: true, at_launch: false, other: None, keeps_look: false, knew_old: false, look_window: false, look_asked: false, changing: false, show: Default::default() }
     }
 }
 
@@ -1103,7 +1105,7 @@ fn urgent_line(ui: &mut egui::Ui, urgent: bool) {
 
 /// The other look, for whoever wants to change over after all.
 fn other_look_row(ui: &mut egui::Ui, up: &mut Updater) {
-    if !up.may_change_look() {
+    if !up.may_change_look() || (crate::look::NEW && !up.knew_old) {
         return;
     }
     crate::ui::toolbar(ui, |ui| {

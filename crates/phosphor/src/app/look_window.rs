@@ -22,14 +22,15 @@ impl PhosphorApp {
                 &[
                     (icon::SQUARES_FOUR, "Your panels come back the way they were before the new look"),
                     (icon::FILE, "Your projects open in both looks. Effects that only the new look has stay in the project, but don't draw in the old one"),
-                    (icon::ARROWS_CLOCKWISE, "You still get fixes, and can switch again any time (Help, Check for Updates)"),
+                    (icon::ARROWS_CLOCKWISE, "The old look stays as it is: updates and fixes are for the new one. You can switch again there (Help, Check for Updates)"),
                 ]
             } else {
                 ui.label("Would you like to switch, or keep the one you know?");
                 &[
                     (icon::STACK, "Layers and their clips in one list, every output on one page, and new effects"),
                     (icon::FILE, "Your projects, panels and keys stay as they are"),
-                    (icon::ARROW_COUNTER_CLOCKWISE, "You can go back any time (Help, Check for Updates)"),
+                    (icon::ARROW_COUNTER_CLOCKWISE, "You can go back if you miss the old one: Settings, the gear at the top"),
+                    (icon::ARROWS_CLOCKWISE, "Updates and fixes are for the new look. The old one stays as it is and gets no more"),
                 ]
             };
             ui.add_space(8.0);
@@ -46,7 +47,7 @@ impl PhosphorApp {
             let words = if crate::look::NEW {
                 crate::ui::Answers { main: Some("Stay with the new look"), other: ready.then_some("Go back to the old look"), ..Default::default() }
             } else {
-                crate::ui::Answers { main: Some("Switch to the new look"), main_off: !ready, cancel: Some("Keep this one"), tip: Some("Downloads it, then asks before it opens again"), ..Default::default() }
+                crate::ui::Answers { main: Some("Switch to the new look"), main_off: !ready, cancel: Some("Keep the old look"), tip: Some("Downloads it, then asks before it opens again"), ..Default::default() }
             };
             answer = crate::ui::answers(ui, &words);
         });
