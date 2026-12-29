@@ -34,14 +34,25 @@ ours() {
   kill -KILL $APP 2>/dev/null
   return 1
 }
+# Somebody at the mouse (the pointer isn't where the sweep left it): the sweep ends, the screen is theirs.
+at=
+nobody() {
+  [ -z "$at" ] && return 0
+  now=$(cliclick p | tr -d '[:space:]')
+  dx=$((${now%,*} - ${at%,*})); dy=$((${now#*,} - ${at#*,}))
+  [ "${dx#-}" -le 3 ] && [ "${dy#-}" -le 3 ] && return 0
+  echo "PROBE_ERROR stopped: somebody moved the mouse ($at, now $now)" >> "$DIR/report.txt"
+  kill -KILL $APP 2>/dev/null
+  return 1
+}
 n=1
 idle=0
 while [ ! -f "$DIR/done" ] && kill -0 $APP 2>/dev/null; do
   if [ -f "$DIR/next-$n" ] && read -r kind x y < "$DIR/next-$n" && [ -n "$y" ]; then
     case "$kind" in
-      move) cliclick "m:$x,$y" ;;
+      move) nobody && cliclick "m:$x,$y" && at="$x,$y" || break ;;
       # (Held a moment, as a hand does: pressed and let go within one frame, a drag handle sees nothing.)
-      click) ours "$x" "$y" || break; cliclick "dd:$x,$y" w:70 "du:$x,$y" ;;
+      click) nobody && ours "$x" "$y" || break; cliclick "dd:$x,$y" w:70 "du:$x,$y"; at="$x,$y" ;;
     esac
     rm -f "$DIR/next-$n"
     : > "$DIR/ack-$n"
