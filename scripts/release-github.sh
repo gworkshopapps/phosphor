@@ -239,10 +239,10 @@ for a in $ASSETS; do
     exit 1
   fi
 done
-# New people get the new look: once it's out, a release of the old one is no longer the page's "Latest" (its copies
-# find it in the list).
+# A release of the new look is never the page's "Latest": 0.5.97 and older put in whatever is, without asking. They get
+# the newest old look, and that one asks. (0.5.98 and later find the new look in the list; the website links to it.)
 LATEST=--latest
-if ! grep -q '^<!-- look: new -->' "$NOTES" && gh release view -R gworkshopapps/phosphor --json body -q .body | grep -q '^<!-- look: new -->'; then
+if grep -q '^<!-- look: new -->' "$NOTES"; then
   LATEST=--latest=false
 fi
 gh release edit "$TAG" -R gworkshopapps/phosphor --draft=false $LATEST
