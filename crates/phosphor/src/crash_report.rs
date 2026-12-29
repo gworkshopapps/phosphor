@@ -11,9 +11,17 @@
 /// Where reports go (the phosphorfx.com report receiver). Empty = sending off.
 const ENDPOINT: &str = "https://phosphorfx.com/api/report";
 
-/// Where reports go, if anywhere.
+/// Where reports go, if anywhere. A copy under test (`PHOSPHOR_LOCAL_ONLY=1`) sends none, unless the test names a server.
 pub fn endpoint() -> Option<String> {
-    std::env::var("PHOSPHOR_CRASH_URL").ok().filter(|u| u.starts_with("http")).or_else(|| (!ENDPOINT.is_empty()).then(|| ENDPOINT.to_string()))
+    where_to(std::env::var("PHOSPHOR_CRASH_URL").ok(), under_test())
+}
+
+fn where_to(named: Option<String>, under_test: bool) -> Option<String> {
+    named.filter(|u| u.starts_with("http")).or_else(|| (!ENDPOINT.is_empty() && !under_test).then(|| ENDPOINT.to_string()))
+}
+
+fn under_test() -> bool {
+    std::env::var("PHOSPHOR_LOCAL_ONLY").is_ok_and(|v| v == "1")
 }
 
 /// "Share problem reports and anonymous counts" (the one switch for everything Phosphor sends by itself: crash and
@@ -198,7 +206,7 @@ fn send_summary(kind: &str, report: &str, to: &Reporter) {
 }
 
 fn send_kind(kind: &str, report: String, to: Option<Reporter>, done: impl FnOnce(Result<(), String>) + Send + 'static) {
-    if let Some(to) = &to {
+    if let Some(to) = to.as_ref().filter(|_| !under_test()) {
         send_summary(kind, &report, to);
     }
     let Some(url) = endpoint() else {
@@ -219,6 +227,14 @@ fn send_kind(kind: &str, report: String, to: Option<Reporter>, done: impl FnOnce
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_under_test_sends_no_reports() {
+        assert_eq!(super::where_to(None, true), None);
+        assert_eq!(super::where_to(None, false).as_deref(), Some(super::ENDPOINT));
+        assert_eq!(super::where_to(Some("http://127.0.0.1:9/x".into()), true).as_deref(), Some("http://127.0.0.1:9/x"));
+        assert_eq!(super::where_to(Some("nonsense".into()), true), None);
+    }
 
     #[test]
     fn the_body_carries_the_report_and_nothing_else() {
