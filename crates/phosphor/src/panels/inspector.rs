@@ -992,11 +992,11 @@ fn live_and_parts(ui: &mut egui::Ui, style: &mut phosphor_engine::TextStyle, id:
             }
             LiveText::Countdown(at) => {
                 let mut minutes = (*at / 60) as f64;
-                if guarded!(ui, minutes, egui::DragValue::new(&mut minutes).range(0.0..=1439.0).speed(1.0).prefix("to ").custom_formatter(|v, _| format!("{:02}:{:02}", v as u32 / 60, v as u32 % 60)).custom_parser(|s| {
+                if guarded!(ui, minutes, egui::DragValue::new(&mut minutes).range(0.0..=1440.0).speed(1.0).prefix("to ").custom_formatter(|v, _| format!("{:02}:{:02}", v as u32 / 60, v as u32 % 60)).custom_parser(|s| {
                     let (h, m) = s.trim().split_once(':')?;
-                    Some((h.trim().parse::<u32>().ok()?.min(23) * 60 + m.trim().parse::<u32>().ok()?.min(59)) as f64)
+                    Some((h.trim().parse::<u32>().ok()?.min(24) * 60 + m.trim().parse::<u32>().ok()?.min(59)).min(24 * 60) as f64)
                 }))
-                .on_hover_text("Counts down to this time of day")
+                .on_hover_text("Counts down to this time of day. Midnight is 24:00")
                 .changed()
                 {
                     *at = minutes as u32 * 60;

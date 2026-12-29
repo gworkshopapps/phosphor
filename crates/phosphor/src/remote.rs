@@ -71,6 +71,9 @@ pub fn state_json(st: &mut State, now: f64) -> String {
         "bpm": comp.bpm,
         "timing": comp.launch.timing,
         "autoshow": comp.auto_show.enabled,
+        // (Undo stays while guests can press Surprise, or one shows.)
+        "surprise": comp.play.remote_surprise,
+        "undo": comp.play.remote_surprise || (comp.play.enabled && comp.play.surprise) || comp.shows_surprise(&st.surprised),
         "surprised": comp.shows_surprise(&st.surprised),
         "master": round(comp.master_fade),
         "columns": comp.clip_columns,
@@ -149,7 +152,7 @@ pub fn apply(st: &mut State, cmd: &Value, now: f64) {
         "clip" => st.trigger(Trigger::Clip { layer: id("layer"), slot: f("slot") as usize }, now),
         "column" => st.trigger(Trigger::Column(f("col") as usize), now),
         "tap" => st.clock.tap(now),
-        "surprise" => st.quick(crate::app::Quick::Surprise, now),
+        "surprise" if guest || st.comp.play.remote_surprise => st.quick(crate::app::Quick::Surprise, now),
         "back" if !guest => st.quick(crate::app::Quick::Back, now),
         "autoshow" => st.comp.auto_show.enabled = flag("v"),
         // Launch timing (quantize): "Now" / "Beat" / "Bar".

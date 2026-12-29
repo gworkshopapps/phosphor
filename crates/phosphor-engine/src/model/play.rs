@@ -22,6 +22,8 @@ pub struct AudiencePlay {
     pub columns: bool,
     /// Guests get a Surprise button.
     pub surprise: bool,
+    /// The show's own web remote (phone, tablet) has a Surprise button.
+    pub remote_surprise: bool,
     /// Heading on the guest page.
     pub title: String,
     /// Keep a "Now playing: …" text layer on the output with the players' names.
@@ -108,6 +110,6 @@ impl QrStyle {
 
 impl Default for AudiencePlay {
     fn default() -> Self {
-        Self { enabled: false, turn_secs: 60, rest_secs: 0, players: 1, names_layer: 0, surface_page: None, place_pages: Vec::new(), columns: true, surprise: false, title: "Take the controls".into(), show_names: false, qr_style: QrStyle::default(), qr_caption: true, pad: PadSettings::default() }
+        Self { enabled: false, turn_secs: 60, rest_secs: 0, players: 1, names_layer: 0, surface_page: None, place_pages: Vec::new(), columns: true, surprise: false, remote_surprise: true, title: "Take the controls".into(), show_names: false, qr_style: QrStyle::default(), qr_caption: true, pad: PadSettings::default() }
     }
 }

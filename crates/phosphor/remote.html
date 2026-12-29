@@ -213,6 +213,7 @@ function render() {
   $('#bpm').textContent = state.bpm.toFixed(1) + ' bpm';
   const tb = $('#timing'); tb.textContent = { Now: 'Now', Beat: 'Beat', Bar: 'Bar' }[state.timing] || 'Now'; tb.classList.toggle('on', state.timing && state.timing !== 'Now');
   $('#autoshow').classList.toggle('on', !!state.autoshow);
+  $('#surprise').style.display = state.surprise === false ? 'none' : ''; $('#back').style.display = state.undo === false ? 'none' : '';
   $('#back').disabled = !state.surprised;
   setIfIdle($('#master'), state.master); $('#masterv').textContent = Math.round(state.master * 100) + '%';
   // Mixer strips (rebuilt only when the layer set changes).

@@ -61,7 +61,7 @@ pub(crate) fn network(ui: &mut egui::Ui, st: &mut State) {
         internet_row(ui, st);
         ui.separator();
         audience_play(ui, st);
-        let State { net, remote_password, require_password, .. } = &mut *st;
+        let State { net, remote_password, require_password, comp, .. } = &mut *st;
         ui.separator();
         crate::ui::heading_help(ui, format!("{} Phone / tablet remote", icon::DEVICE_MOBILE), "Scan with your phone or iPad camera: faders, clips, tap tempo and the selected layer's controls, synced both ways. On the phone, Share › Add to Home Screen keeps it as an app with Phosphor's icon, full screen.");
         ui.horizontal(|ui| {
@@ -72,6 +72,7 @@ pub(crate) fn network(ui: &mut egui::Ui, st: &mut State) {
         if *require_password && remote_password.is_empty() {
             ui.colored_label(WARN, "Type a password, or anyone can control.");
         }
+        crate::ui::toggle(ui, &mut comp.play.remote_surprise, "Surprise button on the remote").on_hover_text("Off: the remote has no Surprise button, so nobody changes every layer's look with one tap");
         let remote = net.remote_url();
         crate::ui::toolbar(ui, |ui| {
             qr_code(ui, &remote, 150.0);

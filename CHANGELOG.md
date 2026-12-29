@@ -5,12 +5,14 @@ What changed in each Phosphor release, newest first. Downloads are on the
 (Help › Check for Updates…).
 
 ## 0.5.98 (2026-12-29)
-Turning on "Outputs on their own thread" is safer, and several slices can share their effects.
+The countdown can run to midnight, and a Surprise can be taken back.
 
+- Live text: a Countdown can be set to 24:00. It reaches zero at midnight and stays there until the morning.
 - "Outputs on their own thread" could stop the graphics chip on some computers when it was turned on or off during a heavy show. Turning it on now leaves windows that are already open as they are. If a computer can't do it, Phosphor turns it off again, says so and draws the outputs the usual way.
 - Pick several slices in the Mapping Studio and their effects show in one list: a change goes to all of them. "Give all of them the effects of…" copies the first slice's effects to the rest.
 - Surprise can be taken back: Quick › Back to Before Surprise brings back the look from before it, also after several in a row. The same button is in the Session panel ("After a Surprise") and on the web remote ("Undo it").
 - Audience play: guests get the Surprise button only when you turn it on (new projects; saved projects stay as they are).
+- The phone remote's Surprise button can be switched off (Session panel, "Surprise button on the remote").
 - Cues: GO pressed after the last cue follows its Loop, as it does when the cue runs out by itself.
 - The Inputs panel no longer lists kinds of input this computer doesn't have.
 - Media: a folder that's missing is marked in orange, not green.

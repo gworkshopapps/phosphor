@@ -108,7 +108,8 @@ pub enum LiveText {
     Off,
     /// The time of day (HH:MM:SS).
     Clock,
-    /// Time left until a time of day (seconds since midnight), then 00:00.
+    /// Time left until a time of day (seconds since midnight), then 00:00. Midnight is 24:00 (or 00:00): it stays at
+    /// zero until the morning (`countdown`).
     Countdown(u32),
     /// Time since it was started (Restart sets it going from 0).
     Stopwatch,
@@ -132,7 +133,7 @@ impl LiveText {
         match self {
             LiveText::Off => None,
             LiveText::Clock => Some(format!("{:02}:{:02}:{:02}", tod / 3600, tod / 60 % 60, tod % 60)),
-            LiveText::Countdown(at) => Some(hms(if at > tod { (at - tod) as u64 } else { 0 })),
+            LiveText::Countdown(at) => Some(hms(countdown(at, tod) as u64)),
             LiveText::Stopwatch => Some(hms(running.max(0.0) as u64)),
             // These come from the project (`run_live_text`).
             LiveText::Code | LiveText::Read | LiveText::Headlines(_) | LiveText::Number(_) => None,
@@ -140,6 +141,18 @@ impl LiveText {
             LiveText::ClockAt(_) => None,
         }
     }
+}
+
+/// Midnight has passed until this time of day; from then on a countdown to it means the coming one.
+const MORNING: u32 = 6 * 3600;
+
+/// Seconds left to the time of day `at` at `tod`, 0 once it has passed.
+fn countdown(at: u32, tod: u32) -> u32 {
+    if at.is_multiple_of(86_400) {
+        // (The day turns over just as it's reached: `at` minus the time would start at 24 hours again.)
+        return if tod < MORNING { 0 } else { 86_400 - tod };
+    }
+    at.saturating_sub(tod)
 }
 
 impl LiveText {
@@ -345,6 +358,25 @@ mod text_tests {
         assert_eq!(LiveText::Off.words(0, 0.0), None);
         assert_eq!(LiveText::clock_at(23 * 3600, 2 * 3600), "01:00:00", "past midnight there");
         assert_eq!(LiveText::clock_at(3600, -5 * 3600), "20:00:00", "before midnight there");
+    }
+
+    /// Ticket #539: New Year's Eve. A countdown to midnight reaches zero at midnight and stays there.
+    #[test]
+    fn a_countdown_reaches_midnight() {
+        for at in [24 * 3600, 0] {
+            let shown = |h: u32, m: u32, s: u32| LiveText::Countdown(at).words(h * 3600 + m * 60 + s, 0.0).unwrap();
+            assert_eq!(shown(20, 0, 0), "04:00:00");
+            assert_eq!(shown(23, 0, 0), "01:00:00");
+            assert_eq!(shown(23, 59, 0), "01:00");
+            assert_eq!(shown(23, 59, 58), "00:02");
+            assert_eq!(shown(23, 59, 59), "00:01");
+            assert_eq!(shown(0, 0, 0), "00:00");
+            assert_eq!(shown(0, 0, 5), "00:00");
+            assert_eq!(shown(0, 30, 0), "00:00");
+            assert_eq!(shown(5, 59, 59), "00:00");
+            assert_eq!(shown(9, 0, 0), "15:00:00", "the coming midnight, from the morning on");
+        }
+        assert_eq!(LiveText::Countdown(23 * 3600 + 59 * 60).words(23 * 3600 + 58 * 60 + 50, 0.0).as_deref(), Some("00:10"));
     }
 
     #[test]
