@@ -38,14 +38,15 @@ pub fn note() {
     }
 }
 
-/// What this start does with the saved switch: (on, turned off because of a stall).
+/// What this start does with the saved switch: (on, the chip stopped last time). It's said whatever was saved: the
+/// settings are written every few minutes only, so a switch turned on just before the stall is saved as off.
 pub fn at_start(saved: bool) -> (bool, bool) {
     after(saved, path().as_deref())
 }
 
 fn after(saved: bool, file: Option<&Path>) -> (bool, bool) {
     let stalled = file.is_some_and(Path::exists);
-    (saved && !stalled, saved && stalled)
+    (saved && !stalled, stalled)
 }
 
 /// The settings hold the switch as it is now: the note has done its work.
@@ -75,7 +76,9 @@ mod tests {
         assert_eq!(after(true, Some(&file)), (true, false), "nothing happened: as it was left");
         std::fs::write(&file, "off").unwrap();
         assert_eq!(after(true, Some(&file)), (false, true), "off, and said");
-        assert_eq!(after(false, Some(&file)), (false, false), "it was off anyway: nothing to say");
+        assert_eq!(after(false, Some(&file)), (false, true), "turned on so lately that it wasn't saved: said too");
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(after(false, Some(&file)), (false, false), "nothing to say");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
