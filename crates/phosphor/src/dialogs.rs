@@ -1,6 +1,9 @@
 //! File dialogs that never pause the show. On macOS they open as sheets on the main window while
 //! rendering continues; the chosen paths arrive a frame later through `poll`.
 
+pub(crate) mod other_way;
+
+use other_way::{Ask, Kind};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -94,12 +97,14 @@ pub struct Dialogs {
     /// The system gave no file window (macOS handed back nothing for the open / save panel and the dialog library
     /// panicked: report 2026-11-25, Open then Save both did nothing). Taken by `take_failed` for a notice.
     failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The program showing the window asked another way, until it's in front (0: none).
+    behind: std::sync::Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl Default for Dialogs {
     fn default() -> Self {
         let (tx, rx) = channel();
-        Self { tx, rx, busy: false, failed: Default::default() }
+        Self { tx, rx, busy: false, failed: Default::default(), behind: Default::default() }
     }
 }
 
@@ -115,21 +120,34 @@ fn answered_too_fast(paths: usize, after: std::time::Duration) -> bool {
 
 impl Dialogs {
     /// Opens the dialog `make` builds. A dialog the system won't give (building or showing it panics) is noted in
-    /// `failed` and answers with no paths, so the next one can still open.
-    fn run<F>(&mut self, purpose: Purpose, make: impl FnOnce() -> F)
+    /// `failed` and answers with no paths, so the next one can still open. On the Mac it's first asked another way.
+    fn run<F>(&mut self, purpose: Purpose, ask: Ask, make: impl FnOnce() -> F)
     where
         F: std::future::Future<Output = Vec<PathBuf>> + Send + 'static,
     {
         if self.busy {
             return;
         }
-        let Ok(future) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make)) else {
-            self.failed.store(true, std::sync::atomic::Ordering::Relaxed);
-            return;
-        };
+        // (`PHOSPHOR_TEST_NO_PANEL=1`: as if the system gave none.)
+        let refused = std::env::var_os("PHOSPHOR_TEST_NO_PANEL").is_some();
+        let made = if refused { None } else { std::panic::catch_unwind(std::panic::AssertUnwindSafe(make)).ok() };
         self.busy = true;
         let tx = self.tx.clone();
         let failed = self.failed.clone();
+        let Some(future) = made else {
+            log::warn!("the system gave no file window: asking another way");
+            let behind = self.behind.clone();
+            std::thread::spawn(move || {
+                let started = |pid| behind.store(pid, std::sync::atomic::Ordering::Relaxed);
+                let paths = other_way::ask(&ask, started).unwrap_or_else(|| {
+                    failed.store(true, std::sync::atomic::Ordering::Relaxed);
+                    Vec::new()
+                });
+                behind.store(0, std::sync::atomic::Ordering::Relaxed);
+                let _ = tx.send((purpose, paths));
+            });
+            return;
+        };
         std::thread::spawn(move || {
             let asked = std::time::Instant::now();
             let paths = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pollster::block_on(future))).unwrap_or_else(|_| {
@@ -148,6 +166,16 @@ impl Dialogs {
         self.failed.swap(false, std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// (On this thread, for the second program's window.)
+    #[cfg(target_os = "macos")]
+    fn dialog_here(filter: &Option<(String, Vec<String>)>) -> rfd::FileDialog {
+        let d = rfd::FileDialog::new();
+        match filter {
+            Some((name, exts)) => d.add_filter(name, exts),
+            None => d,
+        }
+    }
+
     fn dialog_owned(filter: &Option<(String, Vec<String>)>) -> rfd::AsyncFileDialog {
         let d = rfd::AsyncFileDialog::new();
         match filter {
@@ -158,7 +186,7 @@ impl Dialogs {
 
     pub fn pick_file(&mut self, purpose: Purpose, filter: Option<(&str, &[&str])>) {
         let filter = filter.map(|(n, e)| (n.to_string(), e.iter().map(|e| e.to_string()).collect::<Vec<_>>()));
-        self.run(purpose, move || {
+        self.run(purpose, Ask { kind: Kind::File, filter: filter.clone() }, move || {
             let f = Self::dialog_owned(&filter).pick_file();
             async move { f.await.map(|h| vec![h.path().to_path_buf()]).unwrap_or_default() }
         });
@@ -166,14 +194,14 @@ impl Dialogs {
 
     pub fn pick_files(&mut self, purpose: Purpose, filter: Option<(&str, &[&str])>) {
         let filter = filter.map(|(n, e)| (n.to_string(), e.iter().map(|e| e.to_string()).collect::<Vec<_>>()));
-        self.run(purpose, move || {
+        self.run(purpose, Ask { kind: Kind::Files, filter: filter.clone() }, move || {
             let f = Self::dialog_owned(&filter).pick_files();
             async move { f.await.map(|v| v.iter().map(|h| h.path().to_path_buf()).collect()).unwrap_or_default() }
         });
     }
 
     pub fn pick_folder(&mut self, purpose: Purpose) {
-        self.run(purpose, || {
+        self.run(purpose, Ask { kind: Kind::Folder, filter: None }, || {
             let f = rfd::AsyncFileDialog::new().pick_folder();
             async move { f.await.map(|h| vec![h.path().to_path_buf()]).unwrap_or_default() }
         });
@@ -182,7 +210,8 @@ impl Dialogs {
     pub fn save_file(&mut self, purpose: Purpose, filter: (&str, &[&str]), name: &str) {
         let filter = Some((filter.0.to_string(), filter.1.iter().map(|e| e.to_string()).collect::<Vec<_>>()));
         let name = name.to_string();
-        self.run(purpose, move || {
+        let ask = Ask { kind: Kind::Save(name.clone()), filter: filter.clone() };
+        self.run(purpose, ask, move || {
             let f = Self::dialog_owned(&filter).set_file_name(name).save_file();
             async move { f.await.map(|h| vec![h.path().to_path_buf()]).unwrap_or_default() }
         });
@@ -190,6 +219,11 @@ impl Dialogs {
 
     /// Finished dialogs (canceled ones come back with no paths).
     pub fn poll(&mut self) -> Vec<(Purpose, Vec<PathBuf>)> {
+        let behind = self.behind.load(std::sync::atomic::Ordering::Relaxed);
+        if behind != 0 && other_way::to_front(behind) {
+            // (Only this one: another may have been asked for since.)
+            let _ = self.behind.compare_exchange(behind, 0, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
+        }
         let done: Vec<_> = self.rx.try_iter().collect();
         if !done.is_empty() {
             self.busy = false;

@@ -335,6 +335,12 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    // A file window for a running Phosphor that macOS gives none (dialogs/other_way.rs).
+    #[cfg(target_os = "macos")]
+    if args.get(1).map(String::as_str) == Some("--file-window") {
+        dialogs::other_way::main(&args[2..]);
+        return Ok(());
+    }
     // Converter crashes on odd third-party shaders are caught and skipped; keep them out of the log.
     // Everything else is also written to crash.log so problems can be diagnosed after the fact.
     let default_hook = std::panic::take_hook();
