@@ -4,6 +4,16 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.101 (2026-12-30)
+Calendar cues are ready for New Year's Eve: yearly events, moved evenings and the last day of a repeat run as the calendar says.
+
+- Cues from a calendar file (.ics): events that repeat every month or every year run each time, not only the first. Every second day or week, and "so many times", are followed too.
+- A single day taken out of a repeating event no longer starts its cue, and a day moved to another time starts it only at the new time.
+- A repeat that ends on a day, like December 31, runs on that day too.
+- In New Zealand and other places 13 or 14 hours ahead of UTC, calendar events ran a day late.
+- When the calendar file can't be reached for a moment (a network share or a cloud folder), its events stay known and the cues still start.
+- Mac: when macOS gives Phosphor no window to open or save a file, Phosphor opens one another way, so a show can be saved without a restart.
+
 ## 0.5.100 (2026-12-30)
 For New Year's Eve: a cue set to run daily at 24:00 runs at midnight, not an hour early.
 
