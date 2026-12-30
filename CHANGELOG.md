@@ -4,12 +4,9 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
-## 0.5.103 (2026-12-30)
-For Audience play with a big room on a Mac: update before the show. Everybody else can stay on 0.5.102.
+## 0.5.103 (not released yet)
 
-- On a Mac, about 100 phones in Audience play (fewer in a show with many clips) could use up all the files and connections macOS gives an app. Then clips could stop opening, and the phone remote and more guests were turned away. Phosphor now asks macOS for more room at the start: up to 255 phones fit.
-- While a turn clock runs, each phone gets its countdown once a second. Until now it got the whole show 20 times a second, which could slow down the Wi-Fi in a full room.
-- Good to know: phones that share one internet address, as on some guest Wi-Fi networks, still stop at 32.
+- While a turn clock runs in Audience play, each phone gets its countdown once a second. Until now it got the whole show 20 times a second, which could slow down the Wi-Fi in a full room.
 
 ## 0.5.102 (2026-12-30)
 For cues in shows you take to another computer, lasers, Audience play and shows that run by themselves: please update before your next show.

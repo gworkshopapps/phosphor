@@ -110,45 +110,8 @@ pub fn macos_at_least(major: u32, minor: u32) -> bool {
     macos_version() >= (major, minor)
 }
 
-/// Lets this program have more files and connections open at once. A Mac app starts with 256 in all; each phone in the
-/// audience takes two, so a room of about 100 left none for the next movie, the save or the operator's own remote.
-/// (1024 as on Linux, and no more: some system calls can't take a number above it.) Returns how many it may have now.
-#[cfg(unix)]
-pub fn allow_more_files() -> u64 {
-    const FILES: [libc::rlim_t; 3] = [1024, 768, 512];
-    let mut l = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-    // SAFETY: both calls only read or fill the struct we own.
-    unsafe {
-        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut l) != 0 {
-            return 0;
-        }
-        // (Refused: the next smaller number, else it goes on with what it has.)
-        for n in FILES.into_iter().map(|n| n.min(l.rlim_max)).filter(|n| *n > l.rlim_cur) {
-            let more = libc::rlimit { rlim_cur: n, rlim_max: l.rlim_max };
-            if libc::setrlimit(libc::RLIMIT_NOFILE, &more) == 0 {
-                l = more;
-                break;
-            }
-        }
-    }
-    l.rlim_cur as u64
-}
-
 #[cfg(test)]
 mod tests {
-    /// A full audience (256 connections, two files each) and a show's own files fit.
-    #[cfg(unix)]
-    #[test]
-    fn a_full_room_leaves_files_for_the_show() {
-        assert!(super::allow_more_files() >= 1024);
-        let many: Vec<_> = (0..600).map_while(|_| std::fs::File::open("/dev/null").ok()).collect();
-        assert_eq!(many.len(), 600);
-        // The programs it starts (FFmpeg for recording and streams) get the same.
-        let theirs = super::command("sh").args(["-c", "ulimit -n"]).output().unwrap();
-        let theirs = String::from_utf8_lossy(&theirs.stdout).trim().to_string();
-        assert!(theirs == "unlimited" || theirs.parse::<u64>().unwrap() >= 1024, "{theirs}");
-    }
-
     #[test]
     fn versions_are_read() {
         assert_eq!(super::parse_version("10.15.7"), (10, 15));
