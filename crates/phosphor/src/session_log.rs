@@ -104,6 +104,9 @@ pub fn init(to_file: bool) {
     b.target(env_logger::Target::Pipe(Box::new(Tee(Mutex::new(file))))).format_timestamp_secs();
     let _ = b.try_init();
     log::info!("Phosphor {} on {} {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH);
+    // (Windows are drawn and closed in different ways on the two: reports #543 to #545 didn't say which it was.)
+    #[cfg(target_os = "linux")]
+    log::info!("desktop: {}, {}", if ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"].iter().any(|v| std::env::var_os(v).is_some_and(|x| !x.is_empty())) { "Wayland" } else { "X11" }, std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_else(|_| "unknown".into()));
 }
 
 #[cfg(test)]

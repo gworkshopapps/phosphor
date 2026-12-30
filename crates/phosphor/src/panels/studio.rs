@@ -398,13 +398,21 @@ fn apply(ctx: &egui::Context, st: &mut State, action: Option<TreeAction>, canvas
         Some(TreeAction::SwitchLayout(_)) => {}
         Some(TreeAction::DuplicateGroup(oid, gid)) => {
             let mut next = st.comp.next_id;
+            let mut layout = None;
             if let Some(o) = st.comp.output_mut(oid) {
-                o.mapping.duplicate_group(gid, &mut || {
+                let copy = o.mapping.duplicate_group(gid, &mut || {
                     next += 1;
                     next - 1
                 });
+                layout = copy.filter(|c| o.mapping.group(*c).is_some_and(|g| g.layout));
             }
             st.comp.next_id = next;
+            // The copy is the one to work on now: new slices go into it, and nothing of the old one stays picked.
+            if layout.is_some() {
+                super::slice_tree::set_into(ctx, layout);
+                super::mapping_points::select_slices(ctx, &mut st.selected_surface, Vec::new());
+                st.selected_surface = None;
+            }
         }
         None => {}
     }

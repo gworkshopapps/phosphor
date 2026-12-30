@@ -1891,6 +1891,10 @@ impl PhosphorApp {
 impl eframe::App for PhosphorApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.bench_input(ctx, raw);
+        #[cfg(any(unix, windows))]
+        if raw.events.iter().any(|e| matches!(e, egui::Event::PointerButton { .. } | egui::Event::Key { .. } | egui::Event::Touch { .. })) {
+            crate::crash_signals::input();
+        }
         // A row of the Keyboard Shortcuts window waiting for its keys takes every key press.
         if raw.viewport_id == egui::ViewportId::ROOT {
             crate::menu::keys::capture(raw);

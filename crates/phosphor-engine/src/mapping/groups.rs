@@ -293,6 +293,13 @@ impl Mapping {
             m.attached = m.attached.map(|a| slice_ids.get(&a).copied().unwrap_or(a));
             self.masks.push(m);
         }
+        // A layout's copy takes its place, so what's on the output stays as it was: with both showing, every slice was
+        // drawn twice and changes to the copy were made on top of the old arrangement (ticket #521).
+        if top.layout
+            && let Some(g) = self.groups.iter_mut().find(|g| g.id == id)
+        {
+            g.opacity = 0.0;
+        }
         Some(ids[&id])
     }
 }
@@ -317,6 +324,32 @@ mod tests {
         // Dropped on itself: nothing moves.
         m.move_next_to(&[1], 1);
         assert_eq!(m.surfaces.len(), 3);
+    }
+
+    #[test]
+    fn a_layouts_copy_shows_in_its_place() {
+        let mut m = three();
+        m.enabled = true;
+        m.add_layout(10);
+        m.add_layout(11);
+        let mut next = 100;
+        let mut fresh = || {
+            next += 1;
+            next
+        };
+        let copy = m.duplicate_group(10, &mut fresh).unwrap();
+        assert_eq!((m.group(10).unwrap().opacity, m.group(copy).unwrap().opacity), (0.0, 1.0));
+        assert_eq!(m.current_layout(), Some(copy));
+        assert_eq!(m.shown().count(), 3, "every slice is drawn once");
+        // One that isn't showing: its copy isn't either.
+        let copy = m.duplicate_group(11, &mut fresh).unwrap();
+        assert_eq!(m.group(copy).unwrap().opacity, 0.0);
+        // A plain group's copy leaves the group alone.
+        let mut m = three();
+        m.enabled = true;
+        assert!(m.group_slices(20, &[1, 2]));
+        m.duplicate_group(20, &mut fresh).unwrap();
+        assert_eq!((m.group(20).unwrap().opacity, m.shown().count()), (1.0, 5));
     }
 
     fn three() -> Mapping {

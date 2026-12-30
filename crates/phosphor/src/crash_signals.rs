@@ -45,6 +45,15 @@ pub fn slow_frame(ms: u64) {
     SLOW_AT.store(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()), Ordering::Relaxed);
 }
 
+/// The last click, touch or key in a Phosphor window (unix seconds, 0 = none yet): an end from outside says how long
+/// before it that was, so a window still in use is told from one somebody had stopped trying (report #545).
+static LAST_INPUT: AtomicU64 = AtomicU64::new(0);
+
+/// Somebody clicked, touched or pressed a key.
+pub fn input() {
+    LAST_INPUT.store(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()), Ordering::Relaxed);
+}
+
 /// A frame was drawn (called with the heartbeat, about once a second).
 pub fn frame() {
     LAST_FRAME.store(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()), Ordering::Relaxed);
@@ -196,6 +205,11 @@ extern "C" fn on_signal(signal: libc::c_int) {
             let n = slow_line(&mut line, SLOW_MS.load(Ordering::Relaxed), now.saturating_sub(slow_at));
             write(fd, &line[..n]);
         }
+        let input = LAST_INPUT.load(Ordering::Relaxed);
+        if !crash && input != 0 {
+            let n = input_line(&mut line, now.saturating_sub(input));
+            write(fd, &line[..n]);
+        }
         // Which thread it was goes in before the stack is read: worth knowing even when reading the stack fails, and
         // reading it can itself crash (a second SIGSEGV ends the process at once: HANDLING is already set).
         write(fd, format!("  {}: ", thread_words(on_main_thread())).as_bytes());
@@ -259,6 +273,14 @@ fn frame_line(out: &mut [u8], ago: u64) -> usize {
     let mut digits = [0u8; 20];
     let d = number(&mut digits, ago);
     put(out, &[b"  last frame: ", &digits[d..], b" s before the end\n"])
+}
+
+/// "  last click or key: 4 s before the end\n" into `out`, without asking for memory. Returns its length.
+#[cfg(any(unix, test))]
+fn input_line(out: &mut [u8], ago: u64) -> usize {
+    let mut digits = [0u8; 20];
+    let d = number(&mut digits, ago);
+    put(out, &[b"  last click or key: ", &digits[d..], b" s before the end\n"])
 }
 
 /// "  a frame took 3128 ms, 4 s before the end\n" into `out`, without asking for memory. Returns its length.
@@ -350,6 +372,8 @@ mod tests {
         assert_eq!(std::str::from_utf8(&out[..n]).unwrap(), "  last frame: 21 s before the end\n");
         let n = slow_line(&mut out, 3128, 4);
         assert_eq!(std::str::from_utf8(&out[..n]).unwrap(), "  a frame took 3128 ms, 4 s before the end\n");
+        let n = input_line(&mut out, 9);
+        assert_eq!(std::str::from_utf8(&out[..n]).unwrap(), "  last click or key: 9 s before the end\n");
         assert_eq!(thread_words(Some(true)), "main thread at");
     }
 
@@ -392,6 +416,7 @@ mod tests {
         let Some(log) = std::env::var_os("PHOSPHOR_TEST_CRASH_LOG") else { return };
         install(std::path::Path::new(&log));
         frame();
+        input();
         slow_frame(3128);
         let signal = if std::env::var_os("PHOSPHOR_TEST_CRASH_TERM").is_some() { libc::SIGTERM } else { libc::SIGSEGV };
         // SAFETY: sending this test process a signal: it is meant to end here.
@@ -461,6 +486,7 @@ mod tests {
             assert_eq!(text.contains("\n  last frame: "), frame, "log: {text}");
             // A very long frame just before an end from outside is in the report too (never for a crash).
             assert_eq!(text.contains("\n  a frame took 3128 ms, "), frame, "log: {text}");
+            assert_eq!(text.contains("\n  last click or key: "), frame, "log: {text}");
         }
     }
 }

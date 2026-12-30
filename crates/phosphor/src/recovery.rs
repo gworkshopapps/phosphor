@@ -1281,6 +1281,7 @@ mod tests {
         assert!(only_live_ends(live));
         assert!(only_live_ends(&format!("{live}{live}")));
         // Frames had stopped: someone gave up on a stuck window, which is worth a report.
+        assert!(only_live_ends("[100] ended by SIGTERM (told to end from outside, not by quitting)\n  last frame: 1 s before the end\n  last click or key: 4 s before the end\n  main thread at: a < b\n"));
         assert!(!only_live_ends("[100] ended by SIGTERM (told to end from outside, not by quitting)\n  last frame: 21 s before the end\n"));
         // No frame line, a crash beside it, or nothing new at all: reported as before.
         assert!(!only_live_ends("[100] ended by SIGTERM (told to end from outside, not by quitting)\n  main thread at: a\n"));
