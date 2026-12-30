@@ -1,6 +1,7 @@
 //! Calendar schedules (MadMapper's Calendar Scheduler): an `.ics` file's events start the cues with the same name.
-//! Events can repeat daily or weekly (RRULE FREQ=DAILY / WEEKLY, BYDAY, UNTIL). Times are compared as local
-//! wall-clock seconds; a time ending in Z (UTC) is moved to local time.
+//! Events can repeat daily, weekly, monthly or yearly (RRULE FREQ, INTERVAL, BYDAY for weeks, UNTIL, COUNT), and single
+//! days can be taken out or moved (EXDATE, RECURRENCE-ID). Times are compared as local wall-clock seconds; a time ending
+//! in Z (UTC) is moved to local time.
 
 /// One event: when it first starts (local wall-clock seconds since 1970), its title, how it repeats.
 #[derive(Clone, Debug, PartialEq)]
@@ -8,8 +9,14 @@ pub struct Event {
     pub start: i64,
     pub title: String,
     pub repeat: Repeat,
+    /// Every so many days / weeks / months / years (1 = each).
+    pub every: i64,
     /// Repeats stop after this (local seconds), if set.
     pub until: Option<i64>,
+    /// Only so many times, if set.
+    pub count: Option<i64>,
+    /// Single times taken out, called off or moved (local seconds).
+    pub skip: Vec<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -18,6 +25,10 @@ pub enum Repeat {
     Daily,
     /// On these weekdays (0 = Sunday); empty = the start's own weekday.
     Weekly(Vec<u8>),
+    /// On the start's day of the month.
+    Monthly,
+    /// On the start's date.
+    Yearly,
 }
 
 /// Days since 1970-01-01 for a date (Howard Hinnant's algorithm).
@@ -28,6 +39,18 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe - 719_468
+}
+
+/// Days since 1970-01-01 → year, month, day (the other way round).
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, doy - (153 * mp + 2) / 5 + 1)
 }
 
 fn weekday(days: i64) -> u8 {
@@ -42,10 +65,11 @@ fn parse_time(v: &str, utc_offset: i64) -> Option<i64> {
     if date.len() < 8 {
         return None;
     }
-    let num = |s: &str| s.parse::<i64>().ok();
-    let days = days_from_civil(num(&date[0..4])?, num(&date[4..6])?, num(&date[6..8])?);
+    // (By `get`: a damaged file may hold any letters here.)
+    let num = |s: Option<&str>| s?.parse::<i64>().ok();
+    let days = days_from_civil(num(date.get(0..4))?, num(date.get(4..6))?, num(date.get(6..8))?);
     let t = time.trim_end_matches('Z');
-    let secs = if t.len() >= 6 { num(&t[0..2])? * 3600 + num(&t[2..4])? * 60 + num(&t[4..6])? } else { 0 };
+    let secs = if t.len() >= 6 { num(t.get(0..2))? * 3600 + num(t.get(2..4))? * 60 + num(t.get(4..6))? } else { 0 };
     let at = days * 86_400 + secs;
     Some(if time.ends_with('Z') { at + utc_offset } else { at })
 }
@@ -55,6 +79,24 @@ fn parse_time(v: &str, utc_offset: i64) -> Option<i64> {
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn utc_seconds(v: &str) -> Option<i64> {
     parse_time(v, 0)
+}
+
+/// The events of an .ics file on disk (`parse`); an error when the file can't be read right now.
+pub fn read(path: &std::path::Path, utc_offset: i64) -> std::io::Result<Vec<Event>> {
+    Ok(parse(&String::from_utf8_lossy(&std::fs::read(path)?), utc_offset))
+}
+
+/// What a VEVENT said, until its END.
+#[derive(Default)]
+struct Raw {
+    start: Option<i64>,
+    title: String,
+    rule: String,
+    uid: String,
+    /// The time this one stands for: a single day of a repeating event that was changed.
+    instead_of: Option<String>,
+    skip: Vec<String>,
+    cancelled: bool,
 }
 
 /// The events in an .ics file. `utc_offset` = local time minus UTC, in seconds (for times written in UTC).
@@ -67,57 +109,86 @@ pub fn parse(text: &str, utc_offset: i64) -> Vec<Event> {
             _ => lines.push(l.trim_end_matches('\r').to_string()),
         }
     }
-    let mut out = Vec::new();
-    let mut cur: Option<(Option<i64>, String, Repeat, Option<i64>)> = None;
+    let mut raws: Vec<Raw> = Vec::new();
+    let mut cur: Option<Raw> = None;
     for l in &lines {
-        let (key, value) = match l.split_once(':') {
-            Some(kv) => kv,
-            None => continue,
-        };
+        let Some((key, value)) = l.split_once(':') else { continue };
         let name = key.split(';').next().unwrap_or("");
         match (name, cur.as_mut()) {
-            ("BEGIN", _) if value == "VEVENT" => cur = Some((None, String::new(), Repeat::Once, None)),
-            ("END", Some(_)) if value == "VEVENT" => {
-                if let Some((Some(start), title, repeat, until)) = cur.take()
-                    && !title.is_empty()
-                {
-                    out.push(Event { start, title, repeat, until });
-                }
-            }
+            ("BEGIN", _) if value == "VEVENT" => cur = Some(Raw::default()),
+            ("END", Some(_)) if value == "VEVENT" => raws.extend(cur.take()),
             // All-day events (VALUE=DATE) have no time to start a cue at: skipped.
-            ("DTSTART", Some(e)) if !key.contains("VALUE=DATE") || key.contains("DATE-TIME") => e.0 = parse_time(value, utc_offset),
-            ("SUMMARY", Some(e)) => e.1 = value.replace("\\,", ",").replace("\\;", ";").trim().to_string(),
-            ("RRULE", Some(e)) => {
-                let part = |k: &str| value.split(';').find_map(|p| p.strip_prefix(k)).map(str::to_string);
-                e.2 = match part("FREQ=").as_deref() {
-                    Some("DAILY") => Repeat::Daily,
-                    Some("WEEKLY") => Repeat::Weekly(part("BYDAY=").map_or(Vec::new(), |d| {
-                        d.split(',').filter_map(|w| ["SU", "MO", "TU", "WE", "TH", "FR", "SA"].iter().position(|x| w.ends_with(x)).map(|i| i as u8)).collect()
-                    })),
-                    _ => Repeat::Once,
-                };
-                e.3 = part("UNTIL=").and_then(|u| parse_time(&u, utc_offset));
-            }
+            ("DTSTART", Some(e)) if !key.contains("VALUE=DATE") || key.contains("DATE-TIME") => e.start = parse_time(value, utc_offset),
+            ("SUMMARY", Some(e)) => e.title = value.replace("\\,", ",").replace("\\;", ";").trim().to_string(),
+            ("RRULE", Some(e)) => e.rule = value.to_string(),
+            ("UID", Some(e)) => e.uid = value.to_string(),
+            ("RECURRENCE-ID", Some(e)) => e.instead_of = Some(value.to_string()),
+            ("EXDATE", Some(e)) => e.skip.extend(value.split(',').map(str::to_string)),
+            ("STATUS", Some(e)) => e.cancelled = value.trim().eq_ignore_ascii_case("CANCELLED"),
             _ => {}
         }
     }
-    out
+    raws.iter()
+        .filter(|r| !r.cancelled && !r.title.is_empty())
+        .filter_map(|r| {
+            let start = r.start?;
+            let part = |k: &str| r.rule.split(';').find_map(|p| p.strip_prefix(k));
+            let number = |k: &str| part(k).and_then(|n| n.trim().parse::<i64>().ok()).filter(|n| *n > 0);
+            let by_day = part("BYDAY=");
+            let repeat = match part("FREQ=") {
+                Some("DAILY") => Repeat::Daily,
+                Some("WEEKLY") => Repeat::Weekly(by_day.map_or(Vec::new(), |d| {
+                    d.split(',').filter_map(|w| ["SU", "MO", "TU", "WE", "TH", "FR", "SA"].iter().position(|x| w.ends_with(x)).map(|i| i as u8)).collect()
+                })),
+                // ("The last Saturday" isn't understood: such an event starts once, on its own day.)
+                Some("MONTHLY") if by_day.is_none() => Repeat::Monthly,
+                Some("YEARLY") if by_day.is_none() => Repeat::Yearly,
+                _ => Repeat::Once,
+            };
+            // A day without a time: all of it for the end, the event's own time for a day taken out.
+            let until = part("UNTIL=").and_then(|u| Some(parse_time(u, utc_offset)? + if u.contains('T') { 0 } else { 86_399 }));
+            let skipped = |v: &String| Some(parse_time(v, utc_offset)? + if v.contains('T') { 0 } else { start.rem_euclid(86_400) });
+            let mut skip: Vec<i64> = r.skip.iter().filter_map(skipped).collect();
+            if r.instead_of.is_none() && !r.uid.is_empty() {
+                skip.extend(raws.iter().filter(|o| o.uid == r.uid).filter_map(|o| skipped(o.instead_of.as_ref()?)));
+            }
+            Some(Event { start, title: r.title.clone(), repeat, every: number("INTERVAL=").unwrap_or(1), until, count: number("COUNT="), skip })
+        })
+        .collect()
 }
 
 impl Event {
     /// Does it start in (`prev`, `now`] (local seconds)? Repeats are checked for today and yesterday.
     pub fn starts_between(&self, prev: i64, now: i64) -> bool {
-        let hit = |t: i64| t > prev && t <= now && t >= self.start && self.until.is_none_or(|u| t <= u);
         let tod = self.start.rem_euclid(86_400);
         let today = now.div_euclid(86_400);
-        match &self.repeat {
-            Repeat::Once => hit(self.start),
-            Repeat::Daily => [today, today - 1].iter().any(|d| hit(d * 86_400 + tod)),
-            Repeat::Weekly(days) => {
-                let days: Vec<u8> = if days.is_empty() { vec![weekday(self.start.div_euclid(86_400))] } else { days.clone() };
-                [today, today - 1].iter().any(|d| days.contains(&weekday(*d)) && hit(d * 86_400 + tod))
+        [today, today - 1].iter().any(|day| {
+            let t = day * 86_400 + tod;
+            t > prev && t <= now && self.until.is_none_or(|u| t <= u) && self.on(*day) && !self.skip.contains(&t) && self.count.is_none_or(|n| self.times_until(*day) <= n)
+        })
+    }
+
+    /// Is this one of its days (days since 1970)?
+    fn on(&self, day: i64) -> bool {
+        let first = self.start.div_euclid(86_400);
+        let (y, m, d) = civil_from_days(day);
+        let (y0, m0, d0) = civil_from_days(first);
+        let nth = |n: i64| n % self.every == 0;
+        // (Weeks start on Monday; day 0 was a Thursday.)
+        let week = |day: i64| (day + 3).div_euclid(7);
+        day >= first
+            && match &self.repeat {
+                Repeat::Once => day == first,
+                Repeat::Daily => nth(day - first),
+                Repeat::Weekly(days) => nth(week(day) - week(first)) && if days.is_empty() { weekday(day) == weekday(first) } else { days.contains(&weekday(day)) },
+                Repeat::Monthly => d == d0 && nth((y - y0) * 12 + m - m0),
+                Repeat::Yearly => (m, d) == (m0, d0) && nth(y - y0),
             }
-        }
+    }
+
+    /// How many of its days have come up to and with `day`.
+    fn times_until(&self, day: i64) -> i64 {
+        (self.start.div_euclid(86_400)..=day).filter(|d| self.on(*d)).count() as i64
     }
 }
 
@@ -150,5 +221,64 @@ mod tests {
         assert!(!ev[1].starts_between(at(25, 2) - 5, at(25, 2)), "not Sunday");
         // 12:00 UTC at UTC+1 = 13:00 local.
         assert!(ev[2].starts_between(at(24, 13) - 1, at(24, 13)));
+    }
+
+    /// Do the events start at this time on this day?
+    fn starts(events: &[Event], y: i64, m: i64, d: i64, h: i64) -> Vec<&str> {
+        let t = days_from_civil(y, m, d) * 86_400 + h * 3600;
+        events.iter().filter(|e| e.starts_between(t - 1, t)).map(|e| e.title.as_str()).collect()
+    }
+
+    fn event(lines: &str) -> Vec<Event> {
+        parse(&format!("BEGIN:VEVENT\nSUMMARY:Cue\n{lines}\nEND:VEVENT\n"), 0)
+    }
+
+    #[test]
+    fn a_yearly_event_runs_every_year() {
+        let ev = event("DTSTART:20230101T000000\nRRULE:FREQ=YEARLY");
+        assert_eq!(starts(&ev, 2027, 1, 1, 0).len(), 1, "midnight on January 1");
+        assert!(starts(&ev, 2027, 1, 2, 0).is_empty());
+        assert!(starts(&ev, 2022, 1, 1, 0).is_empty(), "not before it began");
+        let ev = event("DTSTART:20261031T220000\nRRULE:FREQ=MONTHLY");
+        assert_eq!(starts(&ev, 2026, 12, 31, 22).len(), 1);
+        assert!(starts(&ev, 2026, 12, 30, 22).is_empty());
+        let ev = event("DTSTART:20261031T220000\nRRULE:FREQ=MONTHLY;BYDAY=-1SA");
+        assert!(starts(&ev, 2026, 12, 31, 22).is_empty(), "the last Saturday isn't the 31st: only its own day");
+    }
+
+    #[test]
+    fn until_a_day_means_that_day_too() {
+        let ev = event("DTSTART:20261201T200000\nRRULE:FREQ=DAILY;UNTIL=20261231");
+        assert_eq!(starts(&ev, 2026, 12, 31, 20).len(), 1);
+        assert!(starts(&ev, 2027, 1, 1, 20).is_empty());
+    }
+
+    #[test]
+    fn every_second_time_and_so_many_times() {
+        let ev = event("DTSTART:20261230T200000\nRRULE:FREQ=DAILY;INTERVAL=2");
+        assert!(starts(&ev, 2026, 12, 31, 20).is_empty());
+        assert_eq!(starts(&ev, 2027, 1, 1, 20).len(), 1);
+        // Thursdays every other week, over the new year (weeks start on Monday).
+        let ev = event("DTSTART:20261224T200000\nRRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TH");
+        assert!(starts(&ev, 2026, 12, 31, 20).is_empty());
+        assert_eq!(starts(&ev, 2027, 1, 7, 20).len(), 1);
+        let ev = event("DTSTART:20261229T200000\nRRULE:FREQ=DAILY;COUNT=2");
+        assert_eq!(starts(&ev, 2026, 12, 30, 20).len(), 1);
+        assert!(starts(&ev, 2026, 12, 31, 20).is_empty());
+    }
+
+    #[test]
+    fn a_day_taken_out_or_moved_doesnt_run_at_the_old_time() {
+        let ev = event("DTSTART:20261201T200000\nRRULE:FREQ=DAILY\nEXDATE;TZID=Europe/Paris:20261224T200000,20261231T200000");
+        assert!(starts(&ev, 2026, 12, 31, 20).is_empty());
+        assert_eq!(starts(&ev, 2026, 12, 30, 20).len(), 1);
+        let moved = "BEGIN:VEVENT\nUID:a1\nSUMMARY:Doors\nDTSTART:20261201T200000\nRRULE:FREQ=DAILY\nEND:VEVENT\n\
+            BEGIN:VEVENT\nUID:a1\nRECURRENCE-ID:20261231T200000\nSUMMARY:Doors\nDTSTART:20261231T210000\nEND:VEVENT\n\
+            BEGIN:VEVENT\nUID:a1\nRECURRENCE-ID:20261225T200000\nSTATUS:CANCELLED\nSUMMARY:Doors\nDTSTART:20261225T200000\nEND:VEVENT\n";
+        let ev = parse(moved, 0);
+        assert!(starts(&ev, 2026, 12, 31, 20).is_empty());
+        assert_eq!(starts(&ev, 2026, 12, 31, 21), ["Doors"]);
+        assert!(starts(&ev, 2026, 12, 25, 20).is_empty(), "called off");
+        assert_eq!(starts(&ev, 2026, 12, 30, 20), ["Doors"]);
     }
 }

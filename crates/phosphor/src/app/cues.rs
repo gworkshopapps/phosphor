@@ -42,6 +42,17 @@ impl CueRun {
     pub fn project_opened(&mut self) {
         *self = CueRun { last_input: self.last_input, ..Default::default() };
     }
+
+    /// The calendar file read again. One that can't be read right now (a share or a cloud folder that's gone for a
+    /// moment) leaves the events known so far, and the time looked at so far stays: nothing due meanwhile is missed.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn calendar_read(&mut self, look: CalendarLook, local: i64) {
+        let (path, changed, Some(events)) = look else { return };
+        if self.calendar.as_ref().is_none_or(|(p, _, _)| *p != path) {
+            self.calendar_prev = local;
+        }
+        self.calendar = Some((path, changed, events));
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -168,11 +179,7 @@ impl State {
         match self.cue_run.calendar_look.as_ref().map(|rx| rx.try_recv()) {
             Some(Ok(look)) => {
                 self.cue_run.calendar_look = None;
-                if let (p, changed, Some(events)) = look {
-                    self.cue_run.calendar = Some((p, changed, events));
-                    self.cue_run.calendar_prev = crate::calendar::local_now().0;
-                    return;
-                }
+                self.cue_run.calendar_read(look, crate::calendar::local_now().0);
             }
             Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => self.cue_run.calendar_look = None,
             _ => {}
@@ -191,7 +198,7 @@ impl State {
                 .name("calendar-file".into())
                 .spawn(move || {
                     let changed = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
-                    let events = (known != Some(changed)).then(|| std::fs::read_to_string(&file).map(|t| crate::calendar::parse(&t, offset)).unwrap_or_default());
+                    let events = (known != Some(changed)).then(|| crate::calendar::read(std::path::Path::new(&file), offset).ok()).flatten();
                     let _ = tx.send((file, changed, events));
                 })
                 .is_ok()
@@ -398,6 +405,21 @@ mod run_tests {
         assert_eq!(run.current, None);
         assert!(run.fade.is_none());
         assert_eq!(run.last_input, 12.5, "the idle clock carries on, or the idle cue would fire at once");
+    }
+
+    #[test]
+    fn a_calendar_file_gone_for_a_moment_keeps_its_events() {
+        let events = |title: &str| Some(crate::calendar::parse(&format!("BEGIN:VEVENT\nDTSTART:20261231T235900\nSUMMARY:{title}\nEND:VEVENT"), 0));
+        let mut run = super::CueRun::default();
+        run.calendar_read(("show.ics".into(), Some(web_time::UNIX_EPOCH), events("Midnight")), 100);
+        assert_eq!(run.calendar_prev, 100);
+        run.calendar_read(("show.ics".into(), None, None), 105);
+        let title = |run: &super::CueRun| run.calendar.as_ref().unwrap().2[0].title.clone();
+        assert_eq!((title(&run).as_str(), run.calendar_prev), ("Midnight", 100), "the file couldn't be read");
+        run.calendar_read(("show.ics".into(), Some(web_time::SystemTime::now()), events("New")), 106);
+        assert_eq!((title(&run).as_str(), run.calendar_prev), ("New", 100), "changed: nothing due meanwhile is skipped");
+        run.calendar_read(("other.ics".into(), None, events("Other")), 200);
+        assert_eq!(run.calendar_prev, 200, "another calendar starts from now");
     }
 }
 
