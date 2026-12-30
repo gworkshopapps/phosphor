@@ -31,6 +31,15 @@ pub fn kind(path: &std::path::Path) -> Opened {
     }
 }
 
+/// The file Phosphor was started with: a double-click in Explorer or a Linux file manager gives it as the first word of
+/// the command line (`args` with the program itself first).
+pub fn started_with(mut args: impl Iterator<Item = String>) -> Opened {
+    match args.nth(1).filter(|a| !a.starts_with("--")) {
+        Some(a) => kind(std::path::Path::new(&a)),
+        None => Opened::Other,
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub fn install() {
     use objc2::runtime::{AnyClass, AnyObject, Sel};
@@ -88,5 +97,14 @@ mod tests {
         assert_eq!(kind(std::path::Path::new("/a/Show.PHOSPHOR")), Opened::Project("/a/Show.PHOSPHOR".into()));
         assert_eq!(kind(std::path::Path::new("/a/Show.phosphorpack")), Opened::Pack("/a/Show.phosphorpack".into()));
         assert_eq!(kind(std::path::Path::new("/a/clip.mov")), Opened::Other);
+    }
+
+    #[test]
+    fn the_file_it_was_started_with() {
+        let started = |args: &[&str]| started_with(args.iter().map(|a| a.to_string()));
+        assert_eq!(started(&["Phosphor.exe", "C:/My show.phosphor"]), Opened::Project("C:/My show.phosphor".into()));
+        assert_eq!(started(&["phosphor", "/a/Show.phosphorpack"]), Opened::Pack("/a/Show.phosphorpack".into()));
+        assert_eq!(started(&["phosphor"]), Opened::Other);
+        assert_eq!(started(&["phosphor", "--bench", "/a/Show.phosphor"]), Opened::Other);
     }
 }

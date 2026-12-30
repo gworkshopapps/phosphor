@@ -7,7 +7,7 @@ use objc2::rc::{Retained, WeakId};
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{declare_class, msg_send_id, mutability, sel, ClassType, DeclaredClass};
 use objc2_app_kit::{
-    NSApplication, NSCursor, NSEvent, NSEventPhase, NSResponder, NSTextInputClient,
+    NSApplication, NSCursor, NSEvent, NSEventPhase, NSEventType, NSResponder, NSTextInputClient,
     NSTrackingRectTag, NSView, NSViewFrameDidChangeNotification,
 };
 use objc2_foundation::{
@@ -1062,6 +1062,13 @@ impl WinitView {
         let window_point = unsafe { event.locationInWindow() };
         let view_point = self.convertPoint_fromView(window_point, None);
         let frame = self.frame();
+        // PHOSPHOR PATCH: letting go of a button always comes with its place. (egui-winit drops a release while it
+        // knows no place for the mouse, after `CursorLeft`: the button then stayed down and the click never happened.
+        // Found by the click sweep, 2026-12-29.)
+        let letting_go = matches!(
+            unsafe { event.r#type() },
+            NSEventType::LeftMouseUp | NSEventType::RightMouseUp | NSEventType::OtherMouseUp
+        );
 
         if view_point.x.is_sign_negative()
             || view_point.y.is_sign_negative()
@@ -1069,7 +1076,7 @@ impl WinitView {
             || view_point.y > frame.size.height
         {
             let mouse_buttons_down = unsafe { NSEvent::pressedMouseButtons() };
-            if mouse_buttons_down == 0 {
+            if mouse_buttons_down == 0 && !letting_go {
                 // Point is outside of the client area (view) and no buttons are pressed
                 return;
             }

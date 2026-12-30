@@ -698,22 +698,28 @@ impl PhosphorApp {
         if app.bench.is_none() && !library_default_done && !super::areas::library_open(&app.dock) {
             app.toggle_library();
         }
-        // A project double-clicked in Explorer (Windows installs associate .phosphor) or given on the command line.
-        if app.bench.is_none()
-            && let Some(path) = std::env::args().nth(1).filter(|a| !a.starts_with("--") && a.to_lowercase().ends_with(".phosphor"))
-        {
-            // (Just opened from its file as the last project: once is enough, and what was said about it stays.)
-            if app.state.opened == 0 || app.state.project_path.as_deref() != Some(path.as_str()) {
-                // (Work brought back after a crash, not saved yet: asked first.)
-                app.guard(&cc.egui_ctx, super::guard::Guarded::OpenFile(path, false));
-            }
-        }
-        // A packed show the same way: asks where to unpack it.
+        // A project or packed show double-clicked in Explorer (Windows installs associate them), a Linux file manager or
+        // given on the command line. The Projects window, open at the start, doesn't lie over it (it did, and Save
+        // waited for it: found 2026-12-29; the Mac's double-click comes through `handle_opened_files`).
         #[cfg(not(target_arch = "wasm32"))]
-        if app.bench.is_none()
-            && let Some(path) = std::env::args().nth(1).filter(|a| !a.starts_with("--") && crate::pack::is_pack(std::path::Path::new(a)))
-        {
-            crate::panels::open_pack(&mut app.state, std::path::PathBuf::from(path));
+        if app.bench.is_none() {
+            match crate::open_files::started_with(std::env::args()) {
+                crate::open_files::Opened::Project(path) => {
+                    app.state.projects.open = false;
+                    let path = path.to_string_lossy().into_owned();
+                    // (Just opened from its file as the last project: once is enough, and what was said about it stays.)
+                    if app.state.opened == 0 || app.state.project_path.as_deref() != Some(path.as_str()) {
+                        // (Work brought back after a crash, not saved yet: asked first.)
+                        app.guard(&cc.egui_ctx, super::guard::Guarded::OpenFile(path, false));
+                    }
+                }
+                // Asks where to unpack it.
+                crate::open_files::Opened::Pack(path) => {
+                    app.state.projects.open = false;
+                    crate::panels::open_pack(&mut app.state, path);
+                }
+                crate::open_files::Opened::Other => {}
+            }
         }
         if app.bench.is_none() {
             app.state.outputs_on_open();

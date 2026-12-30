@@ -50,9 +50,11 @@ idle=0
 while [ ! -f "$DIR/done" ] && kill -0 $APP 2>/dev/null; do
   if [ -f "$DIR/next-$n" ] && read -r kind x y < "$DIR/next-$n" && [ -n "$y" ]; then
     case "$kind" in
-      move) nobody && cliclick "m:$x,$y" && at="$x,$y" || break ;;
+      move) nobody && cliclick "m:$x,$y" w:80 && at="$x,$y" || break ;;
+      # (And a moment before cliclick ends: what a program sends right before it ends can get lost on the way. One
+      # release in eight never came, and the sweep blamed Phosphor or "somebody at the mouse": 2026-12-29.)
       # (Held a moment, as a hand does: pressed and let go within one frame, a drag handle sees nothing.)
-      click) nobody && ours "$x" "$y" || break; cliclick "dd:$x,$y" w:70 "du:$x,$y"; at="$x,$y" ;;
+      click) nobody && ours "$x" "$y" || break; cliclick "dd:$x,$y" w:70 "du:$x,$y" w:80; at="$x,$y" ;;
     esac
     rm -f "$DIR/next-$n"
     : > "$DIR/ack-$n"
