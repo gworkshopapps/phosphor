@@ -4,6 +4,11 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.99 (2026-12-30)
+A show opened with a double-click is ready at once on Windows and Linux.
+
+- Windows and Linux: a project or packed show opened with a double-click is no longer covered by the Projects window. Ctrl+S saves it right away.
+
 ## 0.5.98 (2026-12-29)
 The countdown can run to midnight, and a Surprise can be taken back.
 
