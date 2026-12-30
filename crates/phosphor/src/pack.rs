@@ -149,6 +149,7 @@ fn unpack_into(pack: &Path, into: &Path, p: &Shared) -> Result<PathBuf, String> 
     let json = std::fs::read_to_string(into.join(PROJECT)).map_err(|e| e.to_string())?;
     let mut comp = Composition::from_json(&json).map_err(|e| e.to_string())?;
     point_into(&mut comp, into);
+    find_cue_files(&mut comp, into);
     let name = if manifest.name.trim().is_empty() { into.file_name().map_or_else(|| "Show".into(), |n| n.to_string_lossy().into_owned()) } else { file_name(&manifest.name) };
     let project = free_path(into, &name, "phosphor");
     crate::project_files::write_whole(&project, comp.to_json()).map_err(|e| e.to_string())?;
@@ -162,8 +163,43 @@ fn unpack_into(pack: &Path, into: &Path, p: &Shared) -> Result<PathBuf, String> 
 /// The project's relative media paths (as packed) made whole, inside `dir`.
 pub fn point_into(comp: &mut Composition, dir: &Path) {
     // Only the pack's own paths ("media/x.mov") are rebased: a rooted path from another computer ("/Volumes/…", seen
-    // on Windows as relative because it has no drive letter) stays as it was.
-    comp.map_paths(|p| if Path::new(p).is_relative() && !Path::new(p).has_root() { dir.join(p).to_string_lossy().into_owned() } else { p.to_string() });
+    // on Windows as relative because it has no drive letter; "C:\\…" seen so on a Mac) stays as it was.
+    let drive = |p: &str| p.as_bytes().get(1) == Some(&b':');
+    comp.map_paths(|p| if Path::new(p).is_relative() && !Path::new(p).has_root() && !drive(p) { dir.join(p).to_string_lossy().into_owned() } else { p.to_string() });
+}
+
+/// Packs made before 0.5.102 kept the first computer's paths in their cues: those take the pack's file, the one of the
+/// clip they were recorded with, else the only one of that name (a second "loop.mov" was packed as "loop 2.mov").
+fn find_cue_files(comp: &mut Composition, dir: &Path) {
+    fn file(s: &mut phosphor_engine::SourceSpec) -> Option<&mut String> {
+        match s {
+            phosphor_engine::SourceSpec::Image { path, .. } | phosphor_engine::SourceSpec::Movie { path, .. } => path.as_mut(),
+            _ => None,
+        }
+    }
+    let ours = |p: &str| Path::new(p).starts_with(dir);
+    // (Paths of another kind of computer too: both slashes.)
+    let parts = |p: &str| {
+        let name = p.rsplit(['/', '\\']).next().unwrap_or(p).to_lowercase();
+        name.rsplit_once('.').map(|(stem, ext)| (stem.to_string(), ext.to_string())).unwrap_or((name, String::new()))
+    };
+    let fits = |was: &str, now: &str| {
+        let ((stem, ext), (packed, packed_ext)) = (parts(was), parts(now));
+        let number = packed.strip_prefix(stem.as_str()).map(|n| n.trim_start_matches(' '));
+        ext == packed_ext && number.is_some_and(|n| packed == stem || packed == format!("{stem} {n}") && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let packed: Vec<String> = comp.media_paths().into_iter().filter(|p| ours(p)).collect();
+    let clips: std::collections::HashMap<(u64, u64), String> =
+        comp.layers.iter().flat_map(|l| l.clips.iter().map(move |c| (l.id, c))).filter_map(|(l, c)| Some(((l, c.id), file(&mut c.source.clone())?.clone()))).filter(|(_, p)| ours(p)).collect();
+    for l in comp.cues.cues.iter_mut().flat_map(|c| &mut c.layers) {
+        let clip = l.clip.and_then(|c| clips.get(&(l.id, c)));
+        let Some(path) = file(&mut l.source).filter(|p| !ours(p)) else { continue };
+        let mut named = packed.iter().filter(|p| fits(path, p));
+        let found = clip.filter(|p| fits(path, p)).or_else(|| named.next().filter(|_| named.next().is_none()));
+        if let Some(p) = found {
+            *path = p.clone();
+        }
+    }
 }
 
 /// Shaders a show brought (isf/, effects/ in its folder) go into this computer's shader folders, unless one of
@@ -238,6 +274,8 @@ mod tests {
         l.source = SourceSpec::Movie { name: "loop 2".into(), path: Some(other.to_string_lossy().into_owned()) };
         comp.add_media("still.png", &picture.to_string_lossy());
         comp.add_media("gone.mov", "/nowhere/gone.mov");
+        let cue = comp.record_cue("both".into());
+        comp.cues.cues.push(cue);
 
         let pack = root.join("Club Night.phosphorpack");
         let p: Shared = Default::default();
@@ -261,11 +299,52 @@ mod tests {
         assert!(paths.iter().any(|f| f == "/nowhere/gone.mov"), "a missing file keeps its old path");
         let movies: Vec<Vec<u8>> = found.iter().filter(|f| f.ends_with(".mov")).map(|f| std::fs::read(f).unwrap()).collect();
         assert!(movies.contains(&big) && movies.contains(&b"second".to_vec()), "both same-named files arrive whole");
+        let same = back.cues.cues[0].layers.iter().zip(&back.layers).all(|(c, l)| c.source == l.source);
+        assert!(same && back.cues.cues[0].layers.len() == 2, "the cue plays the unpacked files");
         assert!(into.join(MISSING).is_file());
         assert!(p.lock().unwrap().bytes >= big.len() as u64);
         // Unpacking again goes into a folder of its own.
         assert_eq!(folder_beside(&pack), root.join("Club Night 2"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// GO on another computer plays the pack's files, also with a pack made before cues were packed too (0.5.101).
+    #[test]
+    fn a_packs_cues_play_its_own_files() {
+        let movie = |p: &str| SourceSpec::Movie { name: "m".into(), path: Some(p.into()) };
+        let mut comp = Composition::default();
+        let id = comp.add_layer().id;
+        // Two files of one name (the second was packed as "loop 2.mov"), and one with a name of its own.
+        let files = [("/Users/me/a/loop.mov", "media/loop.mov"), ("/Users/me/b/loop.mov", "media/loop 2.mov"), ("C:\\clips\\Night.mp4", "media/Night.mp4")];
+        for (n, (was, packed)) in files.iter().enumerate() {
+            let clip = 700 + n as u64;
+            comp.layer_mut(id).unwrap().clips.push(phosphor_engine::Clip { id: clip, source: movie(packed), ..Default::default() });
+            let mut cue = comp.record_cue(was.to_string());
+            cue.layers[0].source = movie(was);
+            // (The last one from an older save: no clip noted.)
+            cue.layers[0].clip = (n < 2).then_some(clip);
+            comp.cues.cues.push(cue);
+        }
+        // Nothing to go by: two files fit. And one that isn't in the pack at all.
+        for was in ["/Users/me/c/loop.mov", "/Users/me/other.mov"] {
+            let mut cue = comp.record_cue(was.into());
+            cue.layers[0].source = movie(was);
+            cue.layers[0].clip = None;
+            comp.cues.cues.push(cue);
+        }
+        let dir = Path::new("/show");
+        point_into(&mut comp, dir);
+        find_cue_files(&mut comp, dir);
+        let at = |c: &Composition, i: usize| match &c.cues.cues[i].layers[0].source {
+            SourceSpec::Movie { path: Some(p), .. } => p.replace('\\', "/"),
+            _ => String::new(),
+        };
+        let now: Vec<String> = (0..5).map(|i| at(&comp, i)).collect();
+        assert_eq!(now, ["/show/media/loop.mov", "/show/media/loop 2.mov", "/show/media/Night.mp4", "/Users/me/c/loop.mov", "/Users/me/other.mov"]);
+        for i in 0..3 {
+            comp.go_to_cue(i, i as f32).unwrap();
+            assert_eq!(comp.layer(id).unwrap().active_clip, Some(700 + i as u64), "GO finds the clip");
+        }
     }
 
     #[test]

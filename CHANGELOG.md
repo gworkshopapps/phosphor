@@ -5,9 +5,11 @@ What changed in each Phosphor release, newest first. Downloads are on the
 (Help › Check for Updates…).
 
 ## 0.5.102 (2026-12-30)
-For lasers, Audience play and shows that run by themselves: please update before your next show.
+For cues in shows you take to another computer, lasers, Audience play and shows that run by themselves: please update before your next show.
 
-- Changed: when Audience play runs without a password, the phone remote asks for a six-digit password once. It's shown in the Session panel under Audience play and stays the same. Guests need nothing new. Until now, a guest could open the full remote and control the whole show.
+- Changed: when Audience play runs without a password, the phone remote asks for a six-digit password once. It's shown in the Session panel under Audience play and stays the same. Guests need nothing new. Until now, a guest could open the full remote and control the whole show. Switch Audience play on before the show, not in the middle of it: a phone remote that is already connected has to type the password too.
+- Cues in packed, exported and sent shows: GO looked for the movie or picture where it was on the first computer, so on another computer the layer could stay empty. The same happened after Find Missing Media.
+- PLEASE PACK OR EXPORT YOUR SHOW AGAIN with this version if it has cues. A pack made earlier is repaired where possible when you open the pack file with this version. To check: open the packed show from another folder and press GO on every cue.
 - Lasers: if Phosphor or the graphics chip hangs, the laser goes dark after half a second and lights again when the show goes on. It used to keep drawing the last picture, and Stop lasers and Blackout could not reach it. Lasers also go dark at once when Phosphor quits or restarts.
 - Lasers: no more light just below the safety floor or at the edge of a dark area. The mirrors run a little behind the light, and a line could leak over the edge. (All laser changes were tested with a simulated laser controller, not a real laser.)
 - Windows and Linux: the displays stay on while an output is open. After a while without mouse or keys, the computer could switch the projector off.
