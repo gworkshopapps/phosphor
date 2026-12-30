@@ -1,9 +1,6 @@
 //! File dialogs that never pause the show. On macOS they open as sheets on the main window while
 //! rendering continues; the chosen paths arrive a frame later through `poll`.
 
-mod other_way;
-
-use other_way::Ask;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -118,31 +115,21 @@ fn answered_too_fast(paths: usize, after: std::time::Duration) -> bool {
 
 impl Dialogs {
     /// Opens the dialog `make` builds. A dialog the system won't give (building or showing it panics) is noted in
-    /// `failed` and answers with no paths, so the next one can still open. On the Mac it's first asked another way.
-    fn run<F>(&mut self, purpose: Purpose, ask: Ask, make: impl FnOnce() -> F)
+    /// `failed` and answers with no paths, so the next one can still open.
+    fn run<F>(&mut self, purpose: Purpose, make: impl FnOnce() -> F)
     where
         F: std::future::Future<Output = Vec<PathBuf>> + Send + 'static,
     {
         if self.busy {
             return;
         }
-        // (`PHOSPHOR_TEST_NO_PANEL=1`: as if the system gave none.)
-        let refused = std::env::var_os("PHOSPHOR_TEST_NO_PANEL").is_some();
-        let made = if refused { None } else { std::panic::catch_unwind(std::panic::AssertUnwindSafe(make)).ok() };
+        let Ok(future) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make)) else {
+            self.failed.store(true, std::sync::atomic::Ordering::Relaxed);
+            return;
+        };
         self.busy = true;
         let tx = self.tx.clone();
         let failed = self.failed.clone();
-        let Some(future) = made else {
-            log::warn!("the system gave no file window: asking another way");
-            std::thread::spawn(move || {
-                let paths = other_way::ask(&ask).unwrap_or_else(|| {
-                    failed.store(true, std::sync::atomic::Ordering::Relaxed);
-                    Vec::new()
-                });
-                let _ = tx.send((purpose, paths));
-            });
-            return;
-        };
         std::thread::spawn(move || {
             let asked = std::time::Instant::now();
             let paths = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pollster::block_on(future))).unwrap_or_else(|_| {
@@ -171,7 +158,7 @@ impl Dialogs {
 
     pub fn pick_file(&mut self, purpose: Purpose, filter: Option<(&str, &[&str])>) {
         let filter = filter.map(|(n, e)| (n.to_string(), e.iter().map(|e| e.to_string()).collect::<Vec<_>>()));
-        self.run(purpose, Ask::File, move || {
+        self.run(purpose, move || {
             let f = Self::dialog_owned(&filter).pick_file();
             async move { f.await.map(|h| vec![h.path().to_path_buf()]).unwrap_or_default() }
         });
@@ -179,14 +166,14 @@ impl Dialogs {
 
     pub fn pick_files(&mut self, purpose: Purpose, filter: Option<(&str, &[&str])>) {
         let filter = filter.map(|(n, e)| (n.to_string(), e.iter().map(|e| e.to_string()).collect::<Vec<_>>()));
-        self.run(purpose, Ask::Files, move || {
+        self.run(purpose, move || {
             let f = Self::dialog_owned(&filter).pick_files();
             async move { f.await.map(|v| v.iter().map(|h| h.path().to_path_buf()).collect()).unwrap_or_default() }
         });
     }
 
     pub fn pick_folder(&mut self, purpose: Purpose) {
-        self.run(purpose, Ask::Folder, || {
+        self.run(purpose, || {
             let f = rfd::AsyncFileDialog::new().pick_folder();
             async move { f.await.map(|h| vec![h.path().to_path_buf()]).unwrap_or_default() }
         });
@@ -195,8 +182,7 @@ impl Dialogs {
     pub fn save_file(&mut self, purpose: Purpose, filter: (&str, &[&str]), name: &str) {
         let filter = Some((filter.0.to_string(), filter.1.iter().map(|e| e.to_string()).collect::<Vec<_>>()));
         let name = name.to_string();
-        let ask = Ask::Save { name: name.clone(), endings: filter.as_ref().map(|f| f.1.clone()).unwrap_or_default() };
-        self.run(purpose, ask, move || {
+        self.run(purpose, move || {
             let f = Self::dialog_owned(&filter).set_file_name(name).save_file();
             async move { f.await.map(|h| vec![h.path().to_path_buf()]).unwrap_or_default() }
         });

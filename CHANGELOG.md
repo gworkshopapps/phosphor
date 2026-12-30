@@ -4,6 +4,14 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.100 (2026-12-30)
+For New Year's Eve: a cue set to run daily at 24:00 runs at midnight, not an hour early.
+
+- Cues: 24:00 typed as a cue's daily time became 23:00. It's midnight (00:00) now, also when a cue list is read from a CSV file. A cue that already shows 23:00 but was meant for midnight has to be set once more.
+- Live text: a Countdown to a time after midnight, like 00:30 or 2:00, runs from the evening on. It showed 00:00 until midnight.
+- When the computer corrects its clock by a moment right after midnight, a daily or calendar cue no longer runs twice.
+- Mapping: a duplicated layout is shown in place of the one it was made from, not on top of it.
+
 ## 0.5.99 (2026-12-30)
 A show opened with a double-click is ready at once on Windows and Linux.
 
