@@ -885,4 +885,33 @@ mod tests {
         assert_eq!(comp.timecoded_cue(30.0, 15.0, Some(3)), Some(1), "rewind lands on the cue for that time");
         assert_eq!(comp.timecoded_cue(4.0, 4.1, None), Some(0), "starting mid-show catches up");
     }
+
+    /// A packed, exported or sent show (and Find Missing Media) gives every file a new place: the cues go along. GO
+    /// went back to the first computer's file, and the layer had no picture.
+    #[test]
+    fn cues_follow_their_files_to_another_computer() {
+        let movie = |p: &str| crate::SourceSpec::Movie { path: Some(p.into()), name: "m".into() };
+        let mut comp = Composition::default();
+        let id = comp.add_layer().id;
+        for (n, file) in ["/here/a.mov", "/here/b.mov"].into_iter().enumerate() {
+            let l = comp.layer_mut(id).unwrap();
+            l.clips.push(crate::Clip { id: 500 + n as u64, source: movie(file), ..Default::default() });
+            l.source = movie(file);
+            l.active_clip = Some(500 + n as u64);
+            let cue = comp.record_cue(file.into());
+            comp.cues.cues.push(cue);
+        }
+        // A file and a shader of your own that only a cue still has.
+        comp.cues.cues[1].layers[0].source = movie("/here/only.mov");
+        let mut own = comp.cues.cues[0].clone();
+        own.layers[0].source = crate::SourceSpec::Generator("custom:mine".into());
+        comp.cues.cues.push(own);
+        assert!(comp.media_paths().contains(&"/here/only.mov".to_string()), "packed too");
+        assert!(comp.used_shader_ids().contains(&"custom:mine".to_string()), "packed too");
+        comp.map_paths(|p| p.replace("/here/", "/there/"));
+        comp.go_to_cue(0, 1.0).unwrap();
+        let l = comp.layer(id).unwrap();
+        assert!(l.source == movie("/there/a.mov"), "{:?}", l.source);
+        assert_eq!(l.active_clip, Some(500), "its clip is known again");
+    }
 }

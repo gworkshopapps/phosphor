@@ -351,6 +351,9 @@ impl Composition {
                 f(&mut c.thumb, true);
             }
         }
+        for l in self.cues.cues.iter_mut().flat_map(|c| &mut c.layers) {
+            spec(&mut l.source, f);
+        }
         for m in &mut self.media_bin {
             f(&mut m.path, false);
         }
@@ -422,7 +425,8 @@ impl Composition {
     /// Effect and generator ids in use (for packing shaders with a show).
     pub fn used_shader_ids(&self) -> Vec<String> {
         let effects = self.all_effects().chain(self.stored_effects()).map(|e| e.effect.clone());
-        let generators = self.sources().filter_map(|s| if let SourceSpec::Generator(g) = s { Some(g.clone()) } else { None });
+        let in_cues = self.cues.cues.iter().flat_map(|c| &c.layers).map(|l| &l.source);
+        let generators = self.sources().chain(in_cues).filter_map(|s| if let SourceSpec::Generator(g) = s { Some(g.clone()) } else { None });
         // Blend shaders and mixer plugins too.
         let mixers = self.layers.iter().filter_map(|l| l.mixer.clone());
         // What the fades go through: every layer's, and the one new layers get.
