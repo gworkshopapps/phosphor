@@ -118,7 +118,7 @@ impl Backend {
     }
 }
 
-fn parse_midi(msg: &[u8]) -> Option<Incoming> {
+pub(super) fn parse_midi(msg: &[u8]) -> Option<Incoming> {
     let (status, channel) = (msg.first()? & 0xF0, msg.first()? & 0x0F);
     match status {
         0xB0 => Some(Incoming { source: ControlSource::MidiCc { channel, cc: *msg.get(1)? }, value: *msg.get(2)? as f32 / 127.0 }),

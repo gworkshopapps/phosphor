@@ -762,7 +762,7 @@ fn mouse_location_is_on_the_desktop() {
 
 /// Keeps the displays awake (no display sleep, no screen saver, so no lock) while an output window is open: a show
 /// mustn't go dark because nobody touched the Mac. Off again when the last output closes. (macOS: an
-/// NSProcessInfo activity with NSActivityIdleDisplaySleepDisabled; other systems: nothing yet.)
+/// NSProcessInfo activity with NSActivityIdleDisplaySleepDisabled.)
 #[cfg(target_os = "macos")]
 pub fn keep_display_awake(on: bool) {
     use objc2::msg_send;
@@ -796,5 +796,52 @@ pub fn keep_display_awake(on: bool) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Windows: asked of the system for this thread (the UI's), until it's taken back or the thread ends.
+#[cfg(windows)]
+pub fn keep_display_awake(on: bool) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
+    static ON: AtomicBool = AtomicBool::new(false);
+    if ON.swap(on, Ordering::Relaxed) == on {
+        return;
+    }
+    // SAFETY: a plain Win32 call with flags only.
+    let was = unsafe { SetThreadExecutionState(if on { ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS }) };
+    if was == 0 {
+        log::warn!("Windows didn't take the request to keep the displays on");
+    }
+}
+
+/// Linux: the desktops' own helpers hold the request (GNOME's, and systemd's for the others) for as long as a small
+/// process they start lives: `tail` following this one, so it also ends with a Phosphor that crashed.
+#[cfg(target_os = "linux")]
+pub fn keep_display_awake(on: bool) {
+    use std::process::{Child, Command, Stdio};
+    static HELD: std::sync::Mutex<Option<Vec<Child>>> = std::sync::Mutex::new(None);
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    if on == held.is_some() {
+        return;
+    }
+    if !on {
+        for mut c in held.take().into_iter().flatten() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        return;
+    }
+    let me = format!("--pid={}", std::process::id());
+    let why = "An output window is open";
+    let asks: [&[&str]; 2] = [
+        &["gnome-session-inhibit", "--inhibit", "idle:suspend", "--reason", why],
+        &["systemd-inhibit", "--what=idle:sleep", "--who=Phosphor", "--why", why],
+    ];
+    let start = |a: &[&str]| Command::new(a[0]).args(&a[1..]).args(["tail", &me, "-f", "/dev/null"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok();
+    let started: Vec<Child> = asks.into_iter().filter_map(start).collect();
+    if started.is_empty() {
+        log::warn!("nothing here can keep the displays on (gnome-session-inhibit, systemd-inhibit)");
+    }
+    *held = Some(started);
+}
+
+#[cfg(target_arch = "wasm32")]
 pub fn keep_display_awake(_on: bool) {}

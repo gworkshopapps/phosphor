@@ -695,7 +695,8 @@ impl Composition {
 
     pub fn add_output(&mut self) -> u64 {
         let id = self.new_id();
-        let name = format!("Output {}", self.outputs.len() + 1);
+        // (The first number that's free: with Output 1 deleted, the next one was a second "Output 2".)
+        let name = (1..).map(|n| format!("Output {n}")).find(|n| self.outputs.iter().all(|o| o.name != *n)).unwrap_or_default();
         self.outputs.push(OutputConfig { id, name, ..Default::default() });
         id
     }

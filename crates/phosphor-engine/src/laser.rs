@@ -562,8 +562,42 @@ fn sharp(a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> bool {
 }
 
 /// The frame as projector `p` draws it: placed (size, position, turn, flips), color-balanced and dimmed by its
-/// brightness × `master`, kept inside the scan area, and dark below its safety floor and in its dark areas.
+/// brightness × `master`, kept inside the scan area, and dark below its safety floor and in its dark areas. The mirrors
+/// run a few points behind the light, so they're never sent below the floor at all, and coming out of a dark area they
+/// wait, dark, before the light comes on (it leaked over both edges before 0.5.102).
 pub fn project(points: &[LaserPoint], p: &LaserProjector, master: f32) -> Vec<LaserPoint> {
+    settle_after(place(points, p, master), &p.dark)
+}
+
+/// Dark waiting points before the beam lights again after the mirrors were in, or crossed, one of the areas `dark`.
+fn settle_after(points: Vec<LaserPoint>, dark: &[crate::model::LaserArea]) -> Vec<LaserPoint> {
+    if dark.is_empty() {
+        return points;
+    }
+    let mut out = Vec::with_capacity(points.len());
+    // (A frame follows the one before it: its first point is reached from the last.)
+    let mut from = points.last().map_or([0.0; 2], |q| [q.x, q.y]);
+    let mut owed = 0;
+    for q in points {
+        let at = [q.x, q.y];
+        if dark.iter().any(|a| a.touches(from, at)) {
+            owed = BLANK_WAIT;
+        }
+        if q.lit() {
+            out.extend(std::iter::repeat_n(LaserPoint { rgb: [0.0; 3], ..q }, owed));
+            owed = 0;
+        } else if at == from {
+            owed = owed.saturating_sub(1);
+        } else if owed > 0 {
+            owed = BLANK_WAIT;
+        }
+        out.push(q);
+        from = at;
+    }
+    out
+}
+
+fn place(points: &[LaserPoint], p: &LaserProjector, master: f32) -> Vec<LaserPoint> {
     let (sin, cos) = p.rotate.to_radians().sin_cos();
     let gain = (p.brightness * master).clamp(0.0, 1.0);
     points
@@ -579,7 +613,7 @@ pub fn project(points: &[LaserPoint], p: &LaserProjector, master: f32) -> Vec<La
             let (x, y) = (x * cos - y * sin + p.x, x * sin + y * cos + p.y);
             let inside = (-1.0..=1.0).contains(&x) && (-1.0..=1.0).contains(&y) && y >= p.floor && !p.dark.iter().any(|a| a.contains(x, y));
             let rgb = if inside { [0, 1, 2].map(|i| (q.rgb[i] * p.color[i] * gain).clamp(0.0, 1.0)) } else { [0.0; 3] };
-            LaserPoint { x: x.clamp(-1.0, 1.0), y: y.clamp(-1.0, 1.0), rgb }
+            LaserPoint { x: x.clamp(-1.0, 1.0), y: y.max(p.floor).clamp(-1.0, 1.0), rgb }
         })
         .collect()
 }
@@ -782,7 +816,7 @@ mod tests {
         assert_eq!(projector_paths(&lasers, &p, 0.0, &ModInputs::default(), &LaserInputs::default()).len(), test_pattern().len(), "the pattern in the one zone on");
         let dark = LaserProjector { dark: vec![crate::model::LaserArea { left: -0.1, bottom: -0.1, right: 0.1, top: 0.1 }], ..Default::default() };
         let out = project(&[LaserPoint { x: 0.0, y: 0.0, rgb: [1.0; 3] }, LaserPoint { x: 0.5, y: 0.0, rgb: [1.0; 3] }], &dark, 1.0);
-        assert!(!out[0].lit() && out[1].lit(), "dark inside the dark area only");
+        assert!(!out[0].lit() && out[out.len() - 1].lit(), "dark inside the dark area only");
     }
 
     /// Projection: placed, flipped, dimmed, color-balanced; the floor and the scan area's edge blank the beam.
@@ -797,5 +831,31 @@ mod tests {
         let off = project(&pts, &LaserProjector { x: 0.5, ..Default::default() }, 1.0);
         assert!(!off[2].lit() && off[2].x == 1.0, "past the edge: dark and held at the edge");
         assert!(project(&pts, &p, 0.0).iter().all(|q| !q.lit()), "master at 0: all dark");
+    }
+
+    /// What really leaves the projector: the light changes at once, the mirrors run `BLANK_WAIT` points behind (their
+    /// place is the mean of the last points sent). Nothing lit may be below the floor or inside a dark area, whatever
+    /// the look, its turn and how crowded the frame is.
+    #[test]
+    fn no_light_leaks_over_the_floor_or_into_a_dark_area() {
+        let line = |a: [f32; 2], b: [f32; 2]| Path { points: vec![(a, [1.0; 3]), (b, [1.0; 3])], closed: false, dots: false };
+        let mut fan: Vec<Path> = (0..14).map(|i| i as f32 * 0.45).map(|a| line([-0.95 * a.cos(), -0.95 * a.sin()], [0.95 * a.cos(), 0.95 * a.sin()])).collect();
+        fan.push(line([-0.9, 0.21], [0.9, 0.21]));
+        for looks in [vec![line([0.0, -0.8], [0.0, 0.8])], test_pattern(), fan] {
+            for rotate in [0.0, 31.0, 90.0, 200.0] {
+                for budget in [300, 1000] {
+                    let area = crate::model::LaserArea { left: -0.3, bottom: 0.2, right: 0.25, top: 0.21 + budget as f32 / 5000.0 };
+                    let p = LaserProjector { rotate, floor: -0.1, dark: vec![area], ..Default::default() };
+                    let out = project(&trace(&looks, budget), &p, 1.0);
+                    assert!(out.iter().any(LaserPoint::lit), "the rest of the look is drawn");
+                    for i in 0..out.len() {
+                        let last: Vec<LaserPoint> = (0..BLANK_WAIT).map(|k| out[(i + out.len() - k) % out.len()]).collect();
+                        let (x, y) = (last.iter().map(|q| q.x).sum::<f32>() / BLANK_WAIT as f32, last.iter().map(|q| q.y).sum::<f32>() / BLANK_WAIT as f32);
+                        assert!(!out[i].lit() || y >= p.floor - 1e-5, "light below the floor: {y} (turned {rotate}, {budget} points)");
+                        assert!(!out[i].lit() || !area.contains(x, y), "light in the dark area: {x}, {y} (turned {rotate}, {budget} points)");
+                    }
+                }
+            }
+        }
     }
 }

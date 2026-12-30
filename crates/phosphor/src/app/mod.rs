@@ -124,6 +124,7 @@ const KEY_MONITORS: &str = "monitors";
 const KEY_RECENT: &str = "recent_effects";
 const KEY_BLOCKED: &str = "session_blocked";
 const KEY_REMOTE_PASSWORD: &str = "remote_password";
+const KEY_PLAY_CODE: &str = "play_code";
 const KEY_UPDATE_SKIP: &str = "update_skip";
 /// "Install updates by themselves" ("0" = off).
 const KEY_UPDATE_AUTO: &str = "update_auto";
@@ -521,6 +522,8 @@ pub struct State {
     pub updater: crate::update::Updater,
     /// Password phones need to control (viewing never needs it). Empty = no password.
     pub remote_password: String,
+    /// What the remote asks for while the audience plays and no password is set (kept: the operator's phone knows it).
+    pub play_code: String,
     /// How often the engine draws (Output panel); the UI repaints at the same pace.
     pub render_rate: phosphor_engine::RenderRate,
     pub render_pacer: crate::pacing::FramePacer,
@@ -2004,6 +2007,7 @@ impl eframe::App for PhosphorApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn on_exit(&mut self) {
+        self.state.lasers.stop();
         // Finishing files can take longer than the watchdog waits for a frame: it's told, so it never ends Phosphor
         // under a save or a recording being closed.
         let _busy = std::env::var("PHOSPHOR_TEST_NOT_BUSY").is_err().then(|| crate::recovery::busy("quitting: finishing saves and recordings"));

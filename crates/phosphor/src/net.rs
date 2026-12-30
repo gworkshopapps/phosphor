@@ -198,6 +198,14 @@ fn cross_site(request: &str) -> bool {
     header(request, "Host").is_none_or(|h| !h.eq_ignore_ascii_case(host.trim_end_matches('/')))
 }
 
+/// Six digits nobody can guess, for the operator's own remote while the audience plays (`NetSession::set_password`).
+pub(crate) fn new_play_code() -> String {
+    #[cfg(target_arch = "wasm32")]
+    return String::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    format!("{:06}", u32::from_str_radix(&new_token()[..8], 16).unwrap_or(0) % 1_000_000)
+}
+
 #[cfg(test)]
 mod limit_tests {
     use super::*;
@@ -217,6 +225,47 @@ mod limit_tests {
         assert!(at - now <= std::time::Duration::from_secs(60), "never more than a minute");
         assert!(!r.guesses.may_try("10.0.0.9", now + std::time::Duration::from_secs(59)));
         assert!(r.guesses.may_try("10.0.0.9", now + std::time::Duration::from_secs(61)));
+    }
+
+    /// The audience's page and the whole remote share an address: with no password set, a guest who opens the remote
+    /// by its link controls nothing until they know the code Phosphor shows. Their own page keeps working, and
+    /// without Audience play an open remote stays open.
+    #[test]
+    fn a_guest_cannot_open_the_whole_remote() {
+        let mut net = NetSession::new();
+        net.port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        net.start().unwrap();
+        let open = |path: &str| {
+            let s = std::net::TcpStream::connect(("127.0.0.1", net.port)).unwrap();
+            tungstenite::client(format!("ws://127.0.0.1:{}{path}", net.port), s).unwrap().0
+        };
+        let say = |ws: &mut tungstenite::WebSocket<std::net::TcpStream>, t: serde_json::Value| ws.send(tungstenite::Message::Text(t.to_string().into())).unwrap();
+        let heard = || {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            net.take_remote_commands()
+        };
+        let blackout = serde_json::json!({ "t": "set", "target": "Blackout", "v": 1.0 });
+        net.set_password(None, Some("123456"));
+        let mut remote = open("/control");
+        for cmd in [blackout.clone(), serde_json::json!({ "t": "clip" }), serde_json::json!({ "t": "undo" }), serde_json::json!({ "t": "auth", "password": "" }), blackout.clone()] {
+            say(&mut remote, cmd);
+        }
+        assert_eq!(heard(), Vec::<serde_json::Value>::new(), "nothing a guest sends there arrives");
+        assert!(!net.has_password(), "following and sent shows ask for nothing new");
+        let mut guest = open("/guest");
+        say(&mut guest, serde_json::json!({ "t": "surprise" }));
+        assert_eq!(heard().len(), 1, "their own page goes on");
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        say(&mut remote, serde_json::json!({ "t": "auth", "password": "123456" }));
+        say(&mut remote, blackout.clone());
+        assert_eq!(heard().len(), 1, "the operator's own remote, with the code");
+        net.set_password(None, None);
+        let mut open_remote = open("/control");
+        say(&mut open_remote, blackout);
+        assert_eq!(heard().len(), 1, "no audience, no password: as it was");
+        let code = new_play_code();
+        assert!(code.len() == 6 && code != new_play_code(), "{code}");
+        net.stop();
     }
 
     #[test]
@@ -480,8 +529,8 @@ pub type RemoteState = Arc<Mutex<(u64, Arc<String>)>>;
 pub type RemoteCmds = Arc<Mutex<Vec<serde_json::Value>>>;
 /// Password required to control (None = anyone on the network may control).
 pub type RemotePassword = Arc<Mutex<Option<String>>>;
-/// What the control socket needs: state, command queue, connected count, password.
-pub type RemoteHub = (RemoteState, RemoteCmds, Arc<AtomicUsize>, RemotePassword);
+/// What the control socket needs: state, command queue, connected count, the session's password, what controlling asks for.
+pub type RemoteHub = (RemoteState, RemoteCmds, Arc<AtomicUsize>, RemotePassword, RemotePassword);
 type Shared = Arc<(Mutex<Option<Frame>>, Condvar)>;
 /// Layer thumbnails for the remote page: layer id → (version, JPEG).
 pub type Thumbs = Arc<Mutex<std::collections::HashMap<u64, (u64, Frame)>>>;
@@ -525,6 +574,8 @@ pub struct NetSession {
     /// Phones/tablets connected to the remote page.
     pub remotes: Arc<AtomicUsize>,
     password: RemotePassword,
+    /// What controlling asks for (the remote): the password, or with the audience playing and none set, a code.
+    control_password: RemotePassword,
     registry: Reg,
     /// Bonjour: "phosphor.local" + a "Phosphor Session" HTTP service while the session runs.
     #[cfg(not(target_arch = "wasm32"))]
@@ -570,6 +621,7 @@ impl NetSession {
             remote_cmds: Arc::new(Mutex::new(Vec::new())),
             remotes: Arc::new(AtomicUsize::new(0)),
             password: Arc::new(Mutex::new(None)),
+            control_password: Arc::new(Mutex::new(None)),
             registry: Arc::new(Mutex::new(Registry::default())),
             #[cfg(not(target_arch = "wasm32"))]
             mdns: None,
@@ -618,8 +670,12 @@ impl NetSession {
     }
 
     /// Sets (or clears) the password needed to control from a phone; viewing never needs it.
-    pub fn set_password(&self, password: Option<String>) {
-        *self.password.lock().unwrap() = password.filter(|p| !p.is_empty());
+    /// `play_code`: the audience plays (their page comes from the same address): without a password the remote asks for
+    /// this instead, or a guest could open it by its link and run the whole show.
+    pub fn set_password(&self, password: Option<String>, play_code: Option<&str>) {
+        let password = password.filter(|p| !p.is_empty());
+        *self.control_password.lock().unwrap() = password.clone().or_else(|| play_code.map(str::to_string));
+        *self.password.lock().unwrap() = password;
     }
 
     /// The session has a password (other Phosphors need it to follow, or to take a show sent from here).
@@ -721,7 +777,7 @@ impl NetSession {
         let viewers = self.viewers.clone();
         let peers = self.audio_peers.clone();
         let ring = self.audio_ring.clone();
-        let remote = (self.remote_state.clone(), self.remote_cmds.clone(), self.remotes.clone(), self.password.clone());
+        let remote = (self.remote_state.clone(), self.remote_cmds.clone(), self.remotes.clone(), self.password.clone(), self.control_password.clone());
         let registry = self.registry.clone();
         let thumbs = self.thumbs.clone();
         let files = self.files.clone();
@@ -1231,7 +1287,7 @@ mod native {
     /// A guest (audience play) needs no password: it learns its seat number, every command it sends
     /// carries it as `_from`, and the Mac decides whose turn it is.
     fn control_socket(stream: crate::net_tls::Replay, tcp: TcpStream, running: Arc<AtomicBool>, remote: super::RemoteHub, seat: super::Seat, guest: bool) {
-        let (state, cmds, count, password) = remote;
+        let (state, cmds, count, _, password) = remote;
         let _ = tcp.set_nodelay(true);
         let Ok(mut ws) = open_socket(stream, SMALL_MESSAGE) else { return };
         let _ = tcp.set_read_timeout(Some(Duration::from_millis(30)));

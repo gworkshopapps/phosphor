@@ -391,6 +391,24 @@ impl LaserArea {
     pub fn contains(&self, x: f32, y: f32) -> bool {
         (self.left.min(self.right)..=self.left.max(self.right)).contains(&x) && (self.bottom.min(self.top)..=self.bottom.max(self.top)).contains(&y)
     }
+
+    /// The straight way from `a` to `b` is in it or crosses it (also when both ends are outside).
+    pub fn touches(&self, a: [f32; 2], b: [f32; 2]) -> bool {
+        let (mut enter, mut leave) = (0.0f32, 1.0f32);
+        for (from, to, lo, hi) in [(a[0], b[0], self.left.min(self.right), self.left.max(self.right)), (a[1], b[1], self.bottom.min(self.top), self.bottom.max(self.top))] {
+            let d = to - from;
+            if d.abs() < 1e-9 {
+                if from < lo || from > hi {
+                    return false;
+                }
+                continue;
+            }
+            let (t0, t1) = ((lo - from) / d, (hi - from) / d);
+            enter = enter.max(t0.min(t1));
+            leave = leave.min(t0.max(t1));
+        }
+        enter <= leave
+    }
 }
 
 impl Default for LaserProjector {

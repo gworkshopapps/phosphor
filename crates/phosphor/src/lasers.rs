@@ -4,7 +4,7 @@
 //! disarming, Blackout and closing Phosphor stop every laser (a dropped session stops its laser).
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 
@@ -36,6 +36,46 @@ struct Live {
     device: String,
     pps: u32,
     session: FrameSession,
+    /// When it last got a look (`clock_ms`): `DarkWhenHeldUp` reads it.
+    fed: Arc<AtomicU64>,
+}
+
+/// A laser that has had no new look for this long goes dark (its box repeats the last one for as long as it's asked
+/// to). A held-up show must not leave a beam standing in the room, and Stop or Blackout pressed then must not wait.
+const DARK_AFTER_MS: u64 = 300;
+
+fn clock_ms() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
+
+/// The last thing every point passes on its way to the box, on the laser's own thread: dark while nothing new comes
+/// (the graphics card stuck, Phosphor frozen, files being finished on the way out). Lights again with the next look.
+struct DarkWhenHeldUp(Arc<AtomicU64>);
+
+impl laser_dac::OutputFilter for DarkWhenHeldUp {
+    fn filter(&mut self, points: &mut [laser_dac::LaserPoint], _: &laser_dac::OutputFilterContext) {
+        if clock_ms().saturating_sub(self.0.load(Ordering::Relaxed)) > DARK_AFTER_MS {
+            for p in points {
+                (p.r, p.g, p.b, p.intensity) = (0, 0, 0, 0);
+            }
+        }
+    }
+}
+
+impl Live {
+    fn start(dac: laser_dac::Dac, device: String, pps: u32) -> Result<Self, String> {
+        let fed = Arc::new(AtomicU64::new(clock_ms()));
+        let config = FrameSessionConfig::new(pps).with_output_filter(Box::new(DarkWhenHeldUp(fed.clone())));
+        let (session, _) = dac.start_frame_session(config).map_err(|e| e.to_string())?;
+        session.control().arm().map_err(|e| e.to_string())?;
+        Ok(Self { device, pps, session, fed })
+    }
+
+    fn send(&self, points: &[LaserPoint]) {
+        self.fed.store(clock_ms(), Ordering::Relaxed);
+        self.session.send_frame(Frame::new(points.iter().map(to_dac).collect()));
+    }
 }
 
 #[derive(Default)]
@@ -171,15 +211,26 @@ impl LaserOut {
         self.live.len()
     }
 
+    /// Every laser dark and closed, now. Called wherever the show may stand still for a while too: before a frame is
+    /// left out, and first thing on the way out (files can take half a minute to finish).
+    pub fn stop(&mut self) {
+        if self.live.is_empty() && self.opening.is_empty() {
+            return;
+        }
+        // (All dark first: closing one can wait on a box that doesn't answer.)
+        for l in self.live.values() {
+            let _ = l.session.control().disarm();
+        }
+        self.live.clear();
+        self.opening.clear();
+        self.status.clear();
+    }
+
     /// Every frame: while armed, opens projectors' boxes (off the UI thread) and sends each its look at `t` seconds.
     /// `blackout` (0..1) dims every laser with the video (Blackout also disarms them: `Composition::step_blackout`).
     pub fn run(&mut self, lasers: &Lasers, t: f64, mods: &ModInputs, blackout: f32, now: f64) {
         if !lasers.armed {
-            if !self.live.is_empty() || !self.opening.is_empty() {
-                self.live.clear();
-                self.opening.clear();
-                self.status.clear();
-            }
+            self.stop();
             return;
         }
         // Projectors that went, were switched off, or changed box or speed: close (reopened below).
@@ -228,13 +279,7 @@ impl LaserOut {
             let (device, pps) = (p.device.clone(), p.pps);
             self.status.insert(p.id, "Opening…".into());
             let _ = std::thread::Builder::new().name("phosphor-laser-open".into()).spawn(move || {
-                let open = || -> Result<Live, String> {
-                    let dac = laser_dac::open_device(&device).map_err(|e| e.to_string())?;
-                    let (session, _) = dac.start_frame_session(FrameSessionConfig::new(pps)).map_err(|e| e.to_string())?;
-                    session.control().arm().map_err(|e| e.to_string())?;
-                    Ok(Live { device, pps, session })
-                };
-                let _ = tx.send(open());
+                let _ = tx.send(laser_dac::open_device(&device).map_err(|e| e.to_string()).and_then(|dac| Live::start(dac, device, pps)));
             });
             self.opening.insert(p.id, rx);
         }
@@ -246,7 +291,7 @@ impl LaserOut {
         for p in &lasers.projectors {
             let Some(live) = self.live.get(&p.id) else { continue };
             let points = frame_for(lasers, p, t, mods, master, &inputs);
-            live.session.send_frame(Frame::new(points.iter().map(to_dac).collect()));
+            live.send(&points);
         }
     }
 }
@@ -305,5 +350,97 @@ mod keep_tests {
         assert!(out.file_error("x.ild").is_some());
         out.forget_file("x.ild");
         assert!(out.file_error("x.ild").is_none() && !out.reading.lock().unwrap().contains_key("x.ild"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use laser_dac::backend::{BackendKind, DacBackend, FrameSwapBackend, Result, WriteOutcome};
+    use laser_dac::device::{DacCapabilities, DacInfo, DacType, OutputModel};
+    use std::time::{Duration, Instant};
+
+    /// A box that notes when it was last sent light, and when it was last sent anything.
+    struct Box_ {
+        caps: DacCapabilities,
+        on: bool,
+        next: Instant,
+        sent: Arc<Mutex<(Option<Instant>, Option<Instant>)>>,
+    }
+
+    impl DacBackend for Box_ {
+        fn dac_type(&self) -> DacType {
+            DacType::Custom("Test".into())
+        }
+        fn caps(&self) -> &DacCapabilities {
+            &self.caps
+        }
+        fn connect(&mut self) -> Result<()> {
+            self.on = true;
+            Ok(())
+        }
+        fn disconnect(&mut self) -> Result<()> {
+            self.on = false;
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            self.on
+        }
+        fn stop(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn set_shutter(&mut self, _open: bool) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    impl FrameSwapBackend for Box_ {
+        fn frame_capacity(&self) -> usize {
+            4095
+        }
+        fn is_ready_for_frame(&mut self) -> bool {
+            Instant::now() >= self.next
+        }
+        fn write_frame(&mut self, _pps: u32, points: &[laser_dac::LaserPoint]) -> Result<WriteOutcome> {
+            let now = Instant::now();
+            self.next = now + Duration::from_millis(10);
+            let mut sent = self.sent.lock().unwrap();
+            sent.1 = Some(now);
+            if points.iter().any(|p| p.r | p.g | p.b | p.intensity != 0) {
+                sent.0 = Some(now);
+            }
+            Ok(WriteOutcome::Written)
+        }
+    }
+
+    /// The show stands still (a stuck graphics card, a frozen window): the box goes on asking for points, and gets
+    /// dark ones. The next look lights it again; `stop` darkens it at once.
+    #[test]
+    fn a_laser_goes_dark_when_the_show_stands_still() {
+        let caps = DacCapabilities { output_model: OutputModel::UsbFrameSwap, ..Default::default() };
+        let sent = Arc::new(Mutex::new((None, None)));
+        let backend = Box_ { caps: caps.clone(), on: false, next: Instant::now(), sent: sent.clone() };
+        let dac = laser_dac::Dac::new(DacInfo::new("test", "Test", DacType::Custom("Test".into()), caps), BackendKind::frame_swap(Box::new(backend)).unwrap());
+        let live = Live::start(dac, "test".into(), 30_000).unwrap();
+        let look = vec![LaserPoint { x: 0.0, y: 0.0, rgb: [1.0; 3] }; 300];
+        let lit_lately = || sent.lock().unwrap().0.is_some_and(|t: Instant| t.elapsed() < Duration::from_millis(80));
+        let feed = |live: &Live| {
+            for _ in 0..30 {
+                live.send(&look);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        feed(&live);
+        assert!(lit_lately(), "a look sent is a look drawn");
+        std::thread::sleep(Duration::from_millis(DARK_AFTER_MS + 300));
+        assert!(!lit_lately(), "nothing new for a while: dark");
+        assert!(sent.lock().unwrap().1.is_some_and(|t| t.elapsed() < Duration::from_millis(80)), "the box is still being served");
+        feed(&live);
+        assert!(lit_lately(), "and lit again with the next look");
+        let mut out = LaserOut::default();
+        out.live.insert(1, live);
+        out.stop();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!lit_lately() && out.sending() == 0, "stopped");
     }
 }

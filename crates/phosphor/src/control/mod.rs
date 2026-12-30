@@ -207,6 +207,12 @@ pub fn also_moves(comp: &Composition, source: &ControlSource, target: &ControlTa
     Some(text)
 }
 
+/// A message of ours that comes back this soon is an echo, and how many are remembered (`ControlHub::came_back`).
+#[cfg(not(target_arch = "wasm32"))]
+const ECHO_WITHIN: std::time::Duration = std::time::Duration::from_millis(100);
+#[cfg(not(target_arch = "wasm32"))]
+const MIDI_SENT_LEN: usize = 512;
+
 pub struct ControlHub {
     rx: mpsc::Receiver<Incoming>,
     tx: mpsc::Sender<Incoming>,
@@ -314,6 +320,9 @@ pub struct ControlHub {
     fresh: Vec<HashMap<ControlSource, f32>>,
     /// Last value sent to (or received from) each controller input: only changes go out, nothing echoes back.
     sent: HashMap<ControlSource, f32>,
+    /// MIDI just sent out, by control: a virtual cable (IAC, loopMIDI) hands it straight back (`came_back`).
+    #[cfg(not(target_arch = "wasm32"))]
+    midi_sent: std::collections::VecDeque<(web_time::Instant, [u8; 3])>,
     feedback_ips: Vec<String>,
     next_feedback: f64,
     /// Control Surface OSC out: what each widget last sent.
@@ -666,6 +675,8 @@ impl ControlHub {
             scripts: true,
             fresh: Vec::new(),
             sent: HashMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            midi_sent: Default::default(),
             feedback_ips: Vec::new(),
             next_feedback: 0.0,
             surface_sent: HashMap::new(),
@@ -917,7 +928,39 @@ impl ControlHub {
         self.handle(comp, msg);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn send_midi(&mut self, msg: [u8; 3]) {
+        self.midi_sent.push_back((web_time::Instant::now(), msg));
+        if self.midi_sent.len() > MIDI_SENT_LEN {
+            self.midi_sent.pop_front();
+        }
+        self.backend.send_midi(&msg);
+    }
+
+    /// Our own message (a pad's light, a fader's place) back from a virtual cable, not someone's press: pads' lights
+    /// started clips by themselves over IAC / loopMIDI. Each message sent is taken for an echo once, and only right
+    /// after it went out, so a real press of the same pad still counts.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn came_back(&mut self, msg: &Incoming) -> bool {
+        while self.midi_sent.front().is_some_and(|(at, _)| at.elapsed() > ECHO_WITHIN) {
+            self.midi_sent.pop_front();
+        }
+        let value = (msg.value * 127.0).round() as u8;
+        let same = |m: &[u8; 3]| match &msg.source {
+            ControlSource::MidiCc { channel, cc } => m[0] == 0xB0 | channel && m[1] == *cc && m[2] == value,
+            ControlSource::MidiNote { channel, note } => (m[0] == 0x90 | channel || m[0] == 0x80 | channel) && m[1] == *note && m[2] == value,
+            _ => false,
+        };
+        let Some(i) = self.midi_sent.iter().position(|(_, m)| same(m)) else { return false };
+        self.midi_sent.remove(i);
+        true
+    }
+
     fn handle(&mut self, comp: &mut Composition, msg: Incoming) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.came_back(&msg) {
+            return;
+        }
         // (A value that isn't a number, from OSC or a broken device: dropped before it reaches pickup, glides or a control.)
         if !msg.value.is_finite() {
             return;
@@ -1077,10 +1120,10 @@ impl ControlHub {
             }
             phosphor_engine::SendTo::Osc { .. } => {}
             phosphor_engine::SendTo::OscTo { host, port, address, min, max } => self.backend.send_osc(std::slice::from_ref(host), *port, address, min + v * (max - min)),
-            phosphor_engine::SendTo::MidiCc { channel, cc } => self.backend.send_midi(&[0xB0 | (channel & 15), cc & 127, (v.clamp(0.0, 1.0) * 127.0).round() as u8]),
+            phosphor_engine::SendTo::MidiCc { channel, cc } => self.send_midi([0xB0 | (channel & 15), cc & 127, (v.clamp(0.0, 1.0) * 127.0).round() as u8]),
             phosphor_engine::SendTo::MidiNote { channel, note } => {
                 let on = v > 0.5;
-                self.backend.send_midi(&[if on { 0x90 } else { 0x80 } | (channel & 15), note & 127, if on { 127 } else { 0 }]);
+                self.send_midi([if on { 0x90 } else { 0x80 } | (channel & 15), note & 127, if on { 127 } else { 0 }]);
             }
             phosphor_engine::SendTo::Arduino { pin } => {
                 if let Some(a) = &mut self.arduino {
@@ -1112,7 +1155,7 @@ impl ControlHub {
                 self.sent.clear();
                 self.feedback_ips = ips;
             }
-            let midi = self.backend.has_midi_out();
+            let midi = self.backend.has_midi_out() || cfg!(test);
             if self.feedback_ips.is_empty() && !midi {
                 return;
             }
@@ -1148,10 +1191,10 @@ impl ControlHub {
                 self.sent.insert(source.clone(), v);
                 match &source {
                     ControlSource::Osc { address } => self.backend.send_osc(&self.feedback_ips, self.feedback_port, address, v),
-                    ControlSource::MidiCc { channel, cc } => self.backend.send_midi(&[0xB0 | channel, *cc, (v * 127.0).round() as u8]),
+                    ControlSource::MidiCc { channel, cc } => self.send_midi([0xB0 | channel, *cc, (v * 127.0).round() as u8]),
                     // (Clip lights carry their own velocity, marked by `CLIP_LIGHT`.)
-                    ControlSource::MidiNote { channel, note } if v >= CLIP_LIGHT => self.backend.send_midi(&[0x90 | channel, *note, ((v - CLIP_LIGHT) * 127.0).round() as u8]),
-                    ControlSource::MidiNote { channel, note } => self.backend.send_midi(&[0x90 | channel, *note, if v > 0.5 { 127 } else { 0 }]),
+                    ControlSource::MidiNote { channel, note } if v >= CLIP_LIGHT => self.send_midi([0x90 | channel, *note, ((v - CLIP_LIGHT) * 127.0).round() as u8]),
+                    ControlSource::MidiNote { channel, note } => self.send_midi([0x90 | channel, *note, if v > 0.5 { 127 } else { 0 }]),
                     ControlSource::Key { .. } | ControlSource::Gamepad { .. } | ControlSource::Dmx { .. } | ControlSource::Arduino { .. } | ControlSource::StreamDeck { .. } | ControlSource::StreamDeckDial { .. } => {}
                 }
             }

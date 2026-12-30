@@ -53,6 +53,29 @@ fn screen_to_remember(filling: Option<u32>, forgot: &mut Option<u32>) -> Option<
     filling.filter(|_| forgot.is_none())
 }
 
+/// An output window's title. The system's windows are found by it, so two outputs of one name get titles of their own
+/// (the picture of one jumped to the other's projector).
+fn window_title(outputs: &[phosphor_engine::OutputConfig], id: u64, name: &str) -> String {
+    match outputs.iter().take_while(|o| o.id != id).filter(|o| o.name == name).count() {
+        0 => format!("Phosphor · {name}"),
+        n => format!("Phosphor · {name} ({})", n + 1),
+    }
+}
+
+#[test]
+fn two_outputs_never_share_a_window_title() {
+    let mut comp = phosphor_engine::Composition::default();
+    let first = comp.add_output();
+    let second = comp.add_output();
+    comp.outputs.retain(|o| o.id != first);
+    let third = comp.add_output();
+    let name = |c: &phosphor_engine::Composition, id: u64| c.outputs.iter().find(|o| o.id == id).unwrap().name.clone();
+    assert_ne!(name(&comp, second), name(&comp, third), "a new output gets a free number");
+    comp.output_mut(third).unwrap().name = name(&comp, second);
+    let title = |id: u64| window_title(&comp.outputs, id, &name(&comp, id));
+    assert_ne!(title(second), title(third), "renamed alike");
+}
+
 impl PhosphorApp {
     /// An output filling a display (F, double-click, the right-click menu) is remembered in the project as that
     /// output's screen, so it goes back there when its window reopens or the project is opened again.
@@ -167,7 +190,8 @@ impl PhosphorApp {
             return;
         }
         let pw = self.state.require_password.then(|| self.state.remote_password.clone());
-        self.state.net.set_password(pw);
+        let code = self.state.comp.play.enabled.then_some(self.state.play_code.as_str());
+        self.state.net.set_password(pw, code);
         let cmds = self.state.net.take_remote_commands();
         if !self.state.comp.web_control_off {
             for cmd in cmds {
@@ -280,7 +304,7 @@ impl PhosphorApp {
     pub(crate) fn output_window(&self, ctx: &egui::Context, oid: u64, name: &str) {
         let id = output_viewport(oid);
         let shared = self.state.output.clone();
-        let title = format!("Phosphor · {name}");
+        let title = window_title(&self.state.comp.outputs, oid, name);
         ctx.show_viewport_deferred(
             id,
             // Borderless: nothing but picture, so a projector sees no title bar or menu bar.

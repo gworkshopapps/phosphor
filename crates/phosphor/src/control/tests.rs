@@ -1859,3 +1859,40 @@ fn clock_and_timecode_find_their_device_again() {
     let _ = child.wait();
     assert_eq!((missing, later, pulled, again), (true, ([true; 4], true), true, ([true; 4], true)));
 }
+
+/// A virtual cable (IAC, loopMIDI) hands Phosphor's own pad lights straight back: they're not presses. Two mapped
+/// clips on a layer replaced each other for ever, with nobody touching anything. A real press still counts.
+#[test]
+fn pad_lights_coming_back_start_nothing() {
+    let mut hub = ControlHub::new();
+    let mut comp = Composition::default();
+    let layer = comp.add_layer().id;
+    let clip = |c: &mut Composition| {
+        let id = c.new_id();
+        let clip = phosphor_engine::Clip { id, name: "c".into(), source: phosphor_engine::SourceSpec::Generator("plasma".into()), ..Default::default() };
+        c.layer_mut(layer).unwrap().clips.push(clip);
+    };
+    clip(&mut comp);
+    clip(&mut comp);
+    let pad = |n: u8| ControlSource::MidiNote { channel: 0, note: 40 + n };
+    for slot in 0..2 {
+        comp.control_maps.push(ControlMap::new(pad(slot as u8), ControlTarget::TriggerClip { layer, slot }));
+    }
+    comp.control_maps.push(ControlMap::new(pad(2), ControlTarget::LayerEnabled(layer)));
+    let mut echoes = 0;
+    for frame in 0..40 {
+        let before = hub.midi_sent.len();
+        hub.feedback(&comp, frame as f64 * 0.06);
+        let out: Vec<[u8; 3]> = hub.midi_sent.iter().skip(before).map(|(_, m)| *m).collect();
+        for m in out {
+            echoes += 1;
+            hub.inject(&mut comp, native::parse_midi(&m).unwrap());
+        }
+        hub.apply(&mut comp, frame as f32 * 0.06);
+        assert!(hub.triggers.is_empty(), "nobody pressed anything: {:?}", hub.triggers);
+        assert!(comp.layer_mut(layer).unwrap().enabled);
+    }
+    assert_eq!(echoes, 3, "each light goes out once, not over and over");
+    send(&mut hub, &mut comp, pad(0), 1.0);
+    assert_eq!(hub.triggers.len(), 1, "a press is a press");
+}

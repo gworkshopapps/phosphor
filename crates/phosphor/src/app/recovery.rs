@@ -183,6 +183,7 @@ impl PhosphorApp {
     /// first and saves in progress get a few seconds.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn restart_to_draw_again(&mut self, why: &str, detail: &str) {
+        self.state.lasers.stop();
         log::error!("{why}: restarting Phosphor to draw again ({detail})");
         let _busy = crate::recovery::busy("restarting to draw again");
         for r in std::iter::once(&mut self.state.stream).chain(self.state.recorders.iter_mut()).filter(|r| r.busy()) {

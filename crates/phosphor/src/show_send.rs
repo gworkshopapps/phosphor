@@ -524,7 +524,7 @@ mod tests {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         net.port = port;
         net.start().unwrap();
-        net.set_password(Some("secret".into()));
+        net.set_password(Some("secret".into()), None);
         let hub = net.shows.clone();
         let sending = send(Send {
             comp,

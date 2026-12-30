@@ -40,6 +40,11 @@ impl PhosphorApp {
         if !self.bench_session {
             self.heartbeat.beat(now);
         }
+        // Stop lasers and Blackout reach the lasers also while the graphics card is stuck and frames are left out.
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.state.comp.lasers.armed {
+            self.state.lasers.stop();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         let beside = self.render_thread.as_ref().is_some_and(crate::render_thread::RenderThread::running);
         #[cfg(target_arch = "wasm32")]

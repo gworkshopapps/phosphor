@@ -175,6 +175,14 @@ fn audience_play(ui: &mut egui::Ui, st: &mut State) {
     if !play.enabled {
         return;
     }
+    // Guests know this address: the whole remote is never open to them (`NetSession::set_password`).
+    if !st.require_password || st.remote_password.is_empty() {
+        let code = &st.play_code;
+        crate::ui::field(ui, "Password for your remote", |ui| {
+            ui.monospace(code);
+            help(ui, "While the audience plays, the phone / tablet remote asks for this, so a guest can't open it and run the show. For a password of your own, switch on Password to control, further down.");
+        });
+    }
     crate::ui::field(ui, "Each turn", |ui| {
         guarded!(ui, play.turn_secs, egui::DragValue::new(&mut play.turn_secs).range(10..=900).suffix(" s"));
     });
