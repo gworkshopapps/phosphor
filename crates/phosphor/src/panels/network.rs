@@ -178,8 +178,9 @@ fn audience_play(ui: &mut egui::Ui, st: &mut State) {
     // Guests know this address: the whole remote is never open to them (`NetSession::set_password`).
     if !st.require_password || st.remote_password.is_empty() {
         let code = &st.play_code;
-        crate::ui::field(ui, "Password for your remote", |ui| {
+        crate::ui::field(ui, "Password", |ui| {
             ui.monospace(code);
+            hint(ui, "for your own remote");
             help(ui, "While the audience plays, the phone / tablet remote asks for this, so a guest can't open it and run the show. For a password of your own, switch on Password to control, further down.");
         });
     }
