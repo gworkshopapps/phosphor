@@ -178,7 +178,7 @@ impl PhosphorApp {
                         crate::panels::cache::cache_status(ui, &mut self.state);
                         ui.separator();
                     }
-                    let cpu_color = if whole >= 70.0 { theme::DANGER } else if whole >= 40.0 { theme::WARN } else { crate::theme::weak() };
+                    let cpu_color = if whole >= 70.0 { theme::DANGER } else if whole >= 40.0 { crate::theme::warn_words() } else { crate::theme::weak() };
                     ui.add_sized([70.0, 16.0], egui::Label::new(RichText::new(format!("CPU {whole:>3.0}%")).small().monospace().color(cpu_color)))
                         .on_hover_text(format!("Phosphor's share of the whole computer ({cores:.0} cores). Counted per core, as Activity Monitor does: {:.0}%", s.cpu_percent));
                     // All of it, the frame rate alone, or nothing: never over the lights at the left (big text, a small window).
@@ -187,7 +187,7 @@ impl PhosphorApp {
                     let font = egui::FontId::monospace(egui::TextStyle::Small.resolve(ui.style()).size);
                     let fits = |t: &String| ui.painter().layout_no_wrap(t.clone(), font.clone(), Color32::WHITE).size().x + 8.0 < room;
                     if let Some(text) = [perf, short].into_iter().find(fits) {
-                        ui.label(RichText::new(text).small().monospace().color(if slow { theme::WARN } else { crate::theme::weak() }))
+                        ui.label(RichText::new(text).small().monospace().color(if slow { crate::theme::warn_words() } else { crate::theme::weak() }))
                             .on_hover_text("Frame rate, the engine's time per frame, memory");
                     }
                 });

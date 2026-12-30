@@ -671,7 +671,7 @@ pub(crate) fn output_strip(ui: &mut egui::Ui, st: &mut State, height: f32) {
                     if text.chars().count() > n { format!("{}…", text.chars().take(n - 1).collect::<String>()) } else { text.to_string() }
                 };
                 let name_at = egui::pos2(pic.left() + 2.0, pic.bottom() + 3.0);
-                p.text(name_at, egui::Align2::LEFT_TOP, fit(&o.name, pic_w - 4.0), egui::FontId::proportional(12.0), if selected { accent() } else { Color32::WHITE });
+                p.text(name_at, egui::Align2::LEFT_TOP, fit(&o.name, pic_w - 4.0), egui::FontId::proportional(12.0), if selected { accent() } else { ui.visuals().strong_text_color() });
                 // (Filling that screen now, not just sent there once.)
                 let on_screen = !o.screen.is_empty() && full;
                 let (dot, place) = match (open, on_screen) {

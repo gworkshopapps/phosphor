@@ -594,7 +594,7 @@ pub(crate) fn follow_box(ui: &mut egui::Ui, view: &mut MediaView) -> Option<crat
             }
         });
         if !view.follow_text.trim().is_empty() && typed.is_none() {
-            ui.colored_label(WARN, "That isn't an account name");
+            ui.colored_label(crate::theme::warn_words(), "That isn't an account name");
         }
         ui.add_space(4.0);
         crate::ui::heading(ui, "Or what you've liked and saved");
@@ -654,7 +654,7 @@ pub(crate) fn browser_pick(ui: &mut egui::Ui, view: &mut MediaView) {
         }
     });
     if crate::web_media::GALLERY_DL.missing(ui.ctx()) {
-        ui.colored_label(WARN, crate::online::following::NO_TOOL);
+        ui.colored_label(crate::theme::warn_words(), crate::online::following::NO_TOOL);
     }
 }
 

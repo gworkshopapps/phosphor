@@ -496,7 +496,7 @@ pub(crate) fn layer_card(
             });
         });
         if let Some(err) = err {
-            ui.colored_label(WARN, err);
+            ui.colored_label(crate::theme::warn_words(), err);
         }
     });
     remember_card(ui, card_id, frame.response.rect);

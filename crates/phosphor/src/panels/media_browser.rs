@@ -287,7 +287,7 @@ fn browse(ui: &mut egui::Ui, st: &mut State, acts: &mut Vec<MediaAct>) {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if st.folders.missing(root) {
-            ui.colored_label(WARN, "This folder isn't there now (drive unplugged or network down): its files come back when it is.");
+            ui.colored_label(crate::theme::warn_words(), "This folder isn't there now (drive unplugged or network down): its files come back when it is.");
         }
         #[cfg(not(target_arch = "wasm32"))]
         if following {

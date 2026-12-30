@@ -417,7 +417,7 @@ fn canvas(ui: &mut egui::Ui, look: &LaserLook, t: f64, mods: &phosphor_engine::M
     });
     let out = left_out(&paths, budget as usize);
     if out > 0 {
-        ui.colored_label(crate::theme::WARN, format!("Too much for one frame: {out} short lines left out"))
+        ui.colored_label(crate::theme::warn_words(), format!("Too much for one frame: {out} short lines left out"))
             .on_hover_text("Fewer shapes or outlines, shorter words, or more points a second (if the laser takes them) draw everything");
     }
     ui.ctx().request_repaint();
@@ -489,7 +489,7 @@ fn shape_list(ui: &mut egui::Ui, st: &mut State, picked: &mut Picked) {
                 hint(ui, &name).on_hover_text(&s.file);
             });
             if let Some(e) = file_error(&s.file) {
-                ui.colored_label(crate::theme::WARN, format!("Can't play it: {e}"));
+                ui.colored_label(crate::theme::warn_words(), format!("Can't play it: {e}"));
             }
         }
         LaserShapeKind::Trace => {
@@ -518,7 +518,7 @@ fn shape_list(ui: &mut egui::Ui, st: &mut State, picked: &mut Picked) {
                 crate::ui::toggle(ui, &mut s.picture_colors, "Its colors").on_hover_text("Lines take the picture's colors (off: this shape's color)");
             });
             if let Some(e) = file_error(&s.image) {
-                ui.colored_label(crate::theme::WARN, format!("Can't read it: {e}"));
+                ui.colored_label(crate::theme::warn_words(), format!("Can't read it: {e}"));
             }
             help(ui, "Outlines where the picture's brightness crosses the Level: bright shapes on dark work best (a silhouette, a logo, a camera with Remove background). An image traced here lines up with the same image as an onion skin.");
         }

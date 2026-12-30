@@ -395,7 +395,7 @@ fn layer_strip(ui: &mut egui::Ui, layer: &mut LayerState, s: &Strip, out: &mut R
                         super::layers::layer_marks(ui, &marks);
                     });
                     if let Some(e) = s.err {
-                        ui.label(RichText::new(e).small().color(WARN));
+                        ui.label(RichText::new(e).small().color(crate::theme::warn_words()));
                     }
                 });
             });

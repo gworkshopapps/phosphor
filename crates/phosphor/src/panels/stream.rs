@@ -192,13 +192,13 @@ pub(crate) fn stream(ui: &mut egui::Ui, st: &mut State) {
     });
     let (status, error, sent, dropped, log) = stream.status();
     if !status.is_empty() {
-        ui.colored_label(if error { WARN } else { crate::theme::weak() }, status);
+        ui.colored_label(if error { crate::theme::warn_words() } else { crate::theme::weak() }, status);
     }
     if running || sent > 0 {
         ui.monospace(format!("frames sent {sent} · dropped {dropped}"));
     }
     for line in log {
-        ui.colored_label(WARN, line);
+        ui.colored_label(crate::theme::warn_words(), line);
     }
     ui.add_space(6.0);
     #[cfg(not(target_arch = "wasm32"))]
@@ -273,7 +273,7 @@ fn more_recorders(ui: &mut egui::Ui, st: &mut State, sources: &[(u64, String)], 
             });
             let (status, error, ..) = r.status();
             if (running || error) && !status.is_empty() {
-                ui.colored_label(if error { WARN } else { crate::theme::weak() }, status);
+                ui.colored_label(if error { crate::theme::warn_words() } else { crate::theme::weak() }, status);
             }
         });
     }

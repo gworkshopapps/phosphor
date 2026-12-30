@@ -78,7 +78,7 @@ impl PhosphorApp {
                             });
                         }
                         if let Some(e) = &p.error {
-                            ui.colored_label(crate::theme::WARN, e);
+                            ui.colored_label(crate::theme::warn_words(), e);
                             if p.output.is_none() && crate::ui::command(ui, "Try again").clicked() {
                                 st.export.progress = None;
                             }
@@ -107,7 +107,7 @@ impl PhosphorApp {
                         crate::ui::counts(ui, &[(files as usize, "{0} media file", "{0} media files"), (st.comp.outputs.len(), "{0} output", "{0} outputs"), (st.comp.control_maps.len(), "{0} mapping", "{0} mappings")]);
                         crate::ui::hint(ui, format!("{:.1} MB", bytes as f64 / 1e6));
                         if missing > 0 {
-                            ui.colored_label(crate::theme::WARN, crate::ui::plural(missing as usize, "{0} file can't be found and will be left out", "{0} files can't be found and will be left out"));
+                            ui.colored_label(crate::theme::warn_words(), crate::ui::plural(missing as usize, "{0} file can't be found and will be left out", "{0} files can't be found and will be left out"));
                         }
                         let words = crate::ui::Answers { main: Some("Choose folder and export…"), main_off: st.export.name.trim().is_empty(), ..Default::default() };
                         if crate::ui::answers(ui, &words).is_some() {

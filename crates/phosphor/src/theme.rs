@@ -41,12 +41,36 @@ pub const ON_PICTURE_WEAK: Color32 = Color32::from_gray(150);
 pub fn over_picture(alpha: u8) -> Color32 {
     Color32::from_white_alpha(alpha)
 }
-/// Banners and notices that float over everything (dark at any brightness, light words): a problem, good news,
-/// Map mode, Learn.
-pub const PROBLEM_FILL: Color32 = Color32::from_rgb(52, 26, 20);
-pub const GOOD_FILL: Color32 = Color32::from_rgb(22, 40, 31);
-pub const CONTROL_FILL: Color32 = Color32::from_rgb(14, 34, 40);
-pub const MAPPED_FILL: Color32 = Color32::from_rgb(40, 34, 14);
+/// Banners and notices that float over everything: a problem, good news, Map mode, Learn. A dark tint on the dark side
+/// of the brightness, a pale one on the light side, so the theme's own words read on them (they were always dark, and
+/// on a light screen the words were dark as well: 2026-12-29).
+pub fn problem_fill() -> Color32 {
+    on_side([52, 26, 20], [255, 236, 229])
+}
+pub fn good_fill() -> Color32 {
+    on_side([22, 40, 31], [232, 248, 239])
+}
+pub fn control_fill() -> Color32 {
+    on_side([14, 34, 40], [229, 244, 249])
+}
+pub fn mapped_banner_fill() -> Color32 {
+    on_side([40, 34, 14], [255, 246, 220])
+}
+/// `WARN` and `MAPPED` as words on those banners.
+pub fn warn_words() -> Color32 {
+    on_side([255, 140, 90], [160, 58, 12])
+}
+pub fn mapped_words() -> Color32 {
+    on_side([255, 196, 70], [122, 80, 0])
+}
+/// Plain words on a panel, for painters without a `Ui` (a dock tab with no color of its own).
+pub fn words() -> Color32 {
+    on_side([220, 220, 220], [34, 36, 38])
+}
+fn on_side(dark: [u8; 3], light: [u8; 3]) -> Color32 {
+    let [r, g, b] = if LIGHT.load(std::sync::atomic::Ordering::Relaxed) { light } else { dark };
+    Color32::from_rgb(r, g, b)
+}
 /// The patch editor's block groups, in `patch::Group` order: pictures, color, warp, blur, mix (Numbers use
 /// `Hue::Control`, Output the accent), and a Note.
 pub const BLOCK_TINTS: [Color32; 6] = [
@@ -478,6 +502,13 @@ mod brightness_tests {
                 assert!(super::contrast(weak, bg) >= 4.5, "weak {weak:?} on {bg:?} at {b}: {:.2}", super::contrast(weak, bg));
                 assert!(super::contrast(text, bg) >= 7.0, "text {text:?} on {bg:?} at {b}: {:.2}", super::contrast(text, bg));
             }
+            for fill in [super::problem_fill(), super::good_fill(), super::control_fill(), super::mapped_banner_fill()] {
+                assert!(super::contrast(text, fill) >= 4.5, "text on the banner {fill:?} at {b}: {:.2}", super::contrast(text, fill));
+                assert!(super::contrast(weak, fill) >= 3.0, "quiet words on the banner {fill:?} at {b}: {:.2}", super::contrast(weak, fill));
+            }
+            assert!(super::contrast(super::warn_words(), super::problem_fill()) >= 4.5, "warning words at {b}");
+            assert!(super::contrast(super::mapped_words(), super::mapped_banner_fill()) >= 4.5, "learning words at {b}");
+            assert!(super::contrast(super::words(), v.panel_fill) >= 7.0, "a plain tab's name at {b}: {:.2}", super::contrast(super::words(), v.panel_fill));
             assert!(super::contrast(text, v.panel_fill) > super::contrast(weak, v.panel_fill), "weak quieter than text at {b}");
         }
         super::set_brightness(&ctx, super::DEFAULT_BRIGHTNESS);

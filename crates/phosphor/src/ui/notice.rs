@@ -110,7 +110,7 @@ pub(crate) fn notice_bar(ctx: &egui::Context, st: &mut State, now: f64) {
         let mut clear = false;
         egui::Area::new(egui::Id::new("news_note")).order(egui::Order::Tooltip).interactable(true).anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -34.0)).show(ctx, |ui| {
             ui.set_max_width((ctx.content_rect().width() - 80.0).clamp(120.0, 620.0));
-            egui::Frame::popup(ui.style()).fill(crate::theme::GOOD_FILL).inner_margin(egui::Margin::symmetric(10, 5)).show(ui, |ui| {
+            egui::Frame::popup(ui.style()).fill(crate::theme::good_fill()).inner_margin(egui::Margin::symmetric(10, 5)).show(ui, |ui| {
                 let words = egui::RichText::new(format!("{} {text}", icon::INFO)).small().color(crate::theme::accent());
                 clear = ui.add(egui::Label::new(words).wrap().selectable(false).sense(egui::Sense::click())).on_hover_text("Click to clear").clicked();
             });
@@ -120,14 +120,14 @@ pub(crate) fn notice_bar(ctx: &egui::Context, st: &mut State, now: f64) {
         }
         return;
     }
-    let fill = crate::theme::PROBLEM_FILL;
+    let fill = crate::theme::problem_fill();
     // (At the bottom, just above the status line: it never covers the menus or the panels' tabs.)
     egui::Area::new(egui::Id::new("notice_bar")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -36.0)).show(ctx, |ui| {
         ui.set_max_width(ctx.content_rect().width() - 40.0);
         egui::Frame::popup(ui.style()).fill(fill).show(ui, |ui| {
             crate::ui::toolbar(ui, |ui| {
                 let glyph = if problem { icon::WARNING } else { icon::INFO };
-                let color = if problem { crate::theme::WARN } else { crate::theme::accent() };
+                let color = if problem { crate::theme::warn_words() } else { crate::theme::accent() };
                 ui.label(egui::RichText::new(glyph).color(color));
                 ui.add(egui::Label::new(&text).wrap());
                 if kind == Kind::Failure && crate::ui::command(ui, format!("{} Report a problem", icon::BUG)).on_hover_text("Tell the Phosphor team: opens the report with this message filled in").clicked() {

@@ -62,7 +62,7 @@ pub(crate) fn led_scan_window(ctx: &egui::Context, st: &mut State) {
                         "Found {seen} of {total} lights; the others were placed between their neighbors. {placed} of {fixtures} fixtures moved (one moves when a quarter of its lights were seen). Check them on the picture."
                     ),
                 ),
-                Status::Failed(e) => ui.colored_label(WARN, e),
+                Status::Failed(e) => ui.colored_label(crate::theme::warn_words(), e),
             };
         });
         let words = if busy { crate::ui::Answers { danger: Some("Stop"), ..Default::default() } } else { crate::ui::Answers { main: Some("Find"), main_off: cameras.is_empty(), ..Default::default() } };

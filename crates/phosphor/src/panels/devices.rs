@@ -25,7 +25,7 @@ fn permissions(ui: &mut egui::Ui) {
             let (glyph, color) = match status {
                 Status::Allowed => (icon::CHECK_CIRCLE, accent()),
                 Status::NotAsked => (icon::QUESTION, crate::theme::weak()),
-                Status::Denied | Status::Restricted => (icon::WARNING, crate::theme::WARN),
+                Status::Denied | Status::Restricted => (icon::WARNING, crate::theme::warn_words()),
             };
             ui.label(RichText::new(format!("{glyph} {}", status.label())).color(color));
             if *status != Status::Allowed && crate::ui::small_command(ui, "System Settings…").on_hover_text("Open the page where you can allow it").clicked() {

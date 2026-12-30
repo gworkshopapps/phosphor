@@ -93,7 +93,7 @@ fn words(r: Reach) -> Option<&'static str> {
 pub fn warning(ui: &mut egui::Ui, port: u16, desk: bool) {
     let Some(r) = cached(port).filter(|r| desk || !(r.private || r.public)) else { return };
     let Some(text) = words(r) else { return };
-    ui.colored_label(crate::theme::WARN, format!("{} {text}", egui_phosphor::regular::WARNING));
+    ui.colored_label(crate::theme::warn_words(), format!("{} {text}", egui_phosphor::regular::WARNING));
     if crate::ui::command(ui, "Open Windows' settings").on_hover_text("Choose Change settings, find Phosphor in the list and tick both boxes. It works at once").clicked() {
         open_settings();
     }

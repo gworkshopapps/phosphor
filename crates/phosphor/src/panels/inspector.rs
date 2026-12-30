@@ -521,7 +521,7 @@ pub(crate) fn layer_editor(ui: &mut egui::Ui, layer: &mut LayerState, media: &La
                     let counts: Vec<(f32, String)> = [4.0f32, 8.0, 16.0, 32.0].into_iter().map(|b| (b, format!("{b:.0}"))).collect();
                     segmented(ui, &mut layer.sync_beats, &counts, |_, _, _| {});
                     if let Some(rate) = layer.sync_out_of_reach(media.position.map(|(_, d)| d), media.bpm) {
-                        ui.colored_label(crate::theme::WARN, format!("needs {rate:.2}×: movies play at 0.1× to 4×, so it isn't in step (change the beats)"));
+                        ui.colored_label(crate::theme::warn_words(), format!("needs {rate:.2}×: movies play at 0.1× to 4×, so it isn't in step (change the beats)"));
                     }
                     if layer.loop_beats > 0.0 {
                         hint(ui, "off while a beat loop is set");
@@ -652,7 +652,7 @@ pub(crate) fn source_line(ui: &mut egui::Ui, layer: &LayerState, media: &LayerMe
             if is_file {
                 // (Cached and checked off the show's thread: a slow or unplugged drive mustn't stall drawing.)
                 if crate::media::present::file_present(&d) == Some(false) {
-                    ui.colored_label(WARN, format!("{} missing", icon::WARNING)).on_hover_text("The file isn't at this path any more: File › Find Missing Media");
+                    ui.colored_label(crate::theme::warn_words(), format!("{} missing", icon::WARNING)).on_hover_text("The file isn't at this path any more: File › Find Missing Media");
                 }
                 if crate::ui::small_command(ui, icon::FOLDER_OPEN).on_hover_text(crate::os::SHOW_IN).clicked() {
                     crate::os::reveal(std::path::Path::new(&d));
@@ -690,7 +690,7 @@ pub(crate) fn source_line(ui: &mut egui::Ui, layer: &LayerState, media: &LayerMe
         });
     }
     if let Some(t) = &media.trouble {
-        ui.colored_label(WARN, t);
+        ui.colored_label(crate::theme::warn_words(), t);
     }
     ui.separator();
 }

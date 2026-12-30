@@ -102,7 +102,7 @@ impl PhosphorApp {
                         action = Some(false);
                     }
                     if self.lock.wrong {
-                        ui.colored_label(crate::theme::WARN, "That's not it.");
+                        ui.colored_label(crate::theme::warn_words(), "That's not it.");
                     }
                 }
                 match crate::ui::answers(ui, &crate::ui::Answers { main: Some("Unlock"), cancel: Some("Cancel"), ..Default::default() }) {

@@ -39,7 +39,7 @@ pub(crate) fn cache_status(ui: &mut egui::Ui, st: &mut State) {
     let cap = crate::media::clip_cache::cap_gb() as u64 * (1 << 30);
     let tight = bytes * 10 >= cap * 9 || free.is_some_and(|f| f < LOW_DISK);
     let text = egui::RichText::new(format!("{} {}", icon::HARD_DRIVES, crate::cache_store::size_text(bytes))).small().monospace();
-    let text = if tight { text.color(crate::theme::WARN) } else { text.color(crate::theme::weak()) };
+    let text = if tight { text.color(crate::theme::warn_words()) } else { text.color(crate::theme::weak()) };
     crate::ui::field_menu(ui, text, |ui| {
         cache_rows(ui, st);
         if let Some(f) = free {

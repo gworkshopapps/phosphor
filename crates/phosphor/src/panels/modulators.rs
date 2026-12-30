@@ -226,10 +226,10 @@ fn looper_row(ui: &mut egui::Ui, l: &mut phosphor_engine::Looper, beats: f32) {
         }
         match l.recording {
             Some(start) if beats < start => {
-                ui.label(RichText::new(format!("{} waiting for the beat…", icon::RECORD)).color(crate::theme::WARN));
+                ui.label(RichText::new(format!("{} waiting for the beat…", icon::RECORD)).color(crate::theme::warn_words()));
             }
             Some(_) => {
-                ui.label(RichText::new(format!("{} recording", icon::RECORD)).color(crate::theme::WARN));
+                ui.label(RichText::new(format!("{} recording", icon::RECORD)).color(crate::theme::warn_words()));
             }
             None => {
                 if action_button(ui, Act::Record, format!("{} Rec", icon::RECORD)).on_hover_text("Record what this knob does for the loop's length, from the next loop start; then it plays back by itself").clicked() {

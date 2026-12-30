@@ -103,7 +103,7 @@ fn effects_list_body(ui: &mut egui::Ui, heading: &str, empty: &str, effects: &mu
                 if crate::ui::small_command(ui, icon::X).on_hover_text("Remove this effect").clicked() {
                     remove = Some(i);
                 }
-                ui.colored_label(crate::theme::WARN, format!("{} (its shader isn't on this computer)", fx.effect));
+                ui.colored_label(crate::theme::warn_words(), format!("{} (its shader isn't on this computer)", fx.effect));
             });
             continue;
         };

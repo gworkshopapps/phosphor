@@ -269,7 +269,7 @@ fn x_accounts(ui: &mut egui::Ui, o: &mut Online) -> bool {
         .on_hover_text("X only shows an account's posts to people signed in: gallery-dl uses that browser's X sign-in (only to list the posts)");
     });
     if crate::web_media::GALLERY_DL.missing(ui.ctx()) {
-        ui.colored_label(WARN, x::NO_TOOL);
+        ui.colored_label(crate::theme::warn_words(), x::NO_TOOL);
     }
     if changed {
         xs.save();
@@ -479,7 +479,7 @@ pub(crate) fn online_panel(ui: &mut egui::Ui, st: &mut State) {
         hint(ui, if n == 0 && search.busy() { "Searching…".to_string() } else { format!("{n} found · click: download · right-click: more") });
     });
     for e in &search.errors {
-        ui.colored_label(WARN, e.as_str());
+        ui.colored_label(crate::theme::warn_words(), e.as_str());
     }
     let mut picked: Option<(Item, Then)> = None;
     let busy_keys: Vec<((Source, String), f32)> = o

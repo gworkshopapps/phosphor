@@ -278,7 +278,7 @@ fn oscquery_browser(ui: &mut egui::Ui, target: &ControlTarget) {
             help(ui, "TouchOSC, Chataigne, Resolume, MadMapper, another Phosphor… show their OSC Query port in their settings.");
         }
         Some(Err(e)) => {
-            ui.colored_label(crate::theme::WARN, e);
+            ui.colored_label(crate::theme::warn_words(), e);
         }
         Some(Ok((host, port, params))) => {
             let mut search: String = ui.ctx().data(|d| d.get_temp(search_id)).unwrap_or_default();

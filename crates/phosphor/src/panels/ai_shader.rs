@@ -106,7 +106,7 @@ pub(crate) fn ai_shader_window(ctx: &egui::Context, st: &mut State) {
                 hint(ui, s.as_str());
             }
             Some(Status::Failed(e)) => {
-                ui.colored_label(WARN, e.as_str());
+                ui.colored_label(crate::theme::warn_words(), e.as_str());
             }
             _ if !a.note.is_empty() => {
                 ui.colored_label(accent(), format!("{} {}", icon::CHECK, a.note));
@@ -144,7 +144,7 @@ pub(crate) fn ai_shader_window(ctx: &egui::Context, st: &mut State) {
             }
         }
         if let Some(e) = &a.key_error {
-            ui.colored_label(WARN, e.as_str());
+            ui.colored_label(crate::theme::warn_words(), e.as_str());
         }
         let ready = key.is_some() && !busy && !a.description.trim().is_empty();
         if crate::ui::answers(ui, &crate::ui::Answers { main: Some("Write it"), main_off: !ready, ..Default::default() }).is_some()

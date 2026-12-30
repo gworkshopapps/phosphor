@@ -9,7 +9,7 @@ use phosphor_engine::{CompileError, EffectState, MASTER_ID, ParamMod, PreviewIte
 
 use crate::app::State;
 use crate::panels::{self, Tab, label};
-use crate::theme::{accent, WARN};
+use crate::theme::accent;
 
 /// Drag payload from the explorer: drop on a layer card, MASTER or a clip cell to apply.
 #[derive(Clone, Copy, Debug)]
@@ -528,8 +528,8 @@ pub fn explorer(ui: &mut egui::Ui, st: &mut State) {
                     }
                 }
                 let (cat, about) = shaders::info(desc.id);
-                p.text(egui::pos2(rect.left() + 6.0, pic.bottom() + 4.0), egui::Align2::LEFT_TOP, desc.name, egui::FontId::proportional(12.5), Color32::WHITE);
-                p.text(egui::pos2(rect.left() + 6.0, rect.bottom() - 3.0), egui::Align2::LEFT_BOTTOM, cat, egui::FontId::proportional(10.0), crate::theme::ON_PICTURE_WEAK);
+                p.text(egui::pos2(rect.left() + 6.0, pic.bottom() + 4.0), egui::Align2::LEFT_TOP, desc.name, egui::FontId::proportional(12.5), ui.visuals().strong_text_color());
+                p.text(egui::pos2(rect.left() + 6.0, rect.bottom() - 3.0), egui::Align2::LEFT_BOTTOM, cat, egui::FontId::proportional(10.0), crate::theme::weak());
                 let fav = st.explorer.favorites.iter().any(|f| f == desc.id);
                 if fav {
                     p.text(pic.right_top() + egui::vec2(-6.0, 4.0), egui::Align2::RIGHT_TOP, icon::STAR, crate::theme::filled_icons(14.0), crate::theme::FAVOURITE);
@@ -687,7 +687,7 @@ fn ffgl_status(ui: &mut egui::Ui, ffgl: &crate::ffgl::Ffgl) {
             ui.label(format!("Put your own in {} (right-click: open it).", d.join("ffgl").to_string_lossy()));
         }
         for e in bad {
-            ui.colored_label(WARN, format!("{}: {}", e.name, e.error.clone().unwrap_or_default()));
+            ui.colored_label(crate::theme::warn_words(), format!("{}: {}", e.name, e.error.clone().unwrap_or_default()));
         }
     });
     r.context_menu(|ui| {
@@ -861,7 +861,7 @@ fn shadertoy_window(ctx: &egui::Context, st: &mut State) {
             ui.add(egui::TextEdit::multiline(&mut imp.code).code_editor().desired_rows(16).desired_width(f32::INFINITY).hint_text("void mainImage( out vec4 fragColor, in vec2 fragCoord ) { … }"));
         });
         if let Some(e) = &imp.error {
-            ui.colored_label(WARN, e);
+            ui.colored_label(crate::theme::warn_words(), e);
         }
         let ready = !imp.name.trim().is_empty() && !imp.code.trim().is_empty();
         if crate::ui::answers(ui, &crate::ui::Answers { main: Some("Import"), main_off: !ready, ..Default::default() }).is_some() {
@@ -1219,7 +1219,7 @@ pub fn shader_editor(ui: &mut egui::Ui, st: &mut State) {
             }
             for (i, sh) in st.editor.shaders.iter().enumerate() {
                 let name = custom::parse_header(&sh.source).map(|h| h.name).unwrap_or_else(|_| sh.slug.clone());
-                let dot = if sh.error.is_some() { RichText::new(icon::RECORD).color(WARN) } else { RichText::new(icon::RECORD).color(accent()) };
+                let dot = if sh.error.is_some() { RichText::new(icon::RECORD).color(crate::theme::warn_words()) } else { RichText::new(icon::RECORD).color(accent()) };
                 crate::ui::toolbar(ui, |ui| {
                     ui.label(dot.small());
                     if crate::ui::pick_item(ui, st.editor.current == Some(i), name).clicked() {
@@ -1401,9 +1401,9 @@ fn patch_view(ui: &mut egui::Ui, sh: &mut UserShader, dirty_at: &mut Option<f64>
             to_code = true;
         }
         match (&sh.patch_error, &sh.error) {
-            (Some(e), _) => ui.colored_label(WARN, format!("{} {e}", icon::RECORD)),
+            (Some(e), _) => ui.colored_label(crate::theme::warn_words(), format!("{} {e}", icon::RECORD)),
             _ if sh.pending.is_some() => crate::ui::hint(ui, "compiling…"),
-            (None, Some(e)) => ui.colored_label(WARN, format!("{} {e}", icon::RECORD)),
+            (None, Some(e)) => ui.colored_label(crate::theme::warn_words(), format!("{} {e}", icon::RECORD)),
             (None, None) if sh.compiled => ui.colored_label(accent(), format!("{} compiled · saved", icon::RECORD)),
             _ => crate::ui::hint(ui, "not compiled"),
         };
@@ -1442,15 +1442,15 @@ fn code_view(ui: &mut egui::Ui, sh: &mut UserShader, dirty_at: &mut Option<f64>,
         ui.monospace(&sh.slug);
         match &sh.error {
             _ if sh.pending.is_some() => crate::ui::hint(ui, "compiling…"),
-            Some(_) => ui.colored_label(WARN, format!("{} error", icon::RECORD)),
+            Some(_) => ui.colored_label(crate::theme::warn_words(), format!("{} error", icon::RECORD)),
             None if sh.compiled => ui.colored_label(accent(), format!("{} compiled · saved", icon::RECORD)),
             None => crate::ui::hint(ui, "not compiled"),
         };
     });
     if let Some(e) = &sh.error {
-        egui::Frame::new().fill(crate::theme::PROBLEM_FILL).corner_radius(4).inner_margin(6).show(ui, |ui| {
+        egui::Frame::new().fill(crate::theme::problem_fill()).corner_radius(4).inner_margin(6).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.colored_label(WARN, e.to_string());
+            ui.colored_label(crate::theme::warn_words(), e.to_string());
         });
     }
     let err_line = sh.error.as_ref().and_then(|e| e.line);
@@ -1460,7 +1460,7 @@ fn code_view(ui: &mut egui::Ui, sh: &mut UserShader, dirty_at: &mut Option<f64>,
             let lines = sh.source.lines().count().max(1);
             let mut gutter = egui::text::LayoutJob::default();
             for n in 1..=lines {
-                let color = if Some(n as u32) == err_line { WARN } else { crate::theme::ON_PICTURE.gamma_multiply(0.45) };
+                let color = if Some(n as u32) == err_line { crate::theme::warn_words() } else { crate::theme::weak() };
                 gutter.append(&format!("{n:>3}\n"), 0.0, egui::TextFormat { font_id: egui::FontId::monospace(13.0), color, ..Default::default() });
             }
             ui.add(egui::Label::new(gutter).selectable(false));
@@ -1746,7 +1746,7 @@ pub fn fx_browser_window(ctx: &egui::Context, st: &mut State) {
                             p.rect_filled(pic, 4.0, crate::theme::PICTURE_BG);
                         }
                     }
-                    p.text(egui::pos2(rect.left() + 5.0, rect.bottom() - 3.0), egui::Align2::LEFT_BOTTOM, d.name, egui::FontId::proportional(11.5), Color32::WHITE);
+                    p.text(egui::pos2(rect.left() + 5.0, rect.bottom() - 3.0), egui::Align2::LEFT_BOTTOM, d.name, egui::FontId::proportional(11.5), ui.visuals().strong_text_color());
                     let first = i == 0 && !b.search.is_empty();
                     let stroke = if resp.hovered() || first { Stroke::new(1.5, accent()) } else { Stroke::new(1.0, crate::theme::line()) };
                     p.rect_stroke(rect, 5.0, stroke, StrokeKind::Inside);

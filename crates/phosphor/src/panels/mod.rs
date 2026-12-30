@@ -338,7 +338,7 @@ impl egui_dock::TabViewer for Viewer<'_> {
             Tab::MyPanel(_) => Some(crate::theme::Hue::Control),
             _ => tab.hue(),
         };
-        let full = hue.map_or(crate::theme::ON_PICTURE, |h| h.color());
+        let full = hue.map_or(crate::theme::words(), |h| h.color());
         let dim = hue.map_or(crate::theme::faint(), |h| h.color().gamma_multiply(0.6));
         let mut style = global.clone();
         // No outline on the open tab (owner, 2026-11-04): the color of the words says which one is open.
@@ -409,7 +409,7 @@ pub(crate) fn cpu_color(share: f32) -> Color32 {
     if share >= 0.7 {
         crate::theme::DANGER
     } else if share >= 0.3 {
-        WARN
+        crate::theme::warn_words()
     } else {
         crate::theme::weak()
     }
@@ -437,7 +437,7 @@ pub(crate) fn health_chip(ui: &mut egui::Ui, layer: u64) {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some((path, advice)) = play_health(ui.ctx(), layer).filter(|(_, a)| a.iter().any(|x| x.serious)) {
         let serious: Vec<crate::media::health::Advice> = advice.iter().filter(|x| x.serious).cloned().collect();
-        let sign = egui::Label::new(RichText::new(icon::WARNING).color(WARN)).selectable(false).sense(egui::Sense::click());
+        let sign = egui::Label::new(RichText::new(icon::WARNING).color(crate::theme::warn_words())).selectable(false).sense(egui::Sense::click());
         let r = ui.add_sized(slot, sign).on_hover_text(format!("{}\n\nClick for the whole list (File info)", crate::media::health::as_text(&serious)));
         if r.clicked() {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(FILE_INFO_REQUEST), path));

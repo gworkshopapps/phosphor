@@ -33,7 +33,7 @@ pub(crate) fn light_window(ctx: &egui::Context, st: &mut State) {
                 });
             }
             Some(Err(e)) => {
-                ui.colored_label(WARN, e.as_str());
+                ui.colored_label(crate::theme::warn_words(), e.as_str());
                 if crate::ui::command(ui, "Try again").clicked() {
                     lib.retry();
                 }
@@ -65,7 +65,7 @@ pub(crate) fn light_window(ctx: &egui::Context, st: &mut State) {
                     });
                 }
                 Some(Err(e)) => {
-                    ui.colored_label(WARN, e.as_str());
+                    ui.colored_label(crate::theme::warn_words(), e.as_str());
                 }
                 Some(Ok(d)) => {
                     crate::ui::heading(ui, format!("{} {}", light.maker, d.name));

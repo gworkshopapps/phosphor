@@ -109,7 +109,7 @@ fn settings(ui: &mut egui::Ui, st: &mut State) {
         .response
         .on_hover_text("Send MIDI clock (24 a beat, with Start) to a MIDI output: drum machines, sequencers and other apps follow Phosphor's tempo");
         if let Some(e) = &control.clock_out_error {
-            ui.label(RichText::new(format!("{} {e}", icon::WARNING)).small().color(crate::theme::WARN));
+            ui.label(RichText::new(format!("{} {e}", icon::WARNING)).small().color(crate::theme::warn_words()));
         }
         let shown = if control.mtc_out_port.is_empty() { "Off".to_string() } else { control.mtc_out_port.clone() };
         // A field menu: it holds the Time of day switch (a plain dropdown closes on every click inside it).
@@ -145,7 +145,7 @@ fn settings(ui: &mut egui::Ui, st: &mut State) {
         .response
         .on_hover_text("Send MIDI timecode (25 fps) to a MIDI output: the show clock, or the time of day. Lighting desks, DAWs and other apps follow it");
         if let Some(e) = &control.mtc_out_error {
-            ui.label(RichText::new(format!("{} {e}", icon::WARNING)).small().color(crate::theme::WARN));
+            ui.label(RichText::new(format!("{} {e}", icon::WARNING)).small().color(crate::theme::warn_words()));
         }
     });
     #[cfg(not(target_arch = "wasm32"))]
@@ -352,7 +352,7 @@ fn mappings_editor(ui: &mut egui::Ui, st: &mut State) {
         hint(ui, format!("{}", comp.control_maps.len()));
         let clashing = comp.mapping_clashes().iter().filter(|(a, b)| !a.is_empty() || !b.is_empty()).count();
         if clashing > 0 {
-            ui.label(RichText::new(format!("{} {clashing} clashing", icon::WARNING)).color(crate::theme::WARN))
+            ui.label(RichText::new(format!("{} {clashing} clashing", icon::WARNING)).color(crate::theme::warn_words()))
                 .on_hover_text("Mappings that share an input (one knob moves several things) or set the same control (two inputs fight). Hover the warning on a row to see which.");
         }
         let picked = crate::ui::saves_menu(ui, &label(icon::FLOPPY_DISK, "Saved"), "Sets of mappings by name, e.g. one per controller (Load replaces this project's mappings; Undo brings them back).", mapping_presets, mapping_preset_name, "mapping set", || if comp.control_maps.is_empty() { String::new() } else { serde_json::to_string(&comp.control_maps).unwrap_or_default() });
@@ -448,7 +448,7 @@ fn mappings_editor(ui: &mut egui::Ui, st: &mut State) {
                 ui.horizontal(|ui| {
                     crate::ui::toggle(ui, &mut m.enabled, "").on_hover_text("On / off");
                     if let Some(said) = says.get(i).cloned().flatten() {
-                        ui.label(RichText::new(icon::WARNING).color(crate::theme::WARN)).on_hover_text(said);
+                        ui.label(RichText::new(icon::WARNING).color(crate::theme::warn_words())).on_hover_text(said);
                     }
                 });
                 ui.horizontal(|ui| {

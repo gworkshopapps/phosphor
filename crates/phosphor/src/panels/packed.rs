@@ -131,7 +131,7 @@ fn job_end(ui: &mut egui::Ui, p: &job::Progress, done: &str, note: Option<&str>)
         ui.label(egui::RichText::new(format!("{} {}", icon::CHECK_CIRCLE, done.replace("{}", &out.file_name().unwrap_or_default().to_string_lossy()))).strong().color(accent()));
     }
     if let Some(e) = p.error.as_ref().filter(|_| !canceled) {
-        ui.colored_label(WARN, e);
+        ui.colored_label(crate::theme::warn_words(), e);
     }
     let show = crate::os::SHOW_IN;
     let answer = crate::ui::answers(ui, &crate::ui::Answers { main: Some("Close"), other: p.output.is_some().then_some(show), note, ..Default::default() });
@@ -372,7 +372,7 @@ fn offer_prompt(ctx: &egui::Context, st: &mut State) {
         });
         if offer.locked {
             if retry.is_some() {
-                ui.colored_label(WARN, "That password wasn't right.");
+                ui.colored_label(crate::theme::warn_words(), "That password wasn't right.");
             }
             crate::ui::field(ui, "Its password", |ui| {
                 crate::ui::password_field(ui, &mut st.packs.password, "the sender's Session password", 200.0);

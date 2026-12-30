@@ -8,6 +8,7 @@ What changed in each Phosphor release, newest first. Downloads are on the
 A show opened with a double-click is ready at once on Windows and Linux.
 
 - Windows and Linux: a project or packed show opened with a double-click is no longer covered by the Projects window. Ctrl+S saves it right away.
+- On a light screen (Brightness above half) these can be read again: the names of open tabs like Preview and Clips, effect names, warnings, notices and the Map mode bar.
 
 ## 0.5.98 (2026-12-29)
 The countdown can run to midnight, and a Surprise can be taken back.

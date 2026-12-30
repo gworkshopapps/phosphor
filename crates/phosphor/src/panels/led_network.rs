@@ -62,7 +62,7 @@ fn reach_hint(ui: &mut egui::Ui, st: &State, adapters: &[crate::net_adapters::Ad
         Some(a) => format!("{} {far} is on {net}: choose {} to reach it", icon::WARNING, a.label()),
         None => format!("{} {far} is on {net}, and no adapter here is: give this computer an address on {net} (for example in Network settings, on the cable to the rig)", icon::WARNING),
     };
-    ui.colored_label(crate::theme::WARN, text);
+    ui.colored_label(crate::theme::warn_words(), text);
 }
 
 /// What Find PixLites found, and the button that makes their strips.
@@ -80,7 +80,7 @@ fn found_boxes(ui: &mut egui::Ui, st: &mut State, adapters: &[crate::net_adapter
         hint(ui, format!("{} {} \u{b7} {} \u{b7} {} {} \u{b7} {} outputs, {} px \u{b7} U{first}\u{2013}{last}{on}", icon::CHECK_CIRCLE, crate::advatek::label(b, i), b.ip, b.model, b.firmware, b.outputs.iter().filter(|o| o.pixels > 0).count(), b.pixels()));
     }
     for p in &found.problems {
-        ui.colored_label(crate::theme::WARN, format!("{} {p}", icon::WARNING));
+        ui.colored_label(crate::theme::warn_words(), format!("{} {p}", icon::WARNING));
     }
     if found.boxes.is_empty() {
         return;

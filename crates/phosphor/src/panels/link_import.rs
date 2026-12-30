@@ -108,7 +108,7 @@ pub(crate) fn link_window(ctx: &egui::Context, st: &mut State) {
             Some(Status::Working(s)) => hint(ui, s.as_str()),
             Some(Status::Downloaded(f)) => ui.colored_label(accent(), format!("{} Downloaded: {}", icon::CHECK, f.iter().filter_map(|p| std::path::Path::new(p).file_name()).map(|n| n.to_string_lossy().to_string()).collect::<Vec<_>>().join(", "))),
             Some(Status::Playable { name, .. }) => ui.colored_label(accent(), format!("{} Playing {name} from the link", icon::CHECK)),
-            Some(Status::Failed(e)) => ui.colored_label(WARN, e.as_str()),
+            Some(Status::Failed(e)) => ui.colored_label(crate::theme::warn_words(), e.as_str()),
             None => ui.label(""),
         };
         if !have_tool {
@@ -141,7 +141,7 @@ pub(crate) fn link_window(ctx: &egui::Context, st: &mut State) {
 /// yt-dlp isn't there: what it takes, the download, and the folder it goes in (made when it isn't there yet).
 pub(crate) fn ytdlp_help(ui: &mut egui::Ui) {
     use crate::web_media::{YTDLP_FILE, YTDLP_PAGE, get_ytdlp, tools_dir};
-    ui.colored_label(WARN, get_ytdlp());
+    ui.colored_label(crate::theme::warn_words(), get_ytdlp());
     if YTDLP_FILE.is_empty() {
         return;
     }

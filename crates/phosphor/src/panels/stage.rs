@@ -208,7 +208,7 @@ fn layout_view(ui: &mut egui::Ui, st: &mut State, view: &mut View) {
         // Its name above it.
         let words = format!("{}  {name}  {w}\u{d7}{h}", i + 1);
         // (Cut to its own width: narrow outputs side by side would write over each other.)
-        let color = if selected { accent() } else { crate::theme::faint() };
+        let color = if selected { accent() } else { crate::theme::ON_PICTURE_WEAK };
         let mut job = egui::text::LayoutJob::single_section(words, egui::TextFormat::simple(egui::FontId::proportional(12.0), color));
         job.wrap = egui::text::TextWrapping::truncate_at_width(screen.width().max(24.0));
         let galley = p.layout_job(job);
@@ -287,7 +287,7 @@ fn draw_fixtures(ui: &egui::Ui, st: &mut State, lights: &[Light], rect_of: &dyn 
         if resp.hovered() || resp.dragged() {
             p.rect_stroke(screen, 2.0, Stroke::new(1.0, crate::theme::faint()), StrokeKind::Outside);
         }
-        let color = crate::theme::faint();
+        let color = crate::theme::ON_PICTURE_WEAK;
         let mut job = egui::text::LayoutJob::single_section(format!("{} {}", icon::LIGHTBULB, l.name), egui::TextFormat::simple(egui::FontId::proportional(11.0), color));
         job.wrap = egui::text::TextWrapping::truncate_at_width(screen.width().max(120.0));
         let galley = p.layout_job(job);

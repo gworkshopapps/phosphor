@@ -317,7 +317,7 @@ pub(crate) fn outputs_list(ui: &mut egui::Ui, st: &mut State) {
             if !o.screen.is_empty() {
                 crate::ui::toolbar(ui, |ui| {
                     let connected = crate::screens::find_screen(&displays, &o.screen).is_some();
-                    let (glyph, color) = if connected { (icon::CHECK_CIRCLE, accent()) } else { (icon::WARNING, crate::theme::WARN) };
+                    let (glyph, color) = if connected { (icon::CHECK_CIRCLE, accent()) } else { (icon::WARNING, crate::theme::warn_words()) };
                     ui.label(RichText::new(format!("{glyph} Screen: {}", o.screen)).small().color(color))
                         .on_hover_text(if connected { "Saved with the project; \"All to their screens\" sends it here" } else { "That screen isn't connected right now" });
                     if crate::ui::small_danger(ui, icon::X).on_hover_text("Forget this screen").clicked() {
@@ -405,7 +405,7 @@ pub fn spout_row(ui: &mut egui::Ui, st: &mut State) {
         }
         match (&st.spout.error, st.spout.name()) {
             (Some(e), _) if st.comp.spout => {
-                ui.colored_label(WARN, e.as_str());
+                ui.colored_label(crate::theme::warn_words(), e.as_str());
             }
             (_, Some(name)) => {
                 hint(ui, format!("sending as \"{name}\" (Spout can't tell how many apps receive)"));

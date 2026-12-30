@@ -24,7 +24,7 @@ pub(crate) fn account(ui: &mut egui::Ui, st: &mut State) {
         }
     });
     if !a.error.is_empty() {
-        ui.colored_label(WARN, &a.error);
+        ui.colored_label(crate::theme::warn_words(), &a.error);
     }
     if !a.checked {
         hint(ui, "Checking your sign-in…");
@@ -100,7 +100,7 @@ pub(crate) fn account(ui: &mut egui::Ui, st: &mut State) {
                 hint(ui, format!("{} · {:.0} KB", ago_secs(p.updated), p.size as f64 / 1024.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let armed = f.confirm_delete.as_deref() == Some(p.id.as_str());
-                    let text = if armed { RichText::new("Delete for good?").color(WARN) } else { RichText::new(icon::TRASH) };
+                    let text = if armed { RichText::new("Delete for good?").color(crate::theme::warn_words()) } else { RichText::new(icon::TRASH) };
                     if crate::ui::small_command(ui, text).on_hover_text("Delete from your account (click twice)").clicked() {
                         if armed {
                             delete = Some(p.id.clone());

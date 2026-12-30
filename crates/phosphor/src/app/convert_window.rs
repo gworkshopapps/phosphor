@@ -104,7 +104,7 @@ impl PhosphorApp {
             let probe = match &c.probe {
                 Some(Ok(p)) => p.clone(),
                 Some(Err(e)) => {
-                    ui.colored_label(theme::WARN, e);
+                    ui.colored_label(crate::theme::warn_words(), e);
                     return;
                 }
                 None => return,
@@ -152,7 +152,7 @@ impl PhosphorApp {
             });
             match crate::convert::free_space(&c.dest) {
                 Some(free) if free < estimate + (512 << 20) => {
-                    ui.colored_label(theme::WARN, format!("Only {} free on that disk", mb(free)));
+                    ui.colored_label(crate::theme::warn_words(), format!("Only {} free on that disk", mb(free)));
                 }
                 Some(free) => {
                     crate::ui::hint(ui, format!("{} free on that disk", mb(free)));
@@ -161,7 +161,7 @@ impl PhosphorApp {
             };
             // (Its line is always there, empty when it doesn't apply, so the window doesn't jump.)
             let silent = probe.has_audio && c.format.hap().is_some();
-            ui.add_sized([WIDTH, 16.0], egui::Label::new(RichText::new(if silent { "Hap has no sound: the converted file will be silent." } else { "" }).color(theme::WARN)));
+            ui.add_sized([WIDTH, 16.0], egui::Label::new(RichText::new(if silent { "Hap has no sound: the converted file will be silent." } else { "" }).color(crate::theme::warn_words())));
             crate::ui::toggle(ui, &mut c.swap, "Use the converted file in this project (in place of the original)");
             ui.add_space(6.0);
             match progress {
@@ -179,7 +179,7 @@ impl PhosphorApp {
                 }
                 Some(p) => match &p.error {
                     Some(e) => {
-                        ui.colored_label(theme::WARN, e);
+                        ui.colored_label(crate::theme::warn_words(), e);
                         if crate::ui::answers(ui, &crate::ui::Answers { main: Some("Try again"), ..Default::default() }).is_some() {
                             c.progress = None;
                         }

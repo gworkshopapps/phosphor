@@ -77,7 +77,7 @@ pub(crate) fn layer_windows(ui: &mut egui::Ui, st: &mut State) {
                             layer.enabled = !layer.enabled;
                         }
                         if let Some(e) = &err {
-                            ui.colored_label(WARN, RichText::new(e).small());
+                            ui.colored_label(crate::theme::warn_words(), RichText::new(e).small());
                         }
                         if let Some(a) = source_picker(ui, layer, &feeds) {
                             layer_action = Some((id, a));

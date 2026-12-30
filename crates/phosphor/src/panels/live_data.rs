@@ -30,7 +30,7 @@ pub(crate) fn live_data_section(ui: &mut egui::Ui, st: &mut State) {
             ui.ctx().data_mut(|t| t.insert_temp(id, name));
         });
         if let Some(Err(e)) = &st.feeds.found {
-            ui.colored_label(WARN, format!("Couldn't find that place: {e}"));
+            ui.colored_label(crate::theme::warn_words(), format!("Couldn't find that place: {e}"));
         }
         if !d.place.is_empty() {
             hint(ui, format!("Weather in {}", d.place));
@@ -48,7 +48,7 @@ pub(crate) fn live_data_section(ui: &mut egui::Ui, st: &mut State) {
         let free = phosphor_engine::control::MAX_SHARED.saturating_sub(st.comp.modulators.len());
         let missing = names.iter().filter(|n| st.comp.hand(n).is_none()).count();
         if missing > free {
-            ui.colored_label(WARN, format!("Only {} shared modulators fit: remove some to get every reading.", phosphor_engine::control::MAX_SHARED));
+            ui.colored_label(crate::theme::warn_words(), format!("Only {} shared modulators fit: remove some to get every reading.", phosphor_engine::control::MAX_SHARED));
         }
         for name in names {
             ui.horizontal(|ui| {
@@ -64,7 +64,7 @@ pub(crate) fn live_data_section(ui: &mut egui::Ui, st: &mut State) {
                 Feed::Iss => "Space station",
                 Feed::Quakes => "Earthquakes",
             };
-            ui.colored_label(WARN, format!("{what}: {e} (trying again soon)"));
+            ui.colored_label(crate::theme::warn_words(), format!("{what}: {e} (trying again soon)"));
         }
     });
 }

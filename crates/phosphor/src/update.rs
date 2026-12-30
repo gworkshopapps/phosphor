@@ -1100,7 +1100,7 @@ const MANUAL_STEPS: &[&str] = if cfg!(windows) {
 /// Why this one opened by itself.
 fn urgent_line(ui: &mut egui::Ui, urgent: bool) {
     if urgent {
-        ui.colored_label(crate::theme::WARN, "Please install this one soon: your version has a serious fault that it fixes.");
+        ui.colored_label(crate::theme::warn_words(), "Please install this one soon: your version has a serious fault that it fixes.");
     }
 }
 
@@ -1230,7 +1230,7 @@ pub fn update_window(ctx: &egui::Context, up: &mut Updater) {
                 }
             }
             Status::Failed(e) => {
-                ui.colored_label(crate::theme::WARN, e);
+                ui.colored_label(crate::theme::warn_words(), e);
                 match crate::ui::answers(ui, &crate::ui::Answers { main: Some("Try again"), other: Some("Release page"), ..Default::default() }) {
                     Some(crate::ui::Answer::Main) => up.check(ctx),
                     Some(_) => ctx.open_url(egui::OpenUrl::new_tab(RELEASES_PAGE)),

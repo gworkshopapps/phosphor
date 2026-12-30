@@ -70,7 +70,7 @@ pub(crate) fn network(ui: &mut egui::Ui, st: &mut State) {
             ui.add_enabled_ui(*require_password, |ui| crate::ui::password_field(ui, remote_password, "password", 140.0));
         });
         if *require_password && remote_password.is_empty() {
-            ui.colored_label(WARN, "Type a password, or anyone can control.");
+            ui.colored_label(crate::theme::warn_words(), "Type a password, or anyone can control.");
         }
         crate::ui::toggle(ui, &mut comp.play.remote_surprise, "Surprise button on the remote").on_hover_text("Off: the remote has no Surprise button, so nobody changes every layer's look with one tap");
         let remote = net.remote_url();
@@ -104,7 +104,7 @@ pub(crate) fn network(ui: &mut egui::Ui, st: &mut State) {
         });
     }
     if let Some(msg) = &st.notice {
-        ui.colored_label(WARN, msg.as_str());
+        ui.colored_label(crate::theme::warn_words(), msg.as_str());
     }
 }
 
@@ -154,12 +154,12 @@ fn internet_row(ui: &mut egui::Ui, st: &mut State) {
                 }
             });
             if !crate::internet::is_public(public) {
-                ui.colored_label(WARN, format!("{} Your router's own address ({public}) isn't a public one: it sits behind another router (often a phone or mobile connection), so this won't reach you from outside.", icon::WARNING));
+                ui.colored_label(crate::theme::warn_words(), format!("{} Your router's own address ({public}) isn't a public one: it sits behind another router (often a phone or mobile connection), so this won't reach you from outside.", icon::WARNING));
             }
         }
         crate::internet::Status::Failed(why) => {
             let here = crate::control::local_ip().unwrap_or_default();
-            ui.colored_label(WARN, format!("{} {why}. In your router's settings, forward TCP port {port} to this computer ({here}), then share your public address with :{port}.", icon::WARNING));
+            ui.colored_label(crate::theme::warn_words(), format!("{} {why}. In your router's settings, forward TCP port {port} to this computer ({here}), then share your public address with :{port}.", icon::WARNING));
         }
     }
 }

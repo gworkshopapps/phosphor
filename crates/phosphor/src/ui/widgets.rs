@@ -266,7 +266,7 @@ pub(crate) fn output_status(ui: &mut egui::Ui, status: OutputStatus) {
             ui.label(RichText::new(format!("{} {n} receiving", icon::CHECK_CIRCLE)).small().color(accent()));
         }
         OutputStatus::Error(e) => {
-            ui.colored_label(crate::theme::WARN, e);
+            ui.colored_label(crate::theme::warn_words(), e);
         }
     }
 }

@@ -56,7 +56,7 @@ pub(crate) fn presets_menu(ui: &mut egui::Ui, desc: &ShaderDesc, s: Settings, ke
                 }
             }
             if let Some(e) = ui.ctx().data(|d| d.get_temp::<String>(egui::Id::new(FAILED))) {
-                ui.colored_label(crate::theme::WARN, format!("Couldn't save it: {e}"));
+                ui.colored_label(crate::theme::warn_words(), format!("Couldn't save it: {e}"));
             }
             crate::ui::column_scroll(ui).max_height(360.0).show(ui, |ui| {
                 if !mine.is_empty() {

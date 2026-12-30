@@ -158,7 +158,7 @@ pub(crate) fn file_info_window(ctx: &egui::Context, st: &mut State) {
         if !advice.is_empty() {
             crate::ui::section(ui, "file_info_plays", "How it will play", true, |ui| {
                 for a in &advice {
-                    let (sign, color) = if a.serious { (icon::WARNING, crate::theme::WARN) } else { (icon::INFO, ui.visuals().weak_text_color()) };
+                    let (sign, color) = if a.serious { (icon::WARNING, crate::theme::warn_words()) } else { (icon::INFO, ui.visuals().weak_text_color()) };
                     ui.horizontal_top(|ui| {
                         ui.label(egui::RichText::new(sign).color(color));
                         ui.vertical(|ui| {

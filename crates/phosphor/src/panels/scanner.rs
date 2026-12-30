@@ -65,7 +65,7 @@ pub(crate) fn scan_window(ctx: &egui::Context, st: &mut State) {
                 Status::Decoding => hint(ui, "Working it out…"),
                 Status::Done { coverage, error: Some(e), .. } => ui.colored_label(accent(), format!("{} Test passed: {:.0}% decoded, every point within {e:.1} projector pixels.", icon::CHECK, coverage * 100.0)),
                 Status::Done { coverage, .. } => ui.colored_label(accent(), format!("{} Done: the camera saw the projector on {:.0}% of its picture. It's this output's stage photo now.", icon::CHECK, coverage * 100.0)),
-                Status::Failed(e) => ui.colored_label(WARN, e),
+                Status::Failed(e) => ui.colored_label(crate::theme::warn_words(), e),
             };
         });
         let words = if busy { crate::ui::Answers { danger: Some("Stop"), ..Default::default() } } else { crate::ui::Answers { main: Some("Scan"), main_off: false, ..Default::default() } };

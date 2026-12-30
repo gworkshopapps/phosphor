@@ -5,7 +5,7 @@ use super::*;
 
 pub(crate) fn presets(ui: &mut egui::Ui, st: &mut State) {
     if let Some(msg) = &st.notice {
-        ui.colored_label(WARN, msg);
+        ui.colored_label(crate::theme::warn_words(), msg);
     }
     let target = st.selected.unwrap_or(MASTER_ID);
     let layer = st.comp.layers.iter().find(|l| l.id == target).cloned();
