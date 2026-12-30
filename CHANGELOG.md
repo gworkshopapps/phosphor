@@ -4,6 +4,16 @@ What changed in each Phosphor release, newest first. Downloads are on the
 [releases page](https://github.com/gworkshopapps/phosphor/releases); Phosphor also finds and installs updates itself
 (Help › Check for Updates…).
 
+## 0.5.102 (2026-12-30)
+For lasers, Audience play and shows that run by themselves: please update before your next show.
+
+- Changed: when Audience play runs without a password, the phone remote asks for a six-digit password once. It's shown in the Session panel under Audience play and stays the same. Guests need nothing new. Until now, a guest could open the full remote and control the whole show.
+- Lasers: if Phosphor or the graphics chip hangs, the laser goes dark after half a second and lights again when the show goes on. It used to keep drawing the last picture, and Stop lasers and Blackout could not reach it. Lasers also go dark at once when Phosphor quits or restarts.
+- Lasers: no more light just below the safety floor or at the edge of a dark area. The mirrors run a little behind the light, and a line could leak over the edge. (All laser changes were tested with a simulated laser controller, not a real laser.)
+- Windows and Linux: the displays stay on while an output is open. After a while without mouse or keys, the computer could switch the projector off.
+- Two outputs with the same name each keep their own window and screen, and a new output always gets a free name.
+- MIDI: when a virtual cable (IAC, loopMIDI) sends Phosphor's own pad lights back, they no longer start clips.
+
 ## 0.5.101 (2026-12-30)
 Calendar cues are ready for New Year's Eve: yearly events, moved evenings and the last day of a repeat run as the calendar says.
 

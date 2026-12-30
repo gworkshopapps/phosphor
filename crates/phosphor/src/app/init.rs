@@ -303,7 +303,11 @@ impl PhosphorApp {
                 rhythm: Default::default(),
                 updater: crate::update::Updater::with_settings(stored(KEY_UPDATE_SKIP).unwrap_or_default(), stored(KEY_UPDATE_AUTO).is_none_or(|v| v != "0"), stored(KEY_LOOK).is_some_and(|v| v == "keep")),
                 remote_password: stored(KEY_REMOTE_PASSWORD).unwrap_or_default(),
-                play_code: stored(KEY_PLAY_CODE).filter(|c| !c.is_empty()).unwrap_or_else(crate::net::new_play_code),
+                #[cfg(not(target_arch = "wasm32"))]
+                play_code: crate::net::play_code(),
+                // (The browser version hosts no Session.)
+                #[cfg(target_arch = "wasm32")]
+                play_code: String::new(),
                 render_rate: stored(KEY_RENDER_RATE).and_then(|t| layout::from_text(&t)).unwrap_or_default(),
                 render_pacer: Default::default(),
                 screens_dont_wait: stored(KEY_SCREENS_DONT_WAIT).is_some_and(|v| v == "1"),

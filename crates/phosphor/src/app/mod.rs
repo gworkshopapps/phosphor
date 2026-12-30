@@ -124,7 +124,6 @@ const KEY_MONITORS: &str = "monitors";
 const KEY_RECENT: &str = "recent_effects";
 const KEY_BLOCKED: &str = "session_blocked";
 const KEY_REMOTE_PASSWORD: &str = "remote_password";
-const KEY_PLAY_CODE: &str = "play_code";
 const KEY_UPDATE_SKIP: &str = "update_skip";
 /// "Install updates by themselves" ("0" = off).
 const KEY_UPDATE_AUTO: &str = "update_auto";

@@ -198,11 +198,27 @@ fn cross_site(request: &str) -> bool {
     header(request, "Host").is_none_or(|h| !h.eq_ignore_ascii_case(host.trim_end_matches('/')))
 }
 
+/// The code this computer keeps for it: in a file of its own, written when it's made, so a crash or a restart in the
+/// middle of a show never asks the operator's phone for another one.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn play_code() -> String {
+    let path = crate::show::storage_dir().filter(|_| !cfg!(test)).map(|d| d.join("play-code.txt"));
+    let kept = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).map(|c| c.trim().to_string());
+    if let Some(code) = kept.filter(|c| c.len() == 6 && c.bytes().all(|b| b.is_ascii_digit())) {
+        return code;
+    }
+    let code = new_play_code();
+    if let Some(p) = path
+        && let Err(e) = crate::project_files::write_whole(&p, &code)
+    {
+        log::warn!("couldn't keep the remote's code: {e}");
+    }
+    code
+}
+
 /// Six digits nobody can guess, for the operator's own remote while the audience plays (`NetSession::set_password`).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn new_play_code() -> String {
-    #[cfg(target_arch = "wasm32")]
-    return String::new();
-    #[cfg(not(target_arch = "wasm32"))]
     format!("{:06}", u32::from_str_radix(&new_token()[..8], 16).unwrap_or(0) % 1_000_000)
 }
 

@@ -142,7 +142,6 @@ impl PhosphorApp {
         #[cfg(not(target_arch = "wasm32"))]
         crate::render_thread::stalled::settled();
         storage.set_string(KEY_BLOCKED, self.state.net.blocked().join("\n"));
-        storage.set_string(KEY_PLAY_CODE, self.state.play_code.clone());
         storage.set_string(KEY_REMOTE_PASSWORD, if self.state.require_password { self.state.remote_password.clone() } else { String::new() });
         if let Ok(json) = serde_json::to_string(&self.state.explorer.recent) {
             storage.set_string(KEY_RECENT, json);

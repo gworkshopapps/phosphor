@@ -812,10 +812,12 @@ pub fn keep_display_awake(on: bool) {
     }
 }
 
-/// Linux: the desktops' own helpers hold the request (GNOME's, and systemd's for the others) for as long as a small
-/// process they start lives: `tail` following this one, so it also ends with a Phosphor that crashed.
+/// Linux: small helpers of the system hold the request, one per kind of desktop: GNOME's, systemd's, and on an X
+/// screen a "someone was here" every half minute (Xfce and others leave switching the screens off to the X server, which
+/// asks nobody). Each follows this process, so it also ends with a Phosphor that crashed.
 #[cfg(target_os = "linux")]
 pub fn keep_display_awake(on: bool) {
+    use std::os::unix::process::CommandExt;
     use std::process::{Child, Command, Stdio};
     static HELD: std::sync::Mutex<Option<Vec<Child>>> = std::sync::Mutex::new(None);
     let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
@@ -824,23 +826,25 @@ pub fn keep_display_awake(on: bool) {
     }
     if !on {
         for mut c in held.take().into_iter().flatten() {
-            let _ = c.kill();
+            // SAFETY: each helper leads a process group of its own (below); it and what it started end together.
+            unsafe { libc::kill(-(c.id() as i32), libc::SIGKILL) };
             let _ = c.wait();
         }
         return;
     }
-    let me = format!("--pid={}", std::process::id());
+    let me = std::process::id().to_string();
+    let follow = format!("--pid={me}");
     let why = "An output window is open";
-    let asks: [&[&str]; 2] = [
-        &["gnome-session-inhibit", "--inhibit", "idle:suspend", "--reason", why],
-        &["systemd-inhibit", "--what=idle:sleep", "--who=Phosphor", "--why", why],
+    let mut asks: Vec<Vec<&str>> = vec![
+        vec!["gnome-session-inhibit", "--inhibit", "idle:suspend", "--reason", why, "tail", &follow, "-f", "/dev/null"],
+        // (Idle only: asking for sleep as well can open a password question.)
+        vec!["systemd-inhibit", "--what=idle", "--who=Phosphor", "--why", why, "tail", &follow, "-f", "/dev/null"],
     ];
-    let start = |a: &[&str]| Command::new(a[0]).args(&a[1..]).args(["tail", &me, "-f", "/dev/null"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok();
-    let started: Vec<Child> = asks.into_iter().filter_map(start).collect();
-    if started.is_empty() {
-        log::warn!("nothing here can keep the displays on (gnome-session-inhibit, systemd-inhibit)");
+    if std::env::var_os("DISPLAY").is_some() {
+        asks.push(vec!["sh", "-c", "while kill -0 \"$1\" && xset s reset; do sleep 30; done", "phosphor-awake", &me]);
     }
-    *held = Some(started);
+    let start = |a: Vec<&str>| Command::new(a[0]).args(&a[1..]).process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok();
+    *held = Some(asks.into_iter().filter_map(start).collect());
 }
 
 #[cfg(target_arch = "wasm32")]

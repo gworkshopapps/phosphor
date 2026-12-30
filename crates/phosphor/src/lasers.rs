@@ -42,7 +42,7 @@ struct Live {
 
 /// A laser that has had no new look for this long goes dark (its box repeats the last one for as long as it's asked
 /// to). A held-up show must not leave a beam standing in the room, and Stop or Blackout pressed then must not wait.
-const DARK_AFTER_MS: u64 = 300;
+const DARK_AFTER_MS: u64 = 500;
 
 fn clock_ms() -> u64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -366,6 +366,7 @@ mod tests {
         on: bool,
         next: Instant,
         sent: Arc<Mutex<(Option<Instant>, Option<Instant>)>>,
+        dark: Arc<AtomicU64>,
     }
 
     impl DacBackend for Box_ {
@@ -408,6 +409,8 @@ mod tests {
             sent.1 = Some(now);
             if points.iter().any(|p| p.r | p.g | p.b | p.intensity != 0) {
                 sent.0 = Some(now);
+            } else {
+                self.dark.fetch_add(1, Ordering::Relaxed);
             }
             Ok(WriteOutcome::Written)
         }
@@ -419,7 +422,8 @@ mod tests {
     fn a_laser_goes_dark_when_the_show_stands_still() {
         let caps = DacCapabilities { output_model: OutputModel::UsbFrameSwap, ..Default::default() };
         let sent = Arc::new(Mutex::new((None, None)));
-        let backend = Box_ { caps: caps.clone(), on: false, next: Instant::now(), sent: sent.clone() };
+        let dark = Arc::new(AtomicU64::new(0));
+        let backend = Box_ { caps: caps.clone(), on: false, next: Instant::now(), sent: sent.clone(), dark: dark.clone() };
         let dac = laser_dac::Dac::new(DacInfo::new("test", "Test", DacType::Custom("Test".into()), caps), BackendKind::frame_swap(Box::new(backend)).unwrap());
         let live = Live::start(dac, "test".into(), 30_000).unwrap();
         let look = vec![LaserPoint { x: 0.0, y: 0.0, rgb: [1.0; 3] }; 300];
@@ -432,6 +436,13 @@ mod tests {
         };
         feed(&live);
         assert!(lit_lately(), "a look sent is a look drawn");
+        // The same look over and over, and a show that stutters: not one dark frame.
+        let before = dark.load(Ordering::Relaxed);
+        for _ in 0..6 {
+            live.send(&look);
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        assert_eq!(dark.load(Ordering::Relaxed), before, "a stutter doesn't blink");
         std::thread::sleep(Duration::from_millis(DARK_AFTER_MS + 300));
         assert!(!lit_lately(), "nothing new for a while: dark");
         assert!(sent.lock().unwrap().1.is_some_and(|t| t.elapsed() < Duration::from_millis(80)), "the box is still being served");

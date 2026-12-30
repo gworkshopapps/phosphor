@@ -5817,6 +5817,7 @@
 "what goes out",
 "what it recorded was deleted",
 "when the clip ends",
+"while kill -0 \"$1\" && xset s reset; do sleep 30; done",
 "wide",
 "window minimized={0} focused={1} occluded={2} fullscreen={3}, {4} outputs open{5}",
 "window open",
