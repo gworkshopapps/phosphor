@@ -42,7 +42,7 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 }
 
 /// Days since 1970-01-01 → year, month, day (the other way round).
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
+pub(crate) fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -192,13 +192,36 @@ impl Event {
     }
 }
 
-/// Now as local wall-clock seconds since 1970, and the local offset from UTC (seconds).
+/// Now as local wall-clock seconds since 1970, and the local offset from UTC (seconds; up to 14 hours in the Pacific).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn local_now() -> (i64, i64) {
     let utc = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-    let (local_tod, _) = crate::clock::local_time();
-    let offset = (local_tod as i64 - utc.rem_euclid(86_400) + 43_200).rem_euclid(86_400) - 43_200;
+    let offset = offset_at(utc);
     (utc + offset, offset)
+}
+
+/// Local time minus UTC now (`utc` = now).
+#[cfg(windows)]
+fn offset_at(utc: i64) -> i64 {
+    // SAFETY: GetLocalTime only fills the struct we pass.
+    let t = unsafe {
+        let mut t: windows_sys::Win32::Foundation::SYSTEMTIME = std::mem::zeroed();
+        windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t);
+        t
+    };
+    let local = days_from_civil(t.wYear as i64, t.wMonth as i64, t.wDay as i64) * 86_400 + t.wHour as i64 * 3600 + t.wMinute as i64 * 60 + t.wSecond as i64;
+    // (Whole minutes: the second may have turned between the two clocks.)
+    (local - utc + 30).div_euclid(60) * 60
+}
+
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+fn offset_at(utc: i64) -> i64 {
+    // SAFETY: localtime_r fills the struct we own.
+    unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        let t = utc as libc::time_t;
+        if libc::localtime_r(&t, &mut tm).is_null() { 0 } else { tm.tm_gmtoff as i64 }
+    }
 }
 
 #[cfg(test)]
@@ -280,5 +303,25 @@ mod tests {
         assert_eq!(starts(&ev, 2026, 12, 31, 21), ["Doors"]);
         assert!(starts(&ev, 2026, 12, 25, 20).is_empty(), "called off");
         assert_eq!(starts(&ev, 2026, 12, 30, 20), ["Doors"]);
+    }
+
+    /// New Zealand is 13 hours ahead in summer: taken for 11 behind, its events ran a day late.
+    /// (Run again as a program of its own, with the time zone set.)
+    #[test]
+    #[cfg(unix)]
+    fn the_date_is_right_far_ahead_of_utc() {
+        if let Ok(want) = std::env::var("PHOSPHOR_TEST_OFFSET") {
+            assert_eq!(local_now().1, want.parse::<i64>().unwrap());
+            return;
+        }
+        for (zone, hours) in [("NZDT-13", 13), ("LINT-14", 14), ("CST6", -6), ("AOE12", -12)] {
+            let ok = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "calendar::tests::the_date_is_right_far_ahead_of_utc"])
+                .env("TZ", zone)
+                .env("PHOSPHOR_TEST_OFFSET", (hours * 3600).to_string())
+                .output()
+                .unwrap();
+            assert!(ok.status.success(), "{zone}: {}", String::from_utf8_lossy(&ok.stdout));
+        }
     }
 }
