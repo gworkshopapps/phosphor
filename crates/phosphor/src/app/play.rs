@@ -142,6 +142,12 @@ pub struct PlayerStatus {
     pub left: Option<f64>,
 }
 
+/// Seconds left as the phones get them: whole ones, rounded up (0 = over). The state goes to every phone whenever it
+/// differs from the last one: with the decimals in, a running turn sent all of it 20 times a second to each.
+fn whole_secs(left: f64) -> u64 {
+    left.max(0.0).ceil() as u64
+}
+
 impl State {
     /// Guests connected right now, in the order they first arrived. A phone that reconnects keeps its place
     /// (same token); two tabs with the same token count once.
@@ -361,17 +367,17 @@ impl State {
     pub fn play_json(&mut self, now: f64) -> Value {
         let players = self.players(now);
         let queue = self.play_queue(now);
-        let resting: Vec<Value> = self.resting(now).into_iter().map(|(seat, left)| json!([seat, left])).collect();
+        let resting: Vec<Value> = self.resting(now).into_iter().map(|(seat, left)| json!([seat, whole_secs(left)])).collect();
         let soonest = players.iter().filter_map(|p| p.left).fold(None, |m: Option<f64>, l| Some(m.map_or(l, |m| m.min(l))));
         let p = &self.comp.play;
-        let list: Vec<Value> = players.iter().map(|x| json!({"seat": x.seat, "page": x.page, "left": x.left})).collect();
+        let list: Vec<Value> = players.iter().map(|x| json!({"seat": x.seat, "page": x.page, "left": x.left.map(whole_secs)})).collect();
         json!({
             "on": p.enabled,
             "title": p.title,
             "turn": p.turn_secs,
             "players": list,
             "current": players.first().map(|x| x.seat),
-            "left": soonest,
+            "left": soonest.map(whole_secs),
             "queue": queue,
             "resting": resting,
             "rest": p.rest_secs,
@@ -540,4 +546,18 @@ fn qr_card(url: &str, title: &str, style: phosphor_engine::QrStyle, caption: boo
     let mut out = std::io::Cursor::new(Vec::new());
     card.write_to(&mut out, image::ImageFormat::Png).ok()?;
     Some(out.into_inner())
+}
+
+#[cfg(test)]
+mod phone_tests {
+    use super::whole_secs;
+
+    /// A turn of ten seconds, looked at 20 times a second like the phones' state: ten messages, not 200.
+    #[test]
+    fn a_running_turn_is_sent_once_a_second() {
+        let sent: Vec<u64> = (0..200).map(|i| whole_secs(10.0 - i as f64 * 0.05)).collect();
+        let changes = sent.windows(2).filter(|w| w[0] != w[1]).count();
+        assert_eq!((sent[0], changes), (10, 9), "{sent:?}");
+        assert_eq!((whole_secs(0.02), whole_secs(0.0), whole_secs(-3.0)), (1, 0, 0), "over only when it is");
+    }
 }

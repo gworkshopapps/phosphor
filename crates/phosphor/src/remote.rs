@@ -68,7 +68,8 @@ pub fn state_json(st: &mut State, now: f64) -> String {
         .collect();
     json!({
         "surface": {"columns": comp.surface.columns, "widgets": surface, "pages": comp.surface.pages},
-        "bpm": comp.bpm,
+        // (A tenth is what the page shows; following the music moves the rest all the time.)
+        "bpm": (comp.bpm as f64 * 10.0).round() / 10.0,
         "timing": comp.launch.timing,
         "autoshow": comp.auto_show.enabled,
         // (Undo stays while guests can press Surprise, or one shows.)

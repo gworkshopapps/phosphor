@@ -341,6 +341,8 @@ fn main() -> eframe::Result {
         dialogs::other_way::main(&args[2..]);
         return Ok(());
     }
+    #[cfg(unix)]
+    os::allow_more_files();
     // Converter crashes on odd third-party shaders are caught and skipped; keep them out of the log.
     // Everything else is also written to crash.log so problems can be diagnosed after the fact.
     let default_hook = std::panic::take_hook();
