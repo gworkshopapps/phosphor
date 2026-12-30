@@ -202,7 +202,12 @@ impl State {
         if self.cue_run.calendar.as_ref().is_none_or(|(p, _, _)| *p != path) {
             return;
         }
-        let prev = std::mem::replace(&mut self.cue_run.calendar_prev, local);
+        let prev = self.cue_run.calendar_prev;
+        // (Put back a little by time sync: looked at again from where it was, so nothing starts twice.)
+        if (1..=120).contains(&(prev - local)) {
+            return;
+        }
+        self.cue_run.calendar_prev = local;
         // A jump (the Mac slept, the clock was set): nothing fires for the time in between.
         if local < prev || local - prev > 120 {
             return;
@@ -343,7 +348,7 @@ impl State {
             {
                 self.go_cue(i, now);
             }
-            self.cue_run.sched_prev = Some(secs);
+            self.cue_run.sched_prev = Some(self.cue_run.sched_prev.map_or(secs, |prev| phosphor_engine::schedule_from(prev, secs)));
         } else {
             // (A schedule switched on later looks from then on, not back over the time there was none.)
             self.cue_run.sched_prev = None;

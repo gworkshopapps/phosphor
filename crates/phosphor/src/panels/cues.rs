@@ -14,10 +14,8 @@ fn daily_editor(ui: &mut egui::Ui, cue: &mut phosphor_engine::Cue) {
     }
     let Some(t) = &mut cue.daily else { return };
     let mut minutes = (*t / 60) as f64;
-    if guarded!(ui, minutes, egui::DragValue::new(&mut minutes).range(0.0..=1439.0).speed(1.0).custom_formatter(|v, _| format!("{:02}:{:02}", v as u32 / 60, v as u32 % 60)).custom_parser(|s| {
-        let (h, m) = s.trim().split_once(':')?;
-        Some((h.trim().parse::<u32>().ok()?.min(23) * 60 + m.trim().parse::<u32>().ok()?.min(59)) as f64)
-    }))
+    if guarded!(ui, minutes, egui::DragValue::new(&mut minutes).range(0.0..=1439.0).speed(1.0).custom_formatter(|v, _| format!("{:02}:{:02}", v as u32 / 60, v as u32 % 60)).custom_parser(|s| Some((phosphor_engine::time_of_day(s)? / 60) as f64)))
+    .on_hover_text("Midnight is 00:00, the start of the day: New Year is 00:00 on January 1")
     .changed()
     {
         *t = minutes as u32 * 60;

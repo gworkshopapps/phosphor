@@ -467,7 +467,7 @@ impl Composition {
     pub fn scheduled_cue(&self, prev: u32, now: u32, weekday: u8) -> Option<usize> {
         // Backwards by less than half a day = the clock was set back (time sync, clocks going back): nothing fires.
         // Further back = it went past midnight.
-        if now < prev && prev - now < 43_200 {
+        if set_back(prev, now) || now < prev && prev - now < 43_200 {
             return None;
         }
         let passed = |t: u32| if prev <= now { t > prev && t <= now } else { t > prev || t <= now };
@@ -532,15 +532,38 @@ impl CueList {
                 cue.at = v.parse::<f32>().ok();
             }
             if let Some(v) = get(daily) {
-                cue.daily = v.split_once(':').and_then(|(h, m)| Some(h.trim().parse::<u32>().ok()?.min(23) * 3600 + m.trim().parse::<u32>().ok()?.min(59) * 60));
+                cue.daily = time_of_day(&v);
             }
             if let Some(v) = get(days) {
                 cue.days = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].iter().enumerate().filter(|(_, d)| v.split_whitespace().any(|w| w.eq_ignore_ascii_case(d))).fold(0, |acc, (b, _)| acc | (1 << b));
+                // Thursday 24:00 is the midnight Friday starts with.
+                if get(daily).is_some_and(|t| t.starts_with("24:")) {
+                    cue.days = (cue.days << 1 | cue.days >> 6) & 0x7f;
+                }
             }
             changed += 1;
         }
         Ok(changed)
     }
+}
+
+/// A time of day typed as "18:30", in seconds since midnight. "24:00" is midnight (it became 23:00 once: a midnight
+/// cue an hour early).
+pub fn time_of_day(text: &str) -> Option<u32> {
+    let (h, m) = text.trim().split_once(':')?;
+    let (h, m) = (h.trim().parse::<u32>().ok()?, m.trim().parse::<u32>().ok()?);
+    Some(if h == 24 { 0 } else { h.min(23) * 3600 + m.min(59) * 60 })
+}
+
+/// The time `Composition::scheduled_cue` looks from next, after it looked from `prev` to `now`.
+/// A clock put right by a little keeps `prev`: what fired already doesn't fire again when the time comes round.
+pub fn schedule_from(prev: u32, now: u32) -> u32 {
+    if set_back(prev, now) { prev } else { now }
+}
+
+/// Did the clock go back by up to two minutes (time sync), also over midnight?
+fn set_back(prev: u32, now: u32) -> bool {
+    (1..=120).contains(&((prev as i64 - now as i64).rem_euclid(86_400)))
 }
 
 /// A CSV field, quoted when it has to be.
@@ -703,6 +726,41 @@ mod tests {
         assert_eq!(comp.scheduled_cue(86_399, 2 * 3600 + 5, 1), Some(1), "across midnight (asleep a while)");
         assert_eq!(comp.scheduled_cue(2 * 3600 - 1, 2 * 3600, 0), None, "not on Sunday");
         assert_eq!(comp.scheduled_cue(18 * 3600 + 30, 18 * 3600 + 10, 3), None, "the clock went back a little: nothing again");
+    }
+
+    /// The clock put right by a second just after midnight: the midnight cue doesn't run twice, and no cue from
+    /// earlier that day runs instead.
+    #[test]
+    fn a_clock_put_right_at_midnight_fires_nothing_again() {
+        let mut comp = Composition::default();
+        comp.cues.cues = vec![Cue { daily: Some(18 * 3600), ..Default::default() }, Cue { daily: Some(0), ..Default::default() }];
+        // (What the app does each frame.)
+        let run = |times: &[u32]| {
+            let mut prev = times[0];
+            let mut fired = Vec::new();
+            for now in &times[1..] {
+                fired.extend(comp.scheduled_cue(prev, *now, 5));
+                prev = schedule_from(prev, *now);
+            }
+            fired
+        };
+        assert_eq!(run(&[86_398, 86_399, 0, 1]), [1]);
+        assert_eq!(run(&[86_398, 86_399, 0, 86_399, 0, 1]), [1]);
+        assert_eq!(run(&[18 * 3600 - 1, 18 * 3600, 18 * 3600 - 2, 18 * 3600 - 1, 18 * 3600, 18 * 3600 + 1]), [0]);
+        assert_eq!(run(&[20 * 3600, 17 * 3600, 18 * 3600]), [0], "set back by hours: it's that time again");
+    }
+
+    #[test]
+    fn midnight_typed_as_24_00_is_midnight() {
+        assert_eq!(time_of_day("24:00"), Some(0));
+        assert_eq!(time_of_day(" 0:00 "), Some(0));
+        assert_eq!(time_of_day("23:59"), Some(23 * 3600 + 59 * 60));
+        assert_eq!((time_of_day("18"), time_of_day("x:1")), (None, None));
+        let mut list = CueList { cues: vec![Cue::default(), Cue::default()], ..Default::default() };
+        // Thursday 24:00 is the midnight Friday starts with.
+        assert_eq!(list.apply_csv("name,daily,days\nHappy New Year,24:00,Th Sa\nEvery night,24:00,"), Ok(2));
+        assert_eq!((list.cues[0].daily, list.cues[0].days), (Some(0), 0b010_0001));
+        assert_eq!((list.cues[1].daily, list.cues[1].days), (Some(0), 0));
     }
 
     #[test]

@@ -108,8 +108,8 @@ pub enum LiveText {
     Off,
     /// The time of day (HH:MM:SS).
     Clock,
-    /// Time left until a time of day (seconds since midnight), then 00:00. Midnight is 24:00 (or 00:00): it stays at
-    /// zero until the morning (`countdown`).
+    /// Time left until a time of day (seconds since midnight), then 00:00. Midnight is 24:00 (or 00:00): it, and
+    /// any time in the night, stays at zero until the morning (`countdown`).
     Countdown(u32),
     /// Time since it was started (Restart sets it going from 0).
     Stopwatch,
@@ -143,16 +143,15 @@ impl LiveText {
     }
 }
 
-/// Midnight has passed until this time of day; from then on a countdown to it means the coming one.
+/// A time in the night (midnight, 2:00) has passed until this time of day; from then on a countdown to it means the
+/// coming night's.
 const MORNING: u32 = 6 * 3600;
 
 /// Seconds left to the time of day `at` at `tod`, 0 once it has passed.
 fn countdown(at: u32, tod: u32) -> u32 {
-    if at.is_multiple_of(86_400) {
-        // (The day turns over just as it's reached: `at` minus the time would start at 24 hours again.)
-        return if tod < MORNING { 0 } else { 86_400 - tod };
-    }
-    at.saturating_sub(tod)
+    // (24:00 is 0:00: the day turns over just as it's reached.)
+    let at = at % 86_400;
+    if at < MORNING && tod >= MORNING { at + 86_400 - tod } else { at.saturating_sub(tod) }
 }
 
 impl LiveText {
@@ -377,6 +376,19 @@ mod text_tests {
             assert_eq!(shown(9, 0, 0), "15:00:00", "the coming midnight, from the morning on");
         }
         assert_eq!(LiveText::Countdown(23 * 3600 + 59 * 60).words(23 * 3600 + 58 * 60 + 50, 0.0).as_deref(), Some("00:10"));
+    }
+
+    /// Midnight somewhere further west, or a set that starts after midnight: counted from the evening on.
+    #[test]
+    fn a_countdown_runs_past_midnight() {
+        let shown = |at: u32, h: u32, m: u32, s: u32| LiveText::Countdown(at).words(h * 3600 + m * 60 + s, 0.0).unwrap();
+        assert_eq!(shown(2 * 3600, 23, 0, 0), "03:00:00");
+        assert_eq!(shown(2 * 3600, 0, 0, 0), "02:00:00");
+        assert_eq!(shown(2 * 3600, 1, 59, 59), "00:01");
+        assert_eq!(shown(2 * 3600, 2, 0, 0), "00:00");
+        assert_eq!(shown(2 * 3600, 5, 59, 0), "00:00", "stays at zero");
+        assert_eq!(shown(1800, 23, 59, 59), "30:01");
+        assert_eq!(shown(18 * 3600, 23, 0, 0), "00:00", "one for the evening is over");
     }
 
     #[test]
