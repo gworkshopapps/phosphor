@@ -910,6 +910,12 @@ impl MediaManager {
         }
     }
 
+    /// Tests: a movie playing on a layer.
+    #[cfg(test)]
+    pub fn with_movie(&mut self, layer: u64, path: &str) {
+        self.players.insert(layer, video::VideoPlayer::open(path).unwrap());
+    }
+
     /// A jump made by hand (see `VideoPlayer::scrub`): the playhead dragged in a panel, a scrub knob.
     pub fn scrub(&mut self, layer: u64, t: f64) {
         #[cfg(not(target_arch = "wasm32"))]

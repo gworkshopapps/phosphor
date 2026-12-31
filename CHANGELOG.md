@@ -5,8 +5,10 @@ What changed in each Phosphor release, newest first. Downloads are on the
 (Help › Check for Updates…).
 
 ## 0.5.103 (2026-12-31)
-Lasers: a look made very small (Size near 0 %) put its light on one spot. Now it goes dark. If you use lasers, please update before your show.
+Lasers: a look made very small (Size near 0 %) put its light on one spot. Now it goes dark. Preview windows: a click on a movie's picture could freeze Phosphor and the outputs. Please update before your show.
 
+- Preview windows: with the preview of a layer that plays a movie open, a click or a drag on its picture made Phosphor stand still, the outputs too. Now it jumps to that place in the movie, as it should.
+- Lasers: with two or more laser projectors that each have a dark area, dragging a corner of one area moved the same corner on the other laser too. Now each moves on its own. IF YOU USE DARK AREAS ON MORE THAN ONE LASER, please check them all before your show: an earlier version may have moved one without you noticing.
 - Lasers: a look smaller than 6 % of the laser's area across now gets dimmer the smaller it is, and at 2 % it is dark. That holds for the Size of a projector, a zone and a shape, also when a controller, OSC or the beat changes it. Until now, a projector or zone at Size 0 % sent most of the laser's light to one spot, and it stayed there.
 - Single beams, made with the Beams shape or in a laser file, show as before.
 - Don't drag a laser zone's corners onto one spot: the light then still comes together there.

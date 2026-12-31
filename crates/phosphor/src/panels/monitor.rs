@@ -188,24 +188,97 @@ pub(crate) fn monitor(ui: &mut egui::Ui, st: &mut State, n: u8) {
         }
     }
     // A movie layer (XY off): drag across the picture to scrub; its position shows along the bottom.
-    if let (MonitorSource::Layer(id), false) = (cfg.source, cfg.xy)
-        && let Some((pos, dur)) = st.core.lock().media.position(id).filter(|(_, d)| *d > 0.0)
-    {
-        let r = ui.interact(frame, egui::Id::new(("monitor_scrub", n)), Sense::click_and_drag());
-        if (r.dragged() || r.clicked())
-            && let Some(p) = r.interact_pointer_pos()
-        {
-            st.core.lock().media.scrub(id, ((p.x - frame.left()) / frame.width()).clamp(0.0, 1.0) as f64 * dur);
-        }
-        let x = frame.left() + frame.width() * (pos / dur).clamp(0.0, 1.0) as f32;
-        let bar = egui::Rect::from_min_max(egui::pos2(frame.left(), frame.bottom() - 3.0), egui::pos2(x, frame.bottom()));
-        ui.painter().rect_filled(bar, 0.0, accent());
-        if r.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-        }
-        r.on_hover_text("Drag across the picture to scrub the movie");
+    if let (MonitorSource::Layer(id), false) = (cfg.source, cfg.xy) {
+        scrub_picture(ui, &st.core, n, id, frame);
     }
     ui.allocate_rect(rect, Sense::hover());
+}
+
+/// Drag or click across the picture of a movie layer: jumps there. Its position is drawn along the bottom.
+fn scrub_picture(ui: &mut egui::Ui, core: &crate::app::render_core::Core, n: u8, id: u64, frame: egui::Rect) {
+    // (Read on a line of its own: a lock taken inside an `if let` is held to the end of its block, and the jump
+    // below takes it again: the whole app stood still, outputs too.)
+    let at = core.lock().media.position(id);
+    let Some((pos, dur)) = at.filter(|(_, d)| *d > 0.0) else { return };
+    let r = ui.interact(frame, egui::Id::new(("monitor_scrub", n)), Sense::click_and_drag());
+    if (r.dragged() || r.clicked())
+        && let Some(p) = r.interact_pointer_pos()
+    {
+        core.lock().media.scrub(id, ((p.x - frame.left()) / frame.width()).clamp(0.0, 1.0) as f64 * dur);
+    }
+    let x = frame.left() + frame.width() * (pos / dur).clamp(0.0, 1.0) as f32;
+    let bar = egui::Rect::from_min_max(egui::pos2(frame.left(), frame.bottom() - 3.0), egui::pos2(x, frame.bottom()));
+    ui.painter().rect_filled(bar, 0.0, accent());
+    if r.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
+    r.on_hover_text("Drag across the picture to scrub the movie");
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod scrub_tests {
+    use super::*;
+
+    /// The test clip (made on developers' computers, not in the repository: without it these tests have nothing to do).
+    const CLIP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../media/test/h264.mp4");
+
+    fn no_clip() -> bool {
+        let missing = !std::path::Path::new(CLIP).exists();
+        if missing {
+            eprintln!("skipped: no {CLIP}");
+        }
+        missing
+    }
+
+    /// Runs `steps` (pointer place, button down) over a movie's preview picture on a thread of its own and says where
+    /// the movie then is; None = it never came back.
+    fn after(steps: &'static [(f32, bool)]) -> Option<(f64, f64)> {
+        let (done, answer) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let core = crate::app::render_core::Core::new(None);
+            core.lock().media.with_movie(7, CLIP);
+            let ctx = egui::Context::default();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 100.0));
+            let mut was = false;
+            let mut time = 0.0;
+            // (A first frame without the mouse: egui knows the picture's place from the frame before.)
+            for step in std::iter::once(None).chain(steps.iter().map(Some)) {
+                let mut events = Vec::new();
+                if let Some(&(x, down)) = step {
+                    let pos = egui::pos2(x, 50.0);
+                    events.push(egui::Event::PointerMoved(pos));
+                    if down != was {
+                        events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: down, modifiers: Default::default() });
+                        was = down;
+                    }
+                }
+                time += 0.05;
+                let input = egui::RawInput { screen_rect: Some(screen), time: Some(time), events, ..Default::default() };
+                ctx.run_ui(input, |ui| scrub_picture(ui, &core, 1, 7, screen)).textures_delta.clear();
+            }
+            let _ = done.send(core.lock().media.position(7));
+        });
+        answer.recv_timeout(std::time::Duration::from_secs(10)).ok()?
+    }
+
+    #[test]
+    fn a_click_on_a_movies_preview_jumps_and_never_hangs() {
+        if no_clip() {
+            return;
+        }
+        let (at, long) = after(&[(150.0, false), (150.0, true), (150.0, false)]).expect("the click never came back");
+        assert!((at / long - 0.75).abs() < 0.05, "{at} of {long}");
+    }
+
+    #[test]
+    fn a_drag_let_go_outside_a_movies_preview_never_hangs() {
+        if no_clip() {
+            return;
+        }
+        let steps = &[(20.0, false), (20.0, true), (60.0, true), (100.0, true), (190.0, true), (260.0, true), (260.0, false), (260.0, false)];
+        let (at, long) = after(steps).expect("the drag never came back");
+        assert!(at / long > 0.9, "{at} of {long}");
+    }
 }
 
 // Mixer: one vertical fader strip per layer, plus master.

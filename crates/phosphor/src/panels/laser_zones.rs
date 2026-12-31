@@ -130,13 +130,59 @@ fn area_canvas(ui: &mut egui::Ui, p: &mut LaserProjector, frame: &[LaserPoint], 
     for (n, a) in p.dark.iter_mut().enumerate() {
         for (k, corner) in [(a.left, a.bottom), (a.right, a.top)].into_iter().enumerate() {
             let mut d = [0.0; 2];
-            crate::panels::mapping::point_handle(ui, egui::Id::new(("laser_dark", n, k)), to_screen([corner.0, corner.1]), rect, red, true, &mut d);
+            crate::panels::mapping::point_handle(ui, egui::Id::new(("laser_dark", p.id, n, k)), to_screen([corner.0, corner.1]), rect, red, true, &mut d);
             if d != [0.0; 2] {
                 let m = moved(d);
                 let (x, y) = if k == 0 { (&mut a.left, &mut a.bottom) } else { (&mut a.right, &mut a.top) };
                 *x = (*x + m[0]).clamp(-1.0, 1.0);
                 *y = (*y + m[1]).clamp(-1.0, 1.0);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod dark_tests {
+    use super::*;
+
+    /// Two lasers with a dark area each, drawn below each other; the upper right corner of laser `which`'s area
+    /// dragged up and right. The areas afterwards.
+    fn drag_corner_of(which: usize) -> [LaserArea; 2] {
+        let area = LaserArea { left: -0.5, bottom: -0.5, right: 0.5, top: 0.5 };
+        let mut lasers = [1, 2].map(|id| LaserProjector { id, dark: vec![area.clone()], ..Default::default() });
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 700.0));
+        let canvas = |n: usize| egui::Rect::from_min_size(egui::pos2(0.0, 350.0 * n as f32), egui::vec2(300.0, 350.0));
+        // The picture is 300 points wide: the corner at 0.5 / 0.5 sits a quarter in from its right and top edges.
+        let corner = canvas(which).min + egui::vec2(225.0, 75.0);
+        let steps = [(0.0, false), (0.0, true), (10.0, true), (20.0, true), (30.0, true), (30.0, false), (30.0, false)];
+        let mut was = false;
+        for (k, (by, down)) in std::iter::once((0.0, false)).chain(steps).enumerate() {
+            let pos = corner + egui::vec2(by, -by);
+            let mut events = vec![egui::Event::PointerMoved(pos)];
+            if down != was {
+                events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: down, modifiers: Default::default() });
+                was = down;
+            }
+            let input = egui::RawInput { screen_rect: Some(screen), time: Some(k as f64 * 0.05), events, ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                for (n, p) in lasers.iter_mut().enumerate() {
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(canvas(n)), |ui| area_canvas(ui, p, &[], &mut None));
+                }
+            })
+            .textures_delta
+            .clear();
+        }
+        lasers.map(|p| p.dark[0].clone())
+    }
+
+    #[test]
+    fn a_dark_area_moves_on_its_own_laser_only() {
+        let untouched = LaserArea { left: -0.5, bottom: -0.5, right: 0.5, top: 0.5 };
+        for which in [0, 1] {
+            let areas = drag_corner_of(which);
+            assert!(areas[which].right > 0.6 && areas[which].top > 0.6, "laser {which} didn't move: {areas:?}");
+            assert_eq!(areas[1 - which], untouched, "laser {which}'s corner moved the other laser's");
         }
     }
 }
