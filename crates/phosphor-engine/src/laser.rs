@@ -55,6 +55,17 @@ const CORNER_WAIT: usize = 3;
 /// A beam (dot): points spent on it.
 const DOT_POINTS: usize = 24;
 
+/// The smaller a figure, the more of the laser's power stands on one spot. Up to `DARK_TO` across (a part of the scan
+/// area's width) it's dark, from `FULL_FROM` on it's as bright as set, in between it fades: so it never puts more light
+/// on a spot than one beam made on purpose, and a figure that shrinks away and comes back neither blinks nor flashes.
+const DARK_TO: f32 = 0.02;
+const FULL_FROM: f32 = 0.06;
+
+/// How bright a figure `reach` across may be, 0..1 (in the scan area's units: it's 2 wide).
+fn light_for(reach: f32) -> f32 {
+    ((reach.abs() * 0.5 - DARK_TO) / (FULL_FROM - DARK_TO)).clamp(0.0, 1.0)
+}
+
 /// What shapes draw from outside the look (the app fills these in).
 #[derive(Clone, Debug, Default)]
 pub struct LaserInputs {
@@ -77,13 +88,64 @@ pub fn look_paths(look: &LaserLook, t: f64, mods: &ModInputs, inputs: &LaserInpu
 }
 
 /// Everything projector `p` draws at `t` seconds, before tracing: its look filling its area, or each enabled zone's
-/// look placed in that zone (with the test pattern on: the pattern, in each zone when it has zones).
+/// look placed in that zone (with the test pattern on: the pattern, in each zone when it has zones). What comes
+/// out very small is dimmed or left out (`light_for`).
 pub fn projector_paths(lasers: &Lasers, p: &LaserProjector, t: f64, mods: &ModInputs, inputs: &LaserInputs) -> Vec<Path> {
-    let look = |id: u64| if p.test_pattern { test_pattern() } else { lasers.look(id).map(|l| look_paths(l, t, mods, inputs)).unwrap_or_default() };
+    // (By shape: a word's full stop is small on purpose, a whole word that small isn't.)
+    let look = |id: u64| -> Vec<Vec<Path>> {
+        if p.test_pattern {
+            return vec![test_pattern()];
+        }
+        lasers.look(id).map(|l| l.shapes.iter().filter(|s| s.enabled).map(|s| shape_paths(s, t, mods, inputs)).collect()).unwrap_or_default()
+    };
+    // `area`: how far the area the shapes are drawn in reaches (a look of beams is one spot when that's tiny).
+    let lit = |shapes: Vec<Vec<Path>>, area: f32| -> Vec<Path> { shapes.into_iter().flat_map(|s| dimmed_if_small(s, p.size, area)).collect() };
     if p.zones.is_empty() {
-        return look(p.look);
+        return lit(look(p.look), 2.0);
     }
-    p.zones.iter().filter(|z| z.enabled && z.brightness > 0.0).flat_map(|z| in_zone(look(if z.look == 0 { p.look } else { z.look }), z)).collect()
+    p.zones
+        .iter()
+        .filter(|z| z.enabled && z.brightness > 0.0)
+        .flat_map(|z| lit(look(if z.look == 0 { p.look } else { z.look }).into_iter().map(|s| in_zone(s, z)).collect(), span(z.corners.iter()).min(z.size.abs() * 2.0)))
+        .collect()
+}
+
+/// A shape as it may be lit at `scale`. One beam alone is one spot on purpose: only the area it's in counts.
+fn dimmed_if_small(mut shape: Vec<Path>, scale: f32, area: f32) -> Vec<Path> {
+    let one_beam = matches!(&shape[..], [p] if p.dots && p.points.len() == 1);
+    let reach = if one_beam { area } else { area.min(span(shape.iter().flat_map(|p| &p.points).map(|(at, _)| at))) };
+    let light = light_for(reach * scale);
+    // Beams of a laser file that meet: the first stays as it is, so they end as the one beam they make.
+    if shape.len() > 1 && shape.iter().all(|p| p.dots) {
+        let first = light_for(area * scale);
+        shape.truncate(if first <= 0.0 { 0 } else if light <= 0.0 { 1 } else { shape.len() });
+        for (i, p) in shape.iter_mut().enumerate() {
+            p.points.iter_mut().for_each(|(_, rgb)| *rgb = rgb.map(|c| c * if i == 0 { first } else { light }));
+        }
+        return shape;
+    }
+    if light <= 0.0 {
+        return Vec::new();
+    }
+    if light < 1.0 {
+        shape.iter_mut().flat_map(|p| &mut p.points).for_each(|(_, rgb)| *rgb = rgb.map(|c| c * light));
+    }
+    shape
+}
+
+/// How far points reach in whichever direction they reach furthest (the scan area is 2 wide): the same however a
+/// figure is turned.
+fn span<'a>(points: impl Iterator<Item = &'a [f32; 2]>) -> f32 {
+    const WAYS: usize = 8;
+    let ways: [(f32, f32); WAYS] = std::array::from_fn(|i| (i as f32 / WAYS as f32 * TAU / 2.0).sin_cos());
+    let mut reach = [(f32::MAX, f32::MIN); WAYS];
+    for p in points {
+        for ((lo, hi), (sin, cos)) in reach.iter_mut().zip(ways) {
+            let at = p[0] * cos + p[1] * sin;
+            (*lo, *hi) = (lo.min(at), hi.max(at));
+        }
+    }
+    reach.iter().map(|(lo, hi)| hi - lo).fold(0.0, f32::max)
 }
 
 /// Paths placed in a zone: moved, sized and turned inside it, then onto its corners (a homography: straight lines
@@ -831,6 +893,116 @@ mod tests {
         let off = project(&pts, &LaserProjector { x: 0.5, ..Default::default() }, 1.0);
         assert!(!off[2].lit() && off[2].x == 1.0, "past the edge: dark and held at the edge");
         assert!(project(&pts, &p, 0.0).iter().all(|q| !q.lit()), "master at 0: all dark");
+    }
+
+    /// The part of a laser's full power that lands on its brightest spot (2 % of the area's width, square).
+    fn spot(lasers: &Lasers, p: &LaserProjector) -> f32 {
+        let frame = project(&trace(&projector_paths(lasers, p, 0.0, &ModInputs::default(), &files()), 600), p, 1.0);
+        let light = |q: &LaserPoint| q.rgb.iter().copied().fold(0.0, f32::max);
+        let lit: Vec<&LaserPoint> = frame.iter().filter(|q| q.lit()).collect();
+        let on = |a: &LaserPoint| lit.iter().filter(|q| (0.0..=0.04).contains(&(q.x - a.x)) && (q.y - a.y).abs() <= 0.02).map(|q| light(q)).sum::<f32>();
+        lit.iter().map(|a| on(a)).fold(0.0, f32::max) / frame.len() as f32
+    }
+
+    fn rig(kinds: &[LaserShapeKind], change: &dyn Fn(&mut LaserShape)) -> Lasers {
+        let mut l = look(kinds);
+        l.shapes.iter_mut().for_each(|s| change(s));
+        Lasers { looks: vec![l], ..Default::default() }
+    }
+
+    /// At every size on the way down and back: no figure puts more light on a spot than one beam made on purpose, and
+    /// its light changes little by little (no blink at the limit, no flash as it comes back).
+    #[test]
+    fn a_shrinking_look_fades_and_is_never_worse_than_a_beam() {
+        use LaserShapeKind::*;
+        let full = LaserProjector { brightness: 1.0, ..Default::default() };
+        let beam = spot(&rig(&[Beams], &|s| s.count = 1.0), &full);
+        for kind in [Line, Circle, Polygon, Star, Wave, Lissajous, Spiral, Beams, Text, File, Trace, Drawing] {
+            for count in [2.0, 5.0, 12.0] {
+                let mut was = 0.0;
+                for i in 0..=300 {
+                    let size = i as f32 * 0.001;
+                    let l = rig(&[kind], &|s| (s.size, s.count, s.color) = (size, count, [1.0; 3]));
+                    assert!(spot(&l, &full) <= beam, "{kind:?} {count} at {size}: {} on a spot, a beam {beam}", spot(&l, &full));
+                    let light = projector_paths(&l, &full, 0.0, &ModInputs::default(), &files()).iter().flat_map(|p| &p.points).flat_map(|(_, c)| *c).fold(0.0, f32::max);
+                    assert!((light - was).abs() < 0.05, "{kind:?} at {size}: from {was} to {light}");
+                    was = light;
+                }
+                assert!(was > 0.9, "{kind:?}: a small logo is as bright as set");
+            }
+        }
+        // Words in a small zone, far away.
+        let words = rig(&[Text], &|s| s.size = 0.8);
+        let zone = LaserProjector { zones: vec![LaserZone { size: 0.08, x: 0.5, ..Default::default() }], ..full };
+        let lit = |ps: Vec<Path>| ps.iter().flat_map(|p| &p.points).map(|(_, c)| c[1]).collect::<Vec<_>>();
+        assert_eq!(lit(projector_paths(&words, &zone, 0.0, &ModInputs::default(), &files())), lit(look_paths(&words.looks[0], 0.0, &ModInputs::default(), &files())));
+    }
+
+    /// Beams of a laser file that meet end as one beam (not dark, then bright again), and a small line that turns
+    /// keeps its brightness.
+    #[test]
+    fn beams_that_meet_stay_and_small_lines_turn_evenly() {
+        let full = LaserProjector { brightness: 1.0, ..Default::default() };
+        let show = |frame: Vec<ilda::Point>, p: &LaserProjector| {
+            let inputs = LaserInputs { files: HashMap::from([("test.ild".to_string(), Arc::new(vec![frame]))]), ..Default::default() };
+            let l = rig(&[LaserShapeKind::File], &|s| (s.x, s.size) = (0.0, 1.0));
+            projector_paths(&l, p, 0.0, &ModInputs::default(), &inputs).iter().flat_map(|q| &q.points).map(|(_, c)| c[0]).collect::<Vec<_>>()
+        };
+        let two = |apart: f32| vec![pt(0.0, 0.0, true), pt(0.0, 0.0, false), pt(apart, 0.0, true), pt(apart, 0.0, false)];
+        let light = |v: Vec<f32>| v.iter().sum::<f32>();
+        let mut was = light(show(two(0.2), &full));
+        assert_eq!(was, 2.0, "two beams");
+        for i in (0..=40).rev() {
+            let now = light(show(two(i as f32 * 0.005), &full));
+            assert!((now - was).abs() < 0.1 && now >= 1.0, "{i}: from {was} to {now}");
+            was = now;
+        }
+        assert_eq!(was, 1.0, "met: one beam");
+        let zone = LaserProjector { zones: vec![LaserZone { size: 0.01, ..Default::default() }], ..full.clone() };
+        assert!(show(two(0.2), &zone).is_empty() && show(vec![pt(0.0, 0.0, true), pt(0.0, 0.0, false)], &zone).is_empty(), "a zone at no size is dark, beams too");
+        let line = |rotate: f32| {
+            let l = rig(&[LaserShapeKind::Line], &|s| (s.size, s.rotate) = (0.04, rotate));
+            projector_paths(&l, &full, 0.0, &ModInputs::default(), &files())[0].points[0].1[1]
+        };
+        for a in 0..=36 {
+            assert!((line(a as f32 * 5.0) - line(0.0)).abs() < 0.03, "{} degrees: {} and {}", a * 5, line(a as f32 * 5.0), line(0.0));
+        }
+    }
+
+    /// A figure made very small, whichever way, is dark: never a whole look's light standing on one spot (0.5.102: a
+    /// projector at Size 0 % put 88 % of the laser's power there).
+    #[test]
+    fn a_look_never_shrinks_to_one_bright_spot() {
+        use LaserShapeKind::*;
+        let full = LaserProjector { brightness: 1.0, ..Default::default() };
+        let zone = |z: LaserZone| LaserProjector { zones: vec![z], ..full.clone() };
+        for kind in [Line, Circle, Polygon, Star, Wave, Lissajous, Spiral, Beams, Text, File, Trace, Drawing] {
+            let plain = rig(&[kind, kind], &|_| {});
+            assert!(spot(&plain, &full) > 0.0, "{kind:?}: a look of a normal size draws");
+            for size in [0.0, 0.001, 0.005, 0.01, 0.014] {
+                let own = rig(&[kind], &|s| s.size = size);
+                assert_eq!(spot(&own, &full), 0.0, "{kind:?}: its own Size {size}");
+                assert_eq!(spot(&plain, &LaserProjector { size, ..full.clone() }), 0.0, "{kind:?}: the projector's Size {size}");
+                assert_eq!(spot(&plain, &zone(LaserZone { size, ..Default::default() })), 0.0, "{kind:?}: the zone's Size {size}");
+                let c = [[0.3, 0.3], [0.3 + size, 0.3], [0.3 + size, 0.3 + size], [0.3, 0.3 + size]];
+                assert_eq!(spot(&plain, &zone(LaserZone { corners: c, ..Default::default() })), 0.0, "{kind:?}: the zone's corners {size} apart");
+            }
+        }
+        // Small times small times small.
+        let small = rig(&[Circle], &|s| s.size = 0.1);
+        assert!(spot(&small, &full) > 0.0);
+        assert_eq!(spot(&small, &LaserProjector { size: 0.3, ..zone(LaserZone { size: 0.3, ..Default::default() }) }), 0.0);
+        assert_eq!(spot(&rig(&[Circle], &|s| s.draw = 0.001), &full), 0.0, "hardly begun");
+        // The test pattern too.
+        assert_eq!(spot(&small, &LaserProjector { size: 0.0, test_pattern: true, ..full.clone() }), 0.0);
+        assert!(spot(&small, &LaserProjector { test_pattern: true, ..full.clone() }) > 0.0);
+        // One beam is one spot on purpose, and a dot in a bigger figure stays.
+        assert!(spot(&rig(&[Beams], &|s| s.count = 1.0), &full) > 0.3);
+        assert!(spot(&rig(&[Drawing], &|s| s.points.truncate(1)), &full) > 0.3);
+        assert!(spot(&rig(&[Beams], &|s| (s.count, s.size) = (1.0, 0.01)), &full) > 0.3, "whatever its Size says");
+        // Sizes that may be lit stay lit.
+        assert!(spot(&rig(&[Circle], &|s| s.size = 0.03), &full) > 0.0);
+        assert!(spot(&rig(&[Star], &|_| {}), &LaserProjector { size: 0.15, ..full.clone() }) > 0.0);
     }
 
     /// What really leaves the projector: the light changes at once, the mirrors run `BLANK_WAIT` points behind (their
