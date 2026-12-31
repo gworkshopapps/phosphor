@@ -8,7 +8,9 @@ What changed in each Phosphor release, newest first. Downloads are on the
 Lasers: a look made very small (Size near 0 %) put its light on one spot. Now it goes dark. If you use lasers, please update before your show.
 
 - Lasers: a look smaller than 6 % of the laser's area across now gets dimmer the smaller it is, and at 2 % it is dark. That holds for the Size of a projector, a zone and a shape, also when a controller, OSC or the beat changes it. Until now, a projector or zone at Size 0 % sent most of the laser's light to one spot, and it stayed there.
-- Single beams, made with the Beams shape or in a laser file, show as before. Nothing else changed in this version. (Tested with a simulated laser controller, not a real laser.)
+- Single beams, made with the Beams shape or in a laser file, show as before.
+- Don't drag a laser zone's corners onto one spot: the light then still comes together there.
+- Nothing else changed in this version. (Tested with a simulated laser controller, not a real laser.)
 
 ## 0.5.102 (2026-12-30)
 For cues in shows you take to another computer, lasers, Audience play and shows that run by themselves: please update before your next show.
