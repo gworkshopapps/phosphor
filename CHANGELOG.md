@@ -7,6 +7,8 @@ What changed in each Phosphor release, newest first. Downloads are on the
 ## 0.5.103 (2026-12-31)
 Lasers: a look made very small (Size near 0 %) put its light on one spot. Now it goes dark. Preview windows: a click on a movie's picture could freeze Phosphor and the outputs. Please update before your show.
 
+- MAC, IF YOU RECORD: don't choose an audio device under Audio in Stream & Record, the movie can't be opened afterwards. Leave Audio on None and record the room or the mixer separately. To record the sound of the movies in Phosphor, switch Movie sound on, that works (Hap movies have no sound). The fix comes in the next version.
+- Mac, canvas wider or taller than 4096: record as HEVC or ProRes, H.264 can't take that size. Fixed in the next version.
 - Preview windows: with the preview of a layer that plays a movie open, a click or a drag on its picture made Phosphor stand still, the outputs too. Now it jumps to that place in the movie, as it should.
 - Recording: long recordings on a slow disk could not be opened afterwards. Fixed. A full disk can still spoil a recording: leave room.
 - Lasers: with two or more laser projectors that each have a dark area, dragging a corner of one area moved the same corner on the other laser too. Now each moves on its own. IF YOU USE DARK AREAS ON MORE THAN ONE LASER, please check them all before your show: an earlier version may have moved one without you noticing.
