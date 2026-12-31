@@ -293,9 +293,7 @@ function renderPlay() {
   const minePlayer = (p.players || []).find(x => x.seat === me);
   const mine = p.on && me != null && !!minePlayer;
   const left = mine ? minePlayer.left : p.left;
-  // (Whole seconds come in, rounded up: the clock here runs on by itself and only moves when it's really off.)
-  const ends = left == null ? null : Date.now() + left * 1000 - 500;
-  if (ends == null || endsAt == null || Math.abs(ends - endsAt) > 1200) endsAt = ends;
+  endsAt = left == null ? null : Date.now() + left * 1000;
   if (!p.on) st.textContent = 'Audience play is off right now. Keep watching the screen!';
   else if (mine) st.innerHTML = '<b>Your turn!</b> Everything below changes the visuals' + (endsAt == null ? '.' : ' until the clock runs out.');
   else {
