@@ -277,8 +277,10 @@ impl StreamSettings {
                 (fmt, self.whip_url.trim().to_string())
             }
             // (HEVC always goes in a .mp4, whatever ending was typed: the file is written where `recorded_path` says.)
-            Destination::File if self.file_format == FileFormat::Hevc => (vec!["-movflags".into(), "+faststart".into()], self.recorded_path()),
-            Destination::File => (vec!["-movflags".into(), "+faststart".into()], self.file_path.clone()),
+            // Never "+faststart": FFmpeg then writes the whole movie a second time once it's over. A long one on a slow
+            // disk wasn't done after `FINISH_SECS`, and couldn't be opened.
+            Destination::File if self.file_format == FileFormat::Hevc => (Vec::new(), self.recorded_path()),
+            Destination::File => (Vec::new(), self.file_path.clone()),
         }
     }
 }
@@ -1142,6 +1144,11 @@ mod tests {
         assert_eq!(s.target().1, s.recorded_path());
         s.file_format = FileFormat::Auto;
         assert_eq!(s.target().1, "/tmp/show.mov", "other formats: as typed");
+        // A finished recording is left as it is: going over the whole file again took longer than FFmpeg gets.
+        for f in [FileFormat::Auto, FileFormat::Hevc] {
+            s.file_format = f;
+            assert!(s.target().0.is_empty(), "{f:?}: {:?}", s.target().0);
+        }
     }
 
     #[test]
